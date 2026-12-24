@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createHash,generateKeyPairSync,randomBytes,randomUUID,sign} from 'node:crypto';
-import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile,mkdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -177,12 +177,27 @@ for(const selectedStageTest of ['baseline','preparation','exact','minimized'] as
     const {minimizedPolicy}=await import('../src/analyzer-recognition-minimized-policy.ts');
     let pc:typeof prop|null=prop,active:typeof prop|null=null;
     const prep=()=>prepareStagingProfile(h.runtime,stagePool,owner.id,'proposal',()=>pc);
+    const {readReviewedCounterEvidence,counterEvidencePolicy,currentReviewedCounter}=await import('../src/analyzer-recognition-counter-evidence.ts');
+    const local=join(dir,'public-counter');await mkdir(local);
+    // Disposable proof of the binding, not independent evidence of any real provider's tokenizer.
+    const hash=(x:string)=>createHash('sha256').update(x).digest('hex');
+    const files={'model-card.json':JSON.stringify(metadata),'tokenizer.blob':'fixture tokenizer','chat-template.blob':'fixture template',
+     'provider-stack-proof.blob':'fixture stack','bound-proof.blob':'fixture bound'};
+    for(const [path,data] of Object.entries(files))await writeFile(join(local,path),data);
+    const review=JSON.stringify({policy:counterEvidencePolicy,artifact,notBefore:freshAt,expiresAt:until,modelMetadataSha256,
+     members:Object.fromEntries(Object.entries(files).map(([k,v])=>[k,hash(v)])),maxTokensPerByte:2,fixedTokens:48});
+    const digest=hash(review);await writeFile(join(local,'counter-review.json'),review);
+    await assert.rejects(readReviewedCounterEvidence(local,'7'.repeat(64),artifact));
+    await writeFile(join(local,'chat-template.blob'),'different');await assert.rejects(readReviewedCounterEvidence(local,digest,artifact));
+    await writeFile(join(local,'chat-template.blob'),files['chat-template.blob']);const verified=await readReviewedCounterEvidence(local,digest,artifact);
+    let liveCounter:typeof verified|null=verified;
+    assert.equal(currentReviewedCounter({...verified},artifact,modelMetadataSha256,verified),false);
     let hp=prep();const doc={version:'cashneuro-staging-minimized-serving-approval/1',phase:minimizedPolicy.phase,realm,releaseBinding:h.pin.binding,
      artifact,archiveBinding:operatorStatementArchiveBinding(archive),basePins:releaseContractPins,ownerId:owner.id,preparedNamespace:hp.namespace,
-     registry:stagedProfileSpecs.proposal.registry,policy:minimizedPolicy,counter:{version:minimizedPolicy.counter,model,evidenceSha256:'7'.repeat(64),maxTokensPerByte:2,fixedTokens:48},notBefore:freshAt,expiresAt:until};
-    const install=()=>installStagedMinimizedProposal(h.runtime,stagePool,owner.id,hp,()=>active);
+     registry:stagedProfileSpecs.proposal.registry,policy:minimizedPolicy,counter:{version:minimizedPolicy.counter,model,evidenceSha256:digest,maxTokensPerByte:2,fixedTokens:48},notBefore:freshAt,expiresAt:until};
+    const install=()=>installStagedMinimizedProposal(h.runtime,stagePool,owner.id,hp,()=>active,()=>liveCounter);
     for(const bad of [prop,envelope(doc,generateKeyPairSync('ed25519').privateKey),envelope({...doc,ownerId:foreign.id}),envelope({...doc,registry:'0'.repeat(64)}),
-     envelope({...doc,expiresAt:freshAt}),envelope({...doc,policy:{...minimizedPolicy,disclosure:'raw'}}),envelope({...doc,artifact:{...artifact,tree:'0'.repeat(40)}})]){
+     envelope({...doc,expiresAt:freshAt}),envelope({...doc,policy:{...minimizedPolicy,disclosure:'raw'}}),envelope({...doc,counter:{...doc.counter,fixedTokens:0}}),envelope({...doc,counter:{...doc.counter,evidenceSha256:'1'.repeat(64)}}),envelope({...doc,artifact:{...artifact,tree:'0'.repeat(40)}})]){
       active=bad;assert.throws(install);}
     const fields='остаток долга: 48123 рублей; текущая ставка: 12% годовых; текущий срок: 12 месяцев; новая ставка: 5% годовых; новый срок: 12 месяцев; разовые расходы: 100 рублей; оба кредита аннуитетные';
     const title='Мне бы понять, что даст рефинансирование: ',tx=(yes:boolean)=>(yes?'Учитывай':'Не учитывай')+' разовые расходы. '+title+fields;
@@ -214,7 +229,8 @@ for(const selectedStageTest of ['baseline','preparation','exact','minimized'] as
     hp=prep();install();const replay=await go(qb);assert.equal(replay.s,200,JSON.stringify(replay.v));assert.equal(replay.v.result.replayed,true);assert.deepEqual(replay.v.answer,results[1].answer);
     assert.equal(calls,n);assert.equal(await view(),'current_verified');active=null;assert.notEqual(await view(),'current_verified');assert.notEqual((await go(qb)).s,200);assert.equal(calls,n);
     const fallback=await fresh(terms);await go(fallback);assert.equal(calls,n,'revoked minimized mount remains closed');
-    await h.close();h=await start();hp=prep();active=envelope(doc);install();pc=null;assert.notEqual((await go(qa)).s,200);assert.equal(calls,n);return;
+    await h.close();h=await start();hp=prep();active=envelope(doc);install();pc=null;assert.notEqual((await go(qa)).s,200);assert.equal(calls,n);
+    await h.close();h=await start(false,false);pc=prop;hp=prep();install();liveCounter=null;assert.notEqual(await view(),'current_verified');assert.notEqual((await go(qb)).s,200);assert.equal(calls,n);return;
    }
    if(selectedStageTest==='exact'){
     const {installStagedExactWriter,readStagedExactWriter,stagedExactServingVersion}=await import('../src/analyzer-recognition-staging-exact-serving.ts');

@@ -10,7 +10,9 @@ import {readSignedRecognitionStagingPermit,pinRecognitionStagingRelease,retireRe
 import {prepareStagingRecognitionArchiveCandidate,matchesStagingStatementSourceConfig} from './analyzer-recognition-staging-source-manifest.ts';
 import {retireOperatorStatementArchive,type OperatorStatementArchive} from './analyzer-statement-source-archive.ts';
 import {issueRecognitionStagingApplicationRuntime,retireRecognitionStagingApplicationRuntime,type RecognitionStagingApplicationRuntime} from './analyzer-recognition-staging-application-runtime.ts';
-import {installStagingStatedCalculatorAuthorities} from './analyzer-recognition-stated-application.ts';
+import {prepareStagingProfile} from './analyzer-recognition-staging-profile-preparation.ts';
+import type {ReviewedCounterEvidence} from './analyzer-recognition-counter-evidence.ts';
+import {installStagedMinimizedProposal,installStagingStatedCalculatorAuthorities} from './analyzer-recognition-stated-application.ts';
 import {stagingRecognitionProviderProfile} from './analyzer-assistant-provider.ts';
 import {recognitionDigest} from './analyzer-recognition-wire.ts';
 import type {Config} from './types.ts';
@@ -115,7 +117,15 @@ export function retireRecognitionStagingBootstrap(boot:StagingRecognitionBootstr
  * not called from main while its full release gate is closed. Consumes the
  * boot handle exactly once. Existing provider/KMS config is independently
  * acquired by the trusted launcher only after signed pre-admission. */
-export async function prepareRecognitionStagingBootstrapRuntime(boot:StagingRecognitionBootstrap,config:Config){
+export async function prepareRecognitionStagingBootstrapRuntime(boot:StagingRecognitionBootstrap,config:Config){return prepare(boot,config);}
+type CurrentEnvelope=()=>Readonly<{payload:string;signature:string}>|null;
+export type MinimizedBootstrapPublications=Readonly<{preparation:CurrentEnvelope;serving:CurrentEnvelope;counter:()=>ReviewedCounterEvidence|null}>;
+/** Separate quarantined, operator-only composition. Never install legacy raw-text model grants even if any document is missing. */
+export async function prepareRecognitionStagingMinimizedBootstrapRuntime(boot:StagingRecognitionBootstrap,config:Config,docs:MinimizedBootstrapPublications){
+ if(!docs||typeof docs.preparation!=='function'||typeof docs.serving!=='function'||typeof docs.counter!=='function')return refuse();
+ return prepare(boot,config,docs);
+}
+async function prepare(boot:StagingRecognitionBootstrap,config:Config,docs?:MinimizedBootstrapPublications){
  const entry=boots.get(boot);if(!entry)return refuse();boots.delete(boot);
  let archive:OperatorStatementArchive|undefined,pin:StagingRecognitionReleasePin|undefined,runtime:RecognitionStagingApplicationRuntime|undefined;
  const retire=()=>{if(runtime)retireRecognitionStagingApplicationRuntime(runtime);if(pin)retireRecognitionStagingRelease(pin);if(archive)retireOperatorStatementArchive(archive);};
@@ -130,7 +140,10 @@ export async function prepareRecognitionStagingBootstrapRuntime(boot:StagingReco
   pin=pinRecognitionStagingRelease({payload:entry.p.payload,signature:entry.p.signature,operatorPublicKey:entry.trust.permit,artifact:a.artifact,
    database:p.database,apiOrigin:config.baseURL,webOrigin:config.origin,pool:config.pool,provider,archive});
   runtime=await issueRecognitionStagingApplicationRuntime(config,pin,provider,archive,entry.ownerId);
-  installStagingStatedCalculatorAuthorities(runtime,config.pool,entry.ownerId);
+  if(docs){
+   const hp=prepareStagingProfile(runtime,config.pool,entry.ownerId,'proposal',docs.preparation);
+   installStagedMinimizedProposal(runtime,config.pool,entry.ownerId,hp,docs.serving,docs.counter);
+  }else installStagingStatedCalculatorAuthorities(runtime,config.pool,entry.ownerId);
   // Never mount HTTP or start classification/payout/model as a side effect.
   // createServer still requires the separate valid runtime/config exact match.
   return Object.freeze({runtime,retire,activation:'BLOCKED_FULL_RELEASE_ADMISSION_REQUIRED' as const});

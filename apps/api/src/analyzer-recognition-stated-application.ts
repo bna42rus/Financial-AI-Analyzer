@@ -1,3 +1,4 @@
+import {currentReviewedCounter,type ReviewedCounterEvidence} from './analyzer-recognition-counter-evidence.ts';
 import {readPreparedStagingProfile,type prepareStagingProfile} from './analyzer-recognition-staging-profile-preparation.ts';
 import {minimizedPolicy} from './analyzer-recognition-minimized-policy.ts';
 import {readStagingMinimizedServing} from './analyzer-recognition-staging-release.ts';
@@ -132,12 +133,13 @@ const minimizedCounters=new WeakMap<Resource,NonNullable<ReturnType<typeof readS
 const minimizedMounts=new WeakSet<RecognitionStagingApplicationRuntime>();
 export const hasStagedMinimizedMount=(r:RecognitionStagingApplicationRuntime)=>minimizedMounts.has(r);
 export function installStagedMinimizedProposal(runtime:RecognitionStagingApplicationRuntime,pool:Pool,ownerId:string,
- prep:ReturnType<typeof prepareStagingProfile>,current:()=>Readonly<{payload:string;signature:string}>|null){
+ prep:ReturnType<typeof prepareStagingProfile>,current:()=>Readonly<{payload:string;signature:string}>|null,currentCounter:()=>ReviewedCounterEvidence|null){
  const actor=readRecognitionStagingApplicationOwner(runtime,pool,ownerId);if(!actor||minimizedMounts.has(runtime)||!proposalRegistryInventory().pinned)throw deny();
  const {pin,email,provider}=actor,base=readRecognitionStagingReleasePin(pin,pool,provider,ownerId,email);
  const inspect=()=>{try{const p=readPreparedStagingProfile(prep,runtime,pool,ownerId),v=current(),a=readRecognitionStagingApplicationOwner(runtime,pool,ownerId);
-  return p?.profile==='registry_proposal_v2'&&p.namespace===prep.namespace&&v&&a?.pin===pin&&a.provider===provider&&a.email===email?
-   readStagingMinimizedServing(pin,v.payload,v.signature,ownerId,p.namespace):null;}catch{return null;}};
+  const signed=p?.profile==='registry_proposal_v2'&&p.namespace===prep.namespace&&v&&a?.pin===pin&&a.provider===provider&&a.email===email?
+   readStagingMinimizedServing(pin,v.payload,v.signature,ownerId,p.namespace):null;
+  return signed&&currentReviewedCounter(currentCounter(),signed.artifact,signed.modelMetadataSha256,signed.counter)?signed:null;}catch{return null;}};
  const signed=inspect();if(!base||!signed)throw deny();
  const owners=stagingAuthorities.get(runtime)??new Map<string,Map<StatedLane,Authority>>(),lanes=owners.get(ownerId)??new Map<StatedLane,Authority>();
  if(lanes.has('minimized_single'))throw deny();owners.set(ownerId,lanes);stagingAuthorities.set(runtime,owners);

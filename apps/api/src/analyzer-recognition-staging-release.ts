@@ -257,7 +257,7 @@ export function readStagingMinimizedServing(pin:StagingRecognitionReleasePin,pay
   const certificate=freezeRecognitionValue({...p.certificate,primaryProfileId:minimizedPolicy.profile,revision:minimizedPolicy.protocol,
     templateHash:minimizedPolicy.promptHash,counterId:recognitionDigest(c as JsonObject),features:[]});
   const mult=Number(c.maxTokensPerByte),fixed=Number(c.fixedTokens);
-  return {digest,certificate,countTokens:async(body:string,wireDigest:string,active:RecognitionCertificate)=>{
+  return {digest,certificate,artifact:p.release,modelMetadataSha256:p.modelMetadataSha256,counter:{evidenceSha256:c.evidenceSha256,maxTokensPerByte:mult,fixedTokens:fixed},countTokens:async(body:string,wireDigest:string,active:RecognitionCertificate)=>{
    if(!r.current()||!same(active,certificate)||Buffer.byteLength(body)>certificate.maxRequestBytes||createHash('sha256').update(body).digest('hex')!==wireDigest)return denied();
    const inputBound=Buffer.byteLength(body)*mult+fixed;if(!int(inputBound,1,certificate.contextLimit))return denied();
    return {wireDigest,counterId:certificate.counterId,templateHash:certificate.templateHash,model:certificate.model,method:'certified_upper' as const,inputBound};
