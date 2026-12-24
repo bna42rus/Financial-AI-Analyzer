@@ -88,7 +88,17 @@ test('v2 only: seven registered role families admit only the same owned typed te
 });
 test('expanded interpretation still refuses unknown income, wrong APR cadence, wrong cashflow unit, fee bounds and values borrowed from the other branch',async()=>{
  const get=(owner:string)=>scalarExamples.find(x=>x[0]===owner)![1].replace(/^(?:Рассчитай|Вычисли|Посчитай) /u,'');
- for(const malformed of [get('reserve').replace('1250,50 рублей в месяц','1250,50 рублей'),
+ // The registered cash-buffer expense policy proves monthly cadence from
+ // a complete explicit role label. Removing only the redundant unit suffix
+ // does not make this original source ambiguous; retain it as a positive control.
+ const labelled=get('reserve').replace('1250,50 рублей в месяц','1250,50 рублей');
+ const labelledSource=extract(labelled+'. Что получится?; отдельно: '+N);
+ const labelledOffer=offerStatedPair(labelledSource,base,b(),'registered_scalar');
+ assert.ok(labelledOffer,'explicit monthly role is independently sufficient');
+ assert.deepEqual(readStatedPairProjection(labelledOffer,labelledSource,base)?.sections,
+  [{id:'part-1',candidate:'calc:reserve',original:labelled+'. Что получится?'}]);
+ for(const malformed of [labelled.replace('траты в месяц:','траты:'),
+   get('reserve').replace('1250,50 рублей в месяц','1250,50 рублей в год'),
    get('cash_runway').replace('без доходов; ',''),
    get('refinance').replace('оба кредита аннуитетные; ',''),
    get('loan_capacity').replace('0% годовых','2% за месяц'),

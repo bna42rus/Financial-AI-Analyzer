@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {literalRecognitionHttpTestNames,recognitionHttpShardManifest,selectRecognitionHttpCases,verifyRecognitionHttpShardReport} from './recognition-offline-wave-shards.mjs';
+import reporter,{literalRecognitionHttpTestInventory,literalRecognitionHttpTestNames,recognitionHttpShardManifest,selectRecognitionHttpCases,verifyRecognitionHttpShardReport} from './recognition-offline-wave-shards.mjs';
 const script=fileURLToPath(new URL('./run-recognition-offline-wave.sh',import.meta.url));
 const call=(...args)=>spawnSync('/bin/bash',[script,...args],{encoding:'utf8'});
 test('offline launcher parses and documents fixed profiles',()=>{
@@ -68,7 +68,15 @@ test('syntax inventory rejects duplicate, dynamic, nested, ambiguous or missing 
   const base=prefix+"test('a',()=>{});test('b',()=>{});test('c',()=>{});test('d',()=>{});";
   assert.deepEqual(await literalRecognitionHttpTestNames(base),['a','b','c','d']);
   assert.deepEqual(await literalRecognitionHttpTestNames(base.replace('{test}','{test,type TestContext}')),['a','b','c','d']);
-  for(const s of [prefix,base.replace('{test}','{test,TestContext}'),base.replace('{test}','{test,type Assertion}'),
+  const grouped=prefix.replace('{test}','{test,describe}')+
+    "describe('suite',{concurrency:false},()=>{test('a',()=>{});test('b',()=>{});});test('c',()=>{});test('d',()=>{});";
+  assert.deepEqual(await literalRecognitionHttpTestNames(grouped),['suite a','suite b','c','d']);
+  for(const s of [grouped.replace('concurrency:false','concurrency:true'),
+     grouped.replace("describe('suite'", "describe('a'"),
+     grouped.replace("test('a',()=>{})","describe('nested',{concurrency:false},()=>{test('a',()=>{})})"),
+     grouped.replace("test('c',()=>{})","test('suite a',()=>{})"),
+     grouped.replace("test('d',()=>{})","test('a',()=>{})"),
+     prefix,base.replace('{test}','{test,TestContext}'),base.replace('{test}','{test,type Assertion}'),
      base.replace('{test}','{test,type TestContext as Alias}'),base.replace('{test}','{type test,type TestContext}'),
      base+"test('a',()=>{});",base+"test(`computed ${Date.now()}`,()=>{});",base+"test.skip('x',()=>{});",
      base+"test('outer',t=>t.test('inner',()=>{}));",base+"const wrapped=test; wrapped('extra',()=>{});",
@@ -80,9 +88,9 @@ test('case manifest does not turn a file pseudo-pass, partial pass, or mismatche
   const source=Buffer.from('synthetic unit source'),inventory=['alpha','beta','gamma','delta','epsilon','zeta','eta','theta'];
   const expected=recognitionHttpShardManifest(source,inventory,'1').manifest;
   const {cases}=expected;
-  const caseEvent=name=>({name,nesting:0,fixture:true,passed:true});
-  const summary={success:true,counts:{tests:2,passed:2,failed:0,skipped:0,todo:0,cancelled:0}};
-  const report={outcomes:cases.map(caseEvent),summary};
+  const caseEvent=name=>({name,title:name,suite:null,nesting:0,fixture:true,passed:true});
+  const summary={success:true,counts:{tests:2,passed:2,failed:0,skipped:0,todo:0,cancelled:0,suites:0}};
+  const report={outcomes:cases.map(caseEvent),suiteOutcomes:[],summary};
   assert.equal(verifyRecognitionHttpShardReport(structuredClone(expected),report,expected),2);
   for(const output of [
     {...report,outcomes:[caseEvent('test/analyzer-recognition-http-postgres.test.ts')]},
@@ -99,4 +107,22 @@ test('case manifest does not turn a file pseudo-pass, partial pass, or mismatche
   const coherentWrongShard={...report,outcomes:other.cases.map(caseEvent)};
   assert.equal(verifyRecognitionHttpShardReport(other,coherentWrongShard,other),2);
   assert.throws(()=>verifyRecognitionHttpShardReport(other,coherentWrongShard,expected),/RECOGNITION_HTTP_SHARD_EVIDENCE_INVALID/u);
+});
+
+test('serial-suite evidence binds full title, nesting, fixture and suite completion',async()=>{
+ const source="import {test,describe} from 'node:test';describe('suite',{concurrency:false},()=>{test('a',()=>{});test('b',()=>{});test('c',()=>{});test('d',()=>{});});";
+ const inventory=await literalRecognitionHttpTestInventory(source);
+ const expected=recognitionHttpShardManifest(Buffer.from(source),inventory,'1').manifest;
+ const summary={success:true,counts:{tests:1,passed:1,failed:0,skipped:0,todo:0,cancelled:0,suites:1}};
+ const [c]=expected.caseDetails,fixture=fileURLToPath(new URL('../apps/api/test/analyzer-recognition-http-postgres.test.ts',import.meta.url));
+ const events=[
+  {type:'test:pass',data:{name:c.title,nesting:1,file:fixture,details:{type:'test',classname:c.suite}}},
+  {type:'test:pass',data:{name:c.suite,nesting:0,file:fixture,details:{type:'suite'}}},
+  {type:'test:summary',data:summary}];
+ let output='';for await(const part of reporter(events))output+=part;
+ const report=JSON.parse(output);
+ assert.equal(verifyRecognitionHttpShardReport(expected,report,expected),1);
+ for(const changed of [{...report,suiteOutcomes:[]},{...report,outcomes:[{...report.outcomes[0],suite:'other'}]},
+   {...report,outcomes:[{...report.outcomes[0],nesting:0}]},{...report,suiteOutcomes:[{...report.suiteOutcomes[0],passed:false}]}])
+   assert.throws(()=>verifyRecognitionHttpShardReport(expected,changed,expected),/RECOGNITION_HTTP_SHARD_EVIDENCE_INVALID/u);
 });
