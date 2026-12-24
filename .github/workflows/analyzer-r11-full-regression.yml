@@ -190,6 +190,7 @@ jobs:
             test/analyzer-recognition-stated-pair.test.ts \
             test/analyzer-recognition-declared-pair.test.ts \
             test/analyzer-recognition-declared-single.test.ts \
+            test/recognition-contract-premise.test.ts \
             test/analyzer-recognition-alternative-c07.test.ts \
             test/analyzer-recognition-private-native-pair.test.ts \
             test/analyzer-recognition-explicit-native-outcome.test.ts \

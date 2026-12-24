@@ -172,7 +172,7 @@ const indexedSchedulePath=(position:number,member:'savings.additions.month'|'sav
  ['savings.additions',position,member] as const;
 const schedulePosition=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0&&value<120;
 function singleIssuedScalar(evidence:RecognitionExtractionSource['evidence'],rhs:Span,budget:RecognitionWorkBudget,
-  {signedScenarioPercent=false,dottedAlternativePercent=false}:Readonly<{signedScenarioPercent?:boolean;dottedAlternativePercent?:boolean}>={}){
+  {signedScenarioPercent=false,dottedAlternativePercent=false,positiveFeeOperand=false}:Readonly<{signedScenarioPercent?:boolean;dottedAlternativePercent?:boolean;positiveFeeOperand?:boolean}>={}){
   if (evidence.syntax.some(x => overlap(x, rhs))) return unresolved('not_one_assignment');
   const scalars: (Span & { value: string; consumedScale: boolean })[] = [];
   for (const n of evidence.wordNumbers) {
@@ -187,6 +187,8 @@ function singleIssuedScalar(evidence:RecognitionExtractionSource['evidence'],rhs
     if (!inside(n, rhs) || (n.wordNumberSpan && !inside(n.wordNumberSpan, rhs))) return unresolved('ambiguous_literal');
     if (n.wordNumberSpan) continue;
     const d = n.alternatives[0];
+    const positiveOperand=positiveFeeOperand&&n.start===rhs.start&&n.alternatives.length===2&&n.alternatives[1]?.kind==='expression'&&
+      /^\+\s*[0-9]+(?:[.,][0-9]{1,2})?$/u.test(evidence.text.slice(n.start,n.end));
     const directSign=signedScenarioPercent&&n.start===rhs.start&&n.alternatives.length===2&&
       n.alternatives[1]?.kind==='expression'&&/^[+−-][0-9]+(?:[.,][0-9]{1,2})?$/u.test(evidence.text.slice(n.start,n.end));
     // The full typed percent value begins at the exact issued envelope. One
@@ -197,7 +199,7 @@ function singleIssuedScalar(evidence:RecognitionExtractionSource['evidence'],rhs
     // the whole following unit is `percent`, not a date or rate cadence.
     const dottedPercent=dottedAlternativePercent&&n.start===rhs.start&&n.end<rhs.end&&n.alternatives.length===2&&
       n.alternatives[1]?.kind==='date_without_year'&&/^(?:0|[1-9][0-9]?)\.[0-9]{1,2}$/u.test(evidence.text.slice(n.start,n.end));
-    if (n.quoted || n.alternatives.length !== 1&&!directSign&&!dottedPercent || d?.kind !== 'decimal' || d.value === undefined)
+    if (n.quoted || n.alternatives.length !== 1&&!directSign&&!dottedPercent&&!positiveOperand || d?.kind !== 'decimal' || d.value === undefined)
       return unresolved('ambiguous_literal');
     scalars.push({ start: n.start, end: n.end, value: d.value, consumedScale: false });
   }
@@ -357,7 +359,11 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
   try {
     budget.tick(rhs.end - rhs.start);
     const candidate=singleIssuedScalar(evidence,rhs,budget,
-      {signedScenarioPercent:annualChange||destIsInvestmentPercent(destination)||namedFormulaOperand(destination,'money'),dottedAlternativePercent:alternative||savingsRateDestination&&(!!noteUnqualifiedLoanRate||!!destination.confirmKnownSavingsAnnualRate)});
+      {signedScenarioPercent:annualChange||destIsInvestmentPercent(destination)||namedFormulaOperand(destination,'money'),
+       positiveFeeOperand:destination.variant==='registered'&&destination.executionKey==='exec:compute:fee:fee_tariff'&&destination.path.length===1&&
+        (destination.path[0]==='scenario.percent'||destination.path[0]==='scenario.fixedFee'),
+       dottedAlternativePercent:alternative||destination.variant==='registered'&&destination.executionKey==='exec:compute:fee:fee_tariff'&&destination.path.length===1&&
+        destination.path[0]==='scenario.percent'&&/^[0-9]{1,2}\.[0-9]{1,2}\s*%$/u.test(evidence.text.slice(rhs.start,rhs.end))||savingsRateDestination&&(!!noteUnqualifiedLoanRate||!!destination.confirmKnownSavingsAnnualRate)});
     if(candidate.status!=='one')return candidate;
     const {n}=candidate;
     if(n.end>=rhs.end)return unresolved('incomplete_value');

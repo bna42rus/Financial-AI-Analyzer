@@ -1,3 +1,4 @@
+import {potentialContractPremise} from './analyzer-recognition-calculator-binding.ts';
 import {marketProfileRuntimes} from './analyzer-recognition-market-marker.ts';
 import {isSpendableScenarioTitle} from './analyzer-recognition-spendable-basis.ts';
 import {applicationOperationListProfile} from './analyzer-recognition-read-contract.ts';
@@ -1193,8 +1194,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
                 bindRecognitionCalculatorWithSavingsHorizon(issuedSource,frame.basis,budget,offerDepositFrequencyGuide):
                 bindRecognitionCalculatorOrClarification(issuedSource,frame.basis,budget,offerDepositFrequencyGuide);
               const net=context.permitsGoalNetIncomeWriter&&calc.status==='unresolved'&&
-                (issuedSource.evidence.lexical.some(x=>x.kind==='parameter'&&x.key==='budget.monthlyIncome')||isSpendableScenarioTitle(issuedSource.evidence.text))?
-                proveGoalNetIncomeGap(issuedSource,frame.basis,budget):null;
+                (issuedSource.evidence.lexical.some(x=>x.kind==='parameter'&&x.key==='budget.monthlyIncome')||isSpendableScenarioTitle(issuedSource.evidence.text)||context.permitsFinancePremiseWriter&&potentialContractPremise(issuedSource))?
+                proveGoalNetIncomeGap(issuedSource,frame.basis,budget,context.permitsFinancePremiseWriter):null;
               const goalRate=!net&&context.permitsGoalRateWriter&&calc.status==='unresolved'&&issuedSource.evidence.lexical.some(x=>x.kind==='parameter'&&x.key==='savings.annualRate')?
                 proveGoalRateGap(issuedSource,frame.basis,budget):null;
               const loanGap=!goalRate&&!net&&context.permitsLoanRateCadenceWriter&&calc.status==='unresolved'?

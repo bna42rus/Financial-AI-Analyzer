@@ -1,3 +1,4 @@
+import {financialPremiseClarificationVersion} from './analyzer-recognition-read-contract.ts';
 import {isRecognitionMarketStage} from './analyzer-recognition-market-marker.ts';
 import {recognitionGoalBudgetCandidateProfile} from './analyzer-recognition-goal-budget-observation.ts';
 import {recognitionCausalSourceUnionProfile} from './analyzer-recognition-causal-source-union.ts';
@@ -116,7 +117,7 @@ function assertValidSignedStrictClarification(stored:PublishedResult, frame:Read
   basis.clarificationTargetDigest!==undefined||basis.clarificationProtocol!==undefined||
   reply.answer.generation!==basis.generation||reply.answer.revision!==basis.dataRevision||reply.answer.computedAt!==basis.asOf||
   reply.result.status!=='planless'||reply.result.understandingCalls!==0||reply.answer.mode!=='clarification'||
-  !(pending.version===goalRateClarificationVersion?matchesGoalRateGap(pending,budget,originalLength):(pending.version===goalNetIncomeClarificationVersion||pending.version===spendableIncomeClarificationVersion)?matchesGoalNetIncomeGap(pending,budget,originalLength):pending.version===loanRateCadenceClarificationVersion?matchesRecognitionLoanRateCadenceShape(pending,budget,originalLength):
+  !(pending.version===goalRateClarificationVersion?matchesGoalRateGap(pending,budget,originalLength):(pending.version===goalNetIncomeClarificationVersion||pending.version===spendableIncomeClarificationVersion||pending.version===financialPremiseClarificationVersion)?matchesGoalNetIncomeGap(pending,budget,originalLength):pending.version===loanRateCadenceClarificationVersion?matchesRecognitionLoanRateCadenceShape(pending,budget,originalLength):
     matchesRecognitionSavingsHorizonClarificationShape(pending,budget,originalLength)))return fail('AI_STATE_CHANGED');
  const {code,text}=recognitionCalculatorClarificationPrompt(pending);
  if(!isDeepStrictEqual(notice,{kind:'clarification',code})||reply.answer.text!==text||Object.keys(reply.answer).some(key=>
@@ -1152,12 +1153,13 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    const original=isChild&&isRecognitionCheckpoint(pin)?await readAtCheckpoint(db,pin,false,true):verified;
    if(!original||original.expected.clarificationProtocol||original.recordedBasis.checkpointHead!==null||original.recordedBasis.checkpointMac!==null)return fail('AI_STATE_CHANGED');
    const saved=netTexts.get(original),pending=original.stored.staged.outcomes[0]?.pendingClarification;
-   if(!saved||!pending||pending.version!==goalRateClarificationVersion&&(pending.version!==goalNetIncomeClarificationVersion&&pending.version!==spendableIncomeClarificationVersion)||isChild&&pending.version!==verified.expected.clarificationProtocol||original.stored.reply.result.status!=='planless'||original.hasDependencies||original.callState)return fail('AI_STATE_CHANGED');
+   if(!saved||!pending||pending.version!==goalRateClarificationVersion&&(pending.version!==goalNetIncomeClarificationVersion&&pending.version!==spendableIncomeClarificationVersion&&pending.version!==financialPremiseClarificationVersion)||isChild&&pending.version!==verified.expected.clarificationProtocol||original.stored.reply.result.status!=='planless'||original.hasDependencies||original.callState)return fail('AI_STATE_CHANGED');
+   if(pending.version===financialPremiseClarificationVersion&&(!deterministic||!isRecognitionApplicationArchiveBinding(activeDeterministicBinding,calendarTrust)))return fail('AI_STATE_CHANGED');
    const budget=recognitionWorkBudget(performance.now()+2000,()=>performance.now()),catalog=await yandexCatalogWithNameEvidence(db,userId);
    const from=issueRecognitionCatalogSource(saved.frame,saved.text,catalog,budget);
    if(from.status!=='issued')return fail('AI_STATE_CHANGED');
    try{
-    if(!isDeepStrictEqual(pending.version===goalRateClarificationVersion?proveGoalRateGap(from.source,original.recordedBasis,budget):proveGoalNetIncomeGap(from.source,original.recordedBasis,budget),pending))return fail('AI_STATE_CHANGED');
+    if(!isDeepStrictEqual(pending.version===goalRateClarificationVersion?proveGoalRateGap(from.source,original.recordedBasis,budget):proveGoalNetIncomeGap(from.source,original.recordedBasis,budget,pending.version===financialPremiseClarificationVersion),pending))return fail('AI_STATE_CHANGED');
     if(isChild){
      const now=issueRecognitionCatalogSource(target.frame,target.text,catalog,budget);if(now.status!=='issued')return fail('AI_STATE_CHANGED');
      try{

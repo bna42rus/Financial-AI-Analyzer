@@ -537,3 +537,46 @@ test('dated net-income question reopens only the exact monthly hypothetical for 
  }
  assert.equal(await noCost(),0);
 });
+test('one missing contractual premise: a signed hypothetical answer, no numeric patch to the original, no cross-user or expired-capability inference',{timeout:140000},async t=>{
+ const {h,user,send,task,count,noCost,fresh,restart}=await fixture(t,39768);
+ const {readFileSync}=await import('node:fs');const crypto=await import('node:crypto');
+ const fixtureBytes=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-budget-natural-scenarios.json',import.meta.url));
+ assert.equal(crypto.createHash('sha256').update(fixtureBytes).digest('hex'),'91cf8bb021507d3e5e98d75904c7028a858982e3a21be87ed7cdffd2acfb9353');
+ const rowSet=JSON.parse(fixtureBytes.toString('utf8')) as {scenarios:{id:string;turns:{text:string;checks:{id:string;path:string;op:string;value:unknown}[]}[]}[]};
+ const initial=await h.pg.owner.query('SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) AS ledger FROM finance.transaction x WHERE user_id=$1',[user]);
+ const {olderScalarExamples}=await import('./recognition-declared-finance-examples.ts');
+ const feeRows=rowSet.scenarios.filter(x=>x.id.startsWith('natural-fee-tariff-'));assert.equal(feeRows.length,4);
+ const cases:Array<{text:string;kind:string;reply:string;metric?:string;value?:string;checks?:typeof feeRows[number]['turns'][number]['checks']}>=[
+  ...feeRows.map(x=>({text:x.turns[0]!.text,kind:'fee_tariff',reply:'Для одной операции без минимума и максимума комиссии',checks:x.turns[0]!.checks})),
+  ...olderScalarExamples.filter(x=>x[0]==='loan_term'||x[0]==='refinance').map(([kind,text,metric,value])=>({text:text.replace(/аннуитет; |; аннуитет$|оба кредита аннуитетные; /iu,''),kind,
+    reply:kind==='loan_term'?'Аннуитетный график':'Оба кредита аннуитетные',metric,value})),
+ ];
+ let firstCase=true;
+ for(const c of cases){
+  const first=await fresh(c.text),opened=await task(first);
+  assert.equal(opened.status,200,JSON.stringify(opened.value));assert.equal(opened.value.answer.notice?.code,'ANALYZER_CONTRACT_PREMISE_REQUIRED',JSON.stringify(opened.value));
+  assert.equal(opened.value.answer.calculation,undefined);assert.equal(opened.value.result.planDigest,null);
+  if(firstCase){await restart();for(const text of ['Да','Оба кредита аннуитетные',c.reply+'; используй сумму 600 рублей']){
+   const bad={...first,id:randomUUID(),text};assert.equal((await task(bad)).status,409,text);assert.equal(await count(bad.id),0);}
+  }
+  const second={...first,id:randomUUID(),text:c.reply};assert.ok([403,404].includes((await task(second,h.foreignCookie)).status));
+  const result=await task(second);assert.equal(result.status,200,JSON.stringify(result.value));assert.equal(result.value.answer.calculation?.kind,c.kind,JSON.stringify(result.value));assert.equal(result.value.result.understandingCalls,0);
+  if(c.checks){
+   const {evaluateChecks}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
+   const original=c.checks.filter(x=>x.path.startsWith('answer.calculation.'));assert.ok(original.length);
+   assert.deepEqual(evaluateChecks(result.value,original as Parameters<typeof evaluateChecks>[1]),[]);
+  }else assert.equal(result.value.answer.calculation.metrics.find((m:{metricId:string})=>m.metricId===c.metric)?.value,c.value);
+  if(firstCase){
+   await restart();const rep=await task(second);assert.equal(rep.status,200);assert.equal(rep.value.result.replayed,true);assert.deepEqual(rep.value.answer,result.value.answer);
+   const displayed=await send('/finance/analyzer-state',{chatId:first.chatId,search:''});assert.equal(displayed.status,200);
+   assert.deepEqual(displayed.value.chats.find((c:{id:string})=>c.id===first.chatId).messages.find((m:{id:string})=>m.id===second.id).answer,result.value.answer);
+   assert.equal((await task({...second,id:randomUUID()})).status,409);firstCase=false;
+  }
+ }
+ for(const text of ['Рефинансирование: остаток 12000 рублей, текущая ставка 0%, оставшийся срок 12 месяцев, новая ставка 0%, новый срок 12 месяцев, разовые расходы 100 рублей.',
+  cases[0]!.text.replace('10000 рублей','10000 USD'),cases[0]!.text.replace('плюс 50 рублей','либо 50 рублей')]){
+  const r=await task(await fresh(text));assert.notEqual(r.value.answer?.notice?.code,'ANALYZER_CONTRACT_PREMISE_REQUIRED');assert.equal(r.value.answer?.calculation,undefined);
+ }
+ assert.deepEqual((await h.pg.owner.query('SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) AS ledger FROM finance.transaction x WHERE user_id=$1',[user])).rows,initial.rows);
+ assert.equal(await noCost(),0);
+});
