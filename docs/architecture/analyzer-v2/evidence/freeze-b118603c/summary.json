@@ -1,0 +1,138 @@
+{
+  "version": "cashneuro-frozen-local-handoff/1",
+  "tested": {
+    "sha": "b118603ce3c2e2ee0696634516dbf891aa35c88e",
+    "tree": "5b5c9b3ec0f9ad8f931b983e053254d67979d3c4"
+  },
+  "utc": [
+    "2026-12-24T19:29:07Z",
+    "2026-12-24T19:41:58Z"
+  ],
+  "strict": {
+    "api": "PASS",
+    "web": "PASS"
+  },
+  "coreHTTPPostgres": {
+    "passed": 185,
+    "total": 185,
+    "durationMs": 503890.250034
+  },
+  "publicDiagnostic": {
+    "admission": "BLOCKED",
+    "plan": "8ceacd91eb15970847bb4c6717147fa89dfcbb6bfef77338369927b2bad96f76",
+    "recordedBatches": 42,
+    "eligibleBatches": 42,
+    "pairing": {
+      "pairedReceiptTurns": 1469,
+      "jointlyObserved": 1140,
+      "previousObserved": 1140,
+      "currentObserved": 1140,
+      "observationGains": 0,
+      "observationLosses": 0,
+      "previousVerifiedLocal": 293,
+      "currentVerifiedLocal": 293,
+      "verifiedLocalGains": 0,
+      "verifiedLocalLosses": 0,
+      "comparableAssertionTurns": 318,
+      "failedToMet": 0,
+      "metToFailed": 0
+    },
+    "turnStates": {
+      "CAPTURED_WITHOUT_VERIFIED_ROUTE": 822,
+      "HTTP_UNAVAILABLE": 1,
+      "PRIOR_TURN_UNAVAILABLE": 328,
+      "VERIFIED_CLARIFICATION_ONLY": 13,
+      "VERIFIED_LOCAL_ROUTE": 293,
+      "VERIFIED_SAVED_VIEW_PRESENTATION_ONLY": 12
+    },
+    "original": {
+      "met": 3796,
+      "failed": 7992,
+      "notCharged": 7186,
+      "local": {
+        "met": 3796,
+        "failed": 7992
+      },
+      "browserWithoutCanonicalBatch": {
+        "met": 0,
+        "failed": 0
+      },
+      "browserOverlays": 0
+    },
+    "blockerFindings": {
+      "SIGNED_WINDOW_NOT_CERTIFIED": 27,
+      "SIGNED_CLARIFICATION_WITNESS_ABSENT": 77,
+      "EARLIER_TURN_NOT_VERIFIED": 328,
+      "LOCAL_BINDING_UNPROVED": 745,
+      "HTTP_CAUSE_UNCLASSIFIED": 1,
+      "SIGNED_OTHER_UNAVAILABILITY": 1,
+      "SIGNED_DEPENDENCY_UNAVAILABLE": 11
+    },
+    "presentation": {
+      "PASS": 0,
+      "FAIL": 4,
+      "BLOCKED": 0,
+      "NEEDS_REVIEW": 0
+    }
+  },
+  "findings": {
+    "periodAndSource": {
+      "local | SIGNED_WINDOW_NOT_CERTIFIED": 172,
+      "VERIFIED_CLARIFICATION_ONLY | no specified blocker": 49,
+      "local | no specified blocker": 65,
+      "VERIFIED_SAVED_VIEW_PRESENTATION_ONLY | no specified blocker": 8,
+      "local | SIGNED_OTHER_UNAVAILABILITY": 10,
+      "local | SIGNED_DEPENDENCY_UNAVAILABLE": 104
+    },
+    "unprovedRouteFailedAssertions": 7584,
+    "positiveRouteNoReason": {
+      "assertionCount": 65,
+      "turnCount": 15,
+      "byCapability": {
+        "empty-advanced-dialogues": 4,
+        "standard-ledger-advanced-history": 2,
+        "standard-ledger-analytical-comparison": 47,
+        "standard-ledger-deep-analytics": 8,
+        "standard-ledger-variants": 4
+      }
+    },
+    "weeklyChartPresentation": {
+      "batch": "B088",
+      "turn": 1,
+      "caseIds": [
+        "standard-ledger-deep-analytics/weekly-chart-baseline",
+        "standard-ledger-deep-analytics/weekly-chart-conversational",
+        "standard-ledger-deep-analytics/weekly-chart-structural",
+        "standard-ledger-deep-analytics/weekly-chart-boundary"
+      ],
+      "requestedFormat": "chart",
+      "requestedChart": "line",
+      "observedReason": "NO_VERIFIED_LOCAL_ROUTE",
+      "diagnostic": "LOCAL_BINDING_UNPROVED",
+      "presentationFAIL": 4,
+      "insidePositiveRouteNoReason": false,
+      "notProofOfRenderingOrArithmeticDefect": true
+    }
+  },
+  "parentComparisonSourcePins": {
+    "approvedSha256": "e5f68ef0ed1c51155596038478a75ebdefc388e131c2d54a121174f74caa964d",
+    "migrationSha256": "970485b86214b3143ec292667de35138b2f34d8a8571ef9697941de4ca86a061",
+    "candidatesSha256": "94ccd2cc79370b88289fce0a1e77af30daced1206df527b5a443adce7f268319",
+    "candidateDatasetsSha256": "7cf38884f4e751c6f0ec6ac3cace9984312ccf8a4de3e9b3c17f4bcfee6693b2",
+    "candidateFactMapSha256": "27f9f3fab4fd0173c9c2a93be11037ab73c9b0b731fdcada26920d8d6ae7b5f5",
+    "originalValidatorSha256": "401f4a6a12a3d7506d75a54aebd182eaef2df29229939874e522d98aa28d97ae",
+    "stage9SemanticSha256": "1a061e00c5ff5334468d113b7e6dd35d6ba52251df09dbf4f3e6362ce2da8df0",
+    "stage9PlanSha256": "2ac4430b29a3a53baa36753c219a613490328c772cef731c4cf30f78a24801ee"
+  },
+  "bundle": {
+    "file": "local-evidence.tar.gz",
+    "sha256": "f521ec29e9b011405fc7d9520701528ff16180f0a966f011a725c2f5a65f020c",
+    "size": 80839,
+    "members": 53
+  },
+  "realTraffic": false,
+  "private10B": "NOT_ACCESSED",
+  "formalT8": "NOT_RUN",
+  "formal10A": "NOT_RUN",
+  "paidCalls": 0
+}
