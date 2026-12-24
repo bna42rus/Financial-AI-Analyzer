@@ -2,6 +2,7 @@
  * model grant, quote revision or signed publication. Narrowest grant wins for
  * new requests; replay uses the original profile digest, never this ordering. */
 export const statedProfiles={
+ minimized_single:{purpose:'cashneuro-operator-minimized-proposal/1',profile:'operator-minimized-stated-proposal/1',template:'closed-redacted-role-links/1',intentVersion:'cashneuro-fresh-minimized/1',policy:'operator_minimized'},
  registry_proposal_single:{purpose:'cashneuro-application-synthetic-proposal-only/2',profile:'application-synthetic-registry-proposal-only',template:'synthetic-source-registry-proposal/2',intentVersion:'cashneuro-fresh-proposal/2',policy:'synthetic_registry_proposal'},
  proposal_single:{purpose:'cashneuro-application-synthetic-proposal-only/1',profile:'application-synthetic-proposal-only',template:'synthetic-typed-proposal/1',intentVersion:'cashneuro-fresh-proposal/1',policy:'synthetic_proposal'},
  single:{purpose:'cashneuro-application-stated-calculator-offline/1',profile:'application-stated-calculator-offline',template:'stated-source-terms/1',intentVersion:'cashneuro-stated-calculator-intent/1',policy:'original'},
@@ -15,16 +16,16 @@ export const statedProfiles={
 } as const;
 for(const profile of Object.values(statedProfiles))Object.freeze(profile);Object.freeze(statedProfiles);
 export type StatedLane=keyof typeof statedProfiles;
-export type SingleLane='registry_proposal_single'|'proposal_single'|'single'|'declared_single'|'alternative_single';
+export type SingleLane='minimized_single'|'registry_proposal_single'|'proposal_single'|'single'|'declared_single'|'alternative_single';
 export type PairLane=Exclude<StatedLane,SingleLane>;
 export type StatedSinglePolicy=typeof statedProfiles[SingleLane]['policy'];
 export type StatedSingleVersion=typeof statedProfiles[SingleLane]['intentVersion'];
 export type StatedPairPolicy=typeof statedProfiles[PairLane]['policy'];
-export const singleLanes=Object.freeze(['single','declared_single','alternative_single','proposal_single','registry_proposal_single'] as const);
+export const singleLanes=Object.freeze(['single','declared_single','alternative_single','proposal_single','registry_proposal_single','minimized_single'] as const);
 export const pairLanes=Object.freeze(['pair','registered_pair','declared_pair','alternative_pair','private_pair'] as const);
 export const declaredOutputLimit=2048;
 export function isStatedPairLane(lane:StatedLane):lane is PairLane{return (pairLanes as readonly StatedLane[]).includes(lane);}
-export function declaredStatedLane(lane:StatedLane){return lane==='registry_proposal_single'||lane==='proposal_single'||statedProfiles[lane].policy==='declared_finance'||statedProfiles[lane].policy==='alternative_finance'||statedProfiles[lane].policy==='private_native';}
+export function declaredStatedLane(lane:StatedLane){return lane==='minimized_single'||lane==='registry_proposal_single'||lane==='proposal_single'||statedProfiles[lane].policy==='declared_finance'||statedProfiles[lane].policy==='alternative_finance'||statedProfiles[lane].policy==='private_native';}
 export function declaredStatedPurpose(purpose:unknown){return ([...singleLanes,...pairLanes] as StatedLane[]).some(l=>declaredStatedLane(l)&&statedProfiles[l].purpose===purpose);}
 // Explicitly a local synthetic byte-count envelope, not a live tokenizer claim.
 export function declaredRowsOutputBound(rows:readonly object[]){return Buffer.byteLength(JSON.stringify({tasks:rows}))+32;}

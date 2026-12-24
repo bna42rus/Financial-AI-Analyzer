@@ -6,7 +6,7 @@ import {isSpendableScenarioTitle} from './analyzer-recognition-spendable-basis.t
 import {applicationOperationListProfile} from './analyzer-recognition-read-contract.ts';
 import {CostError} from '../../../packages/analyzer/src/cost.ts';
 import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
-import {offerStatedCalculatorIntent,admitStatedCalculatorIntent,statedIntentBelongsTo} from './analyzer-recognition-calculator-binding.ts';
+import {minimizedOfferedPacket,resolveMinimizedReply,offerStatedCalculatorIntent,admitStatedCalculatorIntent,statedIntentBelongsTo} from './analyzer-recognition-calculator-binding.ts';
 import {bindPrivateNativeCalculatorGroup,livePrivateNativeCalculatorGroup,offerStatedPair,readStatedPairProjection,readStatedPairQuote,readCheckedStatedPair,statedPairNative,type StatedPairQuote} from './analyzer-recognition-stated-pair.ts';
 import {pairLanes,singleLanes,pairProfileForPurpose,singleProfileForPurpose,declaredOutputLimit,declaredStatedPurpose} from './analyzer-recognition-stated-profiles.ts';
 import {armPairedStatedTurn,armStatedTurn,statedSingletonOutputBound,type StatedTurn} from './analyzer-recognition-stated-application.ts';
@@ -530,7 +530,7 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
       const interpretation=native.owner==='deposit'&&proof.node.proof==='model_only'
         ?'Понял вопрос как расчёт остатка вклада к концу срока. ':proof.node.proof==='model_only'&&
          proof.obligations.some(o=>o.atom.role==='interpreted_stated_hypothetical_outcome')?`По введённым условиям: ${native.label}. `:'';
-      const text=interpretation+recognitionNativePublicText(native,calculation);
+      const text=interpretation+(proof.obligations.some(o=>o.atom.role==='stated_cost_not_applied_to_scenario')?'По вашему условию разовые расходы исключены только из этого сценария. ':'')+recognitionNativePublicText(native,calculation);
       return { label: native.label, answer: { registryVersion, mode, calculation, text } };
     }
     // Formula's separate adapter already authenticated text from the same
@@ -837,6 +837,11 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   const localTicket = Object.freeze({});
   const ports: RecognitionCoordinatorPorts<object> = {
     now: () => performance.now(),
+    ...(singleProfile?.policy==='operator_minimized'?{minimized:{
+      packet:()=>source&&statedOffer?minimizedOfferedPacket(statedOffer,source):null,
+      resolve:(reply:string,b:import('../../../packages/analyzer/src/next/recognition-budget.ts').RecognitionWorkBudget)=>{
+       if(!source||!statedOffer)throw new TypeError('MINIMIZED_PROPOSAL_UNPROVED');return resolveMinimizedReply(reply,statedOffer,source,context.basis,b);}
+    }}:{}),
     ...(paired&&stated?{scopedPair:{
       ...(deploymentScope==='staging'?{deploymentScope:'staging' as const}:{}),
       active:()=>source&&pairOffer&&livePair()?{pair:pairOffer,source}:null,

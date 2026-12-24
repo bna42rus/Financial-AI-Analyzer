@@ -1,3 +1,5 @@
+import {minimizeStatedSource,isMinimizedPacket,stagedDirective,type MinimizedPacket} from './analyzer-recognition-minimized-source.ts';
+import {minimizedReply} from './analyzer-recognition-minimized-policy.ts';
 import {structuredSourceTerms,type StructuredSourceTerms} from './analyzer-recognition-structured-terms.ts';
 import {explicitArithmetic,issueFlatTermsFrame,structuredTermsOwner,type FlatTermsFrame} from './analyzer-recognition-flat-terms-frame.ts';
 import {registryProposalSelection,proposalRegistryOwner,type RegistrySelection} from './analyzer-recognition-proposal-registry.ts';
@@ -653,7 +655,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
   observeLoanRateGap?: (proof:RecognitionLoanRateCadenceSourceProof) => void,newTopic?:RecognitionNewTopic,
   observePrincipalRef?: (proof:RecognitionLoanPrincipalRefSource) => void,
   observeLoanTermsDraft?: (proof:RecognitionLoanTermsDraftSource) => void,depositIntentDraft?:DepositIntentDraftCapture,
-  extraScope?:Readonly<{kind:'registry-proposed-owner';owner:string}|{kind:'proposed-owner';owner:ProposalOwner}|{kind:'declared-contract-premise';capture:(p:ContractPremiseGap)=>void}|{kind:'goal-budget-income-basis';capture:(proof:RecognitionGoalBudgetIncomeDraftSource)=>void}|
+  extraScope?:Readonly<{kind:'minimized-proposed-owner';owner:string;packet:MinimizedPacket}|{kind:'registry-proposed-owner';owner:string}|{kind:'proposed-owner';owner:ProposalOwner}|{kind:'declared-contract-premise';capture:(p:ContractPremiseGap)=>void}|{kind:'goal-budget-income-basis';capture:(proof:RecognitionGoalBudgetIncomeDraftSource)=>void}|
    {kind:'goal-rate-period';capture:(gap:GoalRateGap)=>void}|{kind:'owned-loan-comparison'}|{kind:'loan-result';scope:RecognitionLoanResultScope}|{kind:'deposit-frequency-guide'}|{kind:'explicit-native-outcome';scope:ExplicitNativeOutcome}>) {
   const guideDepositFrequency=extraScope?.kind==='deposit-frequency-guide'&&!segment&&!newTopic&&!observeLoanRateGap&&!observePrincipalRef&&
     !observeLoanTermsDraft&&!depositIntentDraft&&(missingMode==='deposit-v1'||missingMode==='savings-horizon-writer');
@@ -822,11 +824,12 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       (x===tableHead||x.kind==='operation'&&feeOwner(x.key)||(first||stagedScalar)&&x.kind==='operation'&&(generalOperations.has(fold(t.slice(x.start,x.end)))||!!recognitionScalarFinancePolicy(x.key)))||
       ((first||goalQuestion||x.kind==='operation'&&x.key===goalTerm)&&!!goalOwner(x))));
     const named=new Map<string,{owner:string;head:Span}>();
+    const stagedMin=extraScope?.kind==='minimized-proposed-owner'&&isMinimizedPacket(extraScope.packet,source)&&extraScope.packet.public.candidates.includes(extraScope.owner);
     const proposalScope=extraScope?.kind==='proposed-owner'?isSyntheticProposalSource(source,basis):
-      extraScope?.kind==='registry-proposed-owner'&&proposalRegistryOwner(extraScope.owner)&&isScopedSyntheticProposalSource(source,basis,proposalRegistryOwner,true);
-    const later=(extraScope?.kind==='proposed-owner'||extraScope?.kind==='registry-proposed-owner')&&proposalScope&&!segment&&!newTopic&&!depositIntentDraft&&missingMode==='none'?
-     proposedHeading(source,extraScope.owner,extraScope.kind==='registry-proposed-owner'):null;
-    if(extraScope?.kind==='proposed-owner'||extraScope?.kind==='registry-proposed-owner'){if(!later||categoryShadow)return unresolved('model_proposal_source_not_corrob');named.set(extraScope.owner+':'+later.end,{owner:extraScope.owner,head:later});}
+      (extraScope?.kind==='registry-proposed-owner'||stagedMin)&&proposalRegistryOwner(extraScope!.owner)&&isScopedSyntheticProposalSource(source,basis,proposalRegistryOwner,true);
+    const later=(extraScope?.kind==='proposed-owner'||extraScope?.kind==='registry-proposed-owner'||stagedMin)&&proposalScope&&!segment&&!newTopic&&!depositIntentDraft&&missingMode==='none'?
+     proposedHeading(source,extraScope!.owner,extraScope!.kind!=='proposed-owner',stagedMin?stagedDirective(source)?.end??0:0):null;
+    if(extraScope?.kind==='proposed-owner'||extraScope?.kind==='registry-proposed-owner'||stagedMin){if(!later||categoryShadow)return unresolved('model_proposal_source_not_corrob');named.set(extraScope.owner+':'+later.end,{owner:extraScope.owner,head:later});}
     const addTitle=(owner:string,head:Span)=>{
       if(owners.has(owner)&&/^\s*[:;\n,]/u.test(t.slice(head.end,after.end)))named.set(owner+':'+head.end,{owner,head});
     };
@@ -855,7 +858,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     // Ordinary complete loan/deposit clauses and named goals are hypothetical.
     // No implicit calculation is admitted inside a mixed/partial turn or for
     // an unowned amount followed by an arbitrary percentage.
-    if(!newTopic&&!first&&(segment&&!depositIntentDraft&&!loanOption&&!loanResult&&!(independentScalar&&[...named.values()].some(x=>feeOwner(x.owner)))||(![...named.values()].some(x=>goals.has(x.owner)||x.owner==='investment_change'||feeOwner(x.owner)||tableHead?.key===x.owner||(extraScope?.kind==='proposed-owner'||extraScope?.kind==='registry-proposed-owner')&&x.owner===extraScope.owner&&!!later||bufferHeader||x.owner===insuranceOwner||stagedScalar&&allowedDraftOwner(x.owner))&&
+    if(!newTopic&&!first&&(segment&&!depositIntentDraft&&!loanOption&&!loanResult&&!(independentScalar&&[...named.values()].some(x=>feeOwner(x.owner)))||(![...named.values()].some(x=>goals.has(x.owner)||x.owner==='investment_change'||feeOwner(x.owner)||tableHead?.key===x.owner||(extraScope?.kind==='proposed-owner'||extraScope?.kind==='registry-proposed-owner'||stagedMin)&&x.owner===extraScope.owner&&!!later||bufferHeader||x.owner===insuranceOwner||stagedScalar&&allowedDraftOwner(x.owner))&&
       (heads.length!==1||!['loan','deposit'].includes(heads[0]!.key)))))return unresolved('unproved_calculator_intent');
     let owner:string,head:Span,fields:Span[]=[],principalReference:NamedLoanPrincipalRef|undefined;
     const bound:Slot[]=[], unqualifiedRates:LoanRateGap[]=[], unqualifiedDepositFrequency:Span[]=[];
@@ -1734,16 +1737,19 @@ function admitStatedCandidate(draft:DepositIntentDraft,question:Span,decoded:Rec
  * Issuing an offer does not authorize dispatch; admission does not authorize cost or publication. */
 import {singleProfileForPolicy,type StatedSinglePolicy,type StatedSingleVersion} from './analyzer-recognition-stated-profiles.ts';
 type ProvedStatedIntent=Readonly<{version:StatedSingleVersion;frame:RecognitionSourceFrame;owner:IntentOwner;candidate:string}>;
-type UnselectedStatedIntent=Readonly<{version:'cashneuro-fresh-proposal/1'|'cashneuro-fresh-proposal/2';frame:RecognitionSourceFrame;owner:null;candidate:null}>;
+type UnselectedStatedIntent=Readonly<{version:'cashneuro-fresh-proposal/1'|'cashneuro-fresh-proposal/2'|'cashneuro-fresh-minimized/1';frame:RecognitionSourceFrame;owner:null;candidate:null}>;
 export type StatedCalculatorIntent=ProvedStatedIntent|UnselectedStatedIntent;
+const minimizedOffers=new WeakMap<StatedCalculatorIntent,MinimizedPacket>();
+export function minimizedOfferedPacket(o:StatedCalculatorIntent,s:RecognitionExtractionSource){const p=minimizedOffers.get(o);return p&&isMinimizedPacket(p,s)?p:null;}
+const minimizedBound=new WeakMap<StatedCalculatorIntent,Proven>();
 const proposalOffers=new WeakMap<UnselectedStatedIntent,RecognitionExtractionSource>();
 const registryOffers=new WeakMap<UnselectedStatedIntent,RegistrySelection>();
 export function unselectedProposalSelection(o:StatedCalculatorIntent,s:RecognitionExtractionSource){
  if(o.owner!==null||proposalOffers.get(o)!==s||!isIssuedRecognitionExtractionSource(s))return null;
- return o.version==='cashneuro-fresh-proposal/2'?registryOffers.get(o)??null:{owners:proposalOwners,candidates:proposalCandidates,bound:proposalResponseBound,policyDigest:null};
+ return o.version==='cashneuro-fresh-minimized/1'||o.version==='cashneuro-fresh-proposal/2'?registryOffers.get(o)??null:{owners:proposalOwners,candidates:proposalCandidates,bound:proposalResponseBound,policyDigest:null};
 }
 const statedOffers=new WeakMap<StatedCalculatorIntent,{source:RecognitionExtractionSource;draft:DepositIntentDraft;question:Span}>();
-export function offerStatedCalculatorIntent(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,grant?:boolean|Exclude<StatedSinglePolicy,'synthetic_proposal'|'synthetic_registry_proposal'>):ProvedStatedIntent|null;
+export function offerStatedCalculatorIntent(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,grant?:boolean|Exclude<StatedSinglePolicy,'synthetic_proposal'|'synthetic_registry_proposal'|'operator_minimized'>):ProvedStatedIntent|null;
 export function offerStatedCalculatorIntent(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,grant:StatedSinglePolicy|boolean):StatedCalculatorIntent|null;
 export function offerStatedCalculatorIntent(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,grant:boolean|StatedSinglePolicy=false){
  const policy=typeof grant==='boolean'?grant?'declared_finance':'original':grant,profile=singleProfileForPolicy(policy);if(!profile)return null;
@@ -1751,6 +1757,12 @@ export function offerStatedCalculatorIntent(source:RecognitionExtractionSource,b
  // Preserve original source offer exactly; the new singleton must not send
  // a deterministic query or an unproved split to a paid interpreter.
  if(policy!=='original'&&bindRecognitionCalculatorQuery(source,basis,budget).status!=='unresolved')return null;
+ if(policy==='operator_minimized'){
+  const p=minimizeStatedSource(source,basis,budget);if(!p)return null;
+  const selection=registryProposalSelection(source,basis,budget);if(!selection)return null;
+  const offer:UnselectedStatedIntent=freezeRecognitionValue({version:'cashneuro-fresh-minimized/1',frame:source.frame,owner:null,candidate:null});
+  registryOffers.set(offer,selection);proposalOffers.set(offer,source);minimizedOffers.set(offer,p);return offer;
+ }
  if(policy==='synthetic_proposal'||policy==='synthetic_registry_proposal'){
   const selection=policy==='synthetic_registry_proposal'?registryProposalSelection(source,basis,budget):null;
   if((policy==='synthetic_registry_proposal'?!selection:!isSyntheticProposalSource(source,basis))||proveGoalNetIncomeGap(source,basis,budget,true)||proveGoalRateGap(source,basis,budget)||
@@ -1809,6 +1821,13 @@ export function statedIntentCanonicalRow(o:StatedCalculatorIntent,s:RecognitionE
 export const statedIntentSurface=(o:StatedCalculatorIntent,s:RecognitionExtractionSource)=>o.owner!==null&&statedIntentBelongsTo(o,s)?owners.get(o.owner)!.surface:null;
 export function admitStatedCalculatorIntent(offer:StatedCalculatorIntent,decoded:RecognitionQuotedReply,projection:RecognitionProjection,
  source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+ if(offer.version==='cashneuro-fresh-minimized/1'){
+  const p=minimizedBound.get(offer);minimizedBound.delete(offer);
+  if(!p||!minimizedOfferedPacket(offer,source)||!isRecognitionQuotedReply(decoded,projection,source.frame)||decoded.blocked.length||
+   decoded.rows.length!==1||decoded.frame.tasks.length!==1||!isDeepStrictEqual(decoded.frame.tasks[0],p.expectedTask)||
+   !isDeepStrictEqual(decoded.candidateTasks,[{...p.expectedTask,...owners.get(p.node.operation!)!.leaf}])||!verifyRecognitionCalculatorCandidate(p,p.expectedTask,budget))return null;
+  return admitCalculatorSource(source,p.semantic,{...p.node,proof:'model_only'},p.obligations,budget);
+ }
  if(offer.owner===null){
   const selection=unselectedProposalSelection(offer,source),v2=offer.version==='cashneuro-fresh-proposal/2';
   if(!selection||(v2?!isDeepStrictEqual(selection,registryProposalSelection(source,basis,budget)):!isSyntheticProposalSource(source,basis))||
@@ -2527,4 +2546,37 @@ export function proposeGoalNetIncomeCompletion(gap:GoalNetIncomeGap,originalLeng
  const l=proveRecognitionGoalBudgetNetIncomeLiteral(source,budget);
  if(!l||l.minor!==gap.unknown.minor)return bad;
  return proposeLiteralCompletion(gap,source,{sourceUnit:l.unit,normalizedValue:l.minor,spans:l.spans},budget,l.spans.net);
+}
+
+/** After exactly one minimized reply: bind the proposed operation and every unique slot to the real source.
+ * Never accept a model-supplied amount, fallback scope or output. The inner C04/C09 semantic is rebuilt locally. */
+export function resolveMinimizedReply(text:string,o:StatedCalculatorIntent,s:RecognitionExtractionSource,basis:JsonObject,b:RecognitionWorkBudget){
+ const packet=minimizedOfferedPacket(o,s);if(!packet||text.length>4096)throw new TypeError('MINIMIZED_PROPOSAL_UNPROVED');
+ const fail=():never=>{throw new TypeError('MINIMIZED_PROPOSAL_UNPROVED');};
+ const r=JSON.parse(text);if(!jsonRecord(r)||JSON.stringify(r)!==text.replace(/[ \t\n\r]/gu,'')||
+ !exactKeys(r,['version','operation','relation','bindings'])||r.version!==minimizedReply||r.relation!==packet.relation||!jsonRecord(r.bindings)||
+ !proposalRegistryOwner(r.operation)||!packet.public.candidates.includes(r.operation))return fail();
+ const owner=r.operation,p=bindCalculatorSource(s,basis,b,undefined,'none',undefined,undefined,undefined,undefined,undefined,{kind:'minimized-proposed-owner',owner,packet});
+ if(p.status!=='proven'||p.node.operation!==owner||!p.node.parameters||!verifyRecognitionCalculatorCandidate(p,p.expectedTask,b))return fail();
+ const keys=Object.keys(p.node.parameters),slots=packet.slots;
+ if(!exactKeys(r.bindings,keys)||keys.length!==slots.length||new Set(Object.values(r.bindings)).size!==slots.length)return fail();
+ for(const role of keys){
+  const a=slots.find(x=>x.ref===(r.bindings as JsonObject)[role]),v=p.obligations.filter(x=>x.id==='calculator:'+role+':value');
+  if(!a||!a.roles.includes(role)||v.length!==1||v[0]!.atom.unit!==a.unit||v[0]!.start>a.start||a.end>v[0]!.end)return fail();
+ }
+ let bound=p;
+ const d=stagedDirective(s);if(d){
+  const param=d.role,raw=p.node.parameters[param],original=p.obligations.filter(x=>x.id==='calculator:'+param+':value');
+  if(owner!=='refinance'||typeof raw!=='string'||!/^\d+$/u.test(raw)||original.length!==1||
+    r.relation!==d.relation+':'+r.bindings[param])return fail();
+  if(d.relation==='exclude'){
+   // An explicit hypothetical ignores the stated fee; never record its original amount as zero, or apply this rule to another field.
+   const parameters={...p.node.parameters,[param]:'0'},task={...p.expectedTask,parameters},semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[task]}));
+   const obligations=p.obligations.map(x=>x.atom.path[0]==='parameters'&&x.atom.path[1]===param?
+    {...x,start:d.start,end:d.end,atom:{...x.atom,normalized:'0',role:'explicit_scenario_excludes_upfront_cost'}}:x);
+   const v=original[0]!;obligations.push({id:'calculator:cost-stated-but-excluded',start:v.start,end:v.end,atom:{branch:'calculator',owner,kind:'intent',path:['action'],normalized:p.expectedTask.action!,role:'stated_cost_not_applied_to_scenario',unit:null,polarity:'positive',scope:'hypothetical'}});
+   const checked=admitCalculatorSource(s,semantic,{...p.node,parameters},obligations,b);if(!checked)return fail();bound=checked;
+  }
+ }
+ minimizedBound.set(o,bound);return {text:JSON.stringify({tasks:[bound.expectedTask]}),owner};
 }

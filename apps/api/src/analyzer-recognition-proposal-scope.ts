@@ -29,16 +29,30 @@ export function isScopedSyntheticProposalSource(s:RecognitionExtractionSource,ba
  * not stripped. All operand clauses are then rebound using their actual
  * offsets by the existing C04 role table, units and model-premise checks. */
 const discourse=new Set('а бы дай давай для меня мне можно пожалуйста помоги помогите посчитать рассчитать вычислить понять узнать узнать что даст каков какой будет был результат итог расчёт расчет оценить сравнить хочу вопрос про по'.split(' '));
-export function proposedHeading(s:RecognitionExtractionSource,owner:string,nestedCategory=false){
+export function proposedHeading(s:RecognitionExtractionSource,owner:string,nestedCategory=false,headingStart=0){
  const q=s.evidence.text,end=q.indexOf(':');if(end<3||end>160)return null;
- const h=s.evidence.lexical.filter(x=>x.kind==='operation'&&x.start<end&&x.end<=end);
+ const h=s.evidence.lexical.filter(x=>x.kind==='operation'&&x.start>=headingStart&&x.start<end&&x.end<=end);
  const own=h.filter(x=>x.key===owner);
  if(!own.length||own.some(x=>x.start!==own[0]!.start||x.end!==own[0]!.end))return null;
  const target=own[0]!;
  if(h.some(x=>x.key!==owner&&!(nestedCategory&&!recognitionNativeCalculator(x.key)&&x.start>=target.start&&x.end<=target.end&&
   (x.start>target.start||x.end<target.end))))return null;
- const a=own[0]!,rest=q.slice(0,a.start)+' '+q.slice(a.end,end);
+ const a=own[0]!,rest=q.slice(headingStart,a.start)+' '+q.slice(a.end,end);
  const words=rest.toLocaleLowerCase('ru').replaceAll('ё','е').split(/[\s,?!—–-]+/u).filter(Boolean);
  if(!words.length||words.some(w=>!discourse.has(w)))return null;
  return {start:0,end};
+}
+
+/** Text declassification is separate from recognizing a heading. Emit only
+ * registered operation IDs and closed speech-act tokens. Reject historical
+ * tense and comparison outside a verified comparison family. */
+export function minimizedHeading(s:RecognitionExtractionSource,owner:string,offset:number){
+ const h=proposedHeading(s,owner,true,offset);if(!h)return null;
+ const op=s.evidence.lexical.find(x=>x.kind==='operation'&&x.key===owner&&x.start>=offset&&x.end<=h.end);if(!op)return null;
+ const words=(s.evidence.text.slice(offset,op.start)+' '+s.evidence.text.slice(op.end,h.end)).toLowerCase().replaceAll('ё','е').split(/[\s,?!—–-]+/u).filter(Boolean);
+ if(words.includes('был')||words.includes('сравнить')&&owner!=='refinance')return null;
+ const acts=new Map([['сравнить','сравнить'],['оценить','оценить'],['рассчитать','рассчитать'],['посчитать','рассчитать'],['вычислить','вычислить'],
+  ['узнать','узнать'],['понять','понять'],['даст','что даст'],['будет','каким будет результат']]);
+ const speech=words.flatMap(w=>acts.has(w)?[acts.get(w)!]:[]);if(!speech.length||speech.length>4)return null;
+ return speech.join(' — ')+' '+owner;
 }

@@ -1,3 +1,4 @@
+import {hasStagedMinimizedMount} from './analyzer-recognition-stated-application.ts';
 import {readStagedExactWriter,stagedExactServingVersion} from './analyzer-recognition-staging-exact-serving.ts';
 /** Stock /finance/analyzer-task admission for an explicitly installed offline
  * semantic resource. Only a source-proved public extent can leave this actor;
@@ -217,7 +218,7 @@ export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:
     if(stageRuntime&&/из\s+раздела\s+[0-9]/iu.test(q.text))throw new HttpError(409,'ANALYZER_STAGING_EXACT_ROUTE_UNAVAILABLE');
     const local=selectRecognitionPrivateComparisonRoute(issued.source,basis,budget);
     if(local.status!=='deny'||local.reason!=='out_of_closed_allowlist')return await native();
-    if(pairs.length&&bindRecognitionCalculatorQuery(issued.source,basis,budget).status==='unresolved'){
+    if((!stageRuntime||!hasStagedMinimizedMount(stageRuntime))&&pairs.length&&bindRecognitionCalculatorQuery(issued.source,basis,budget).status==='unresolved'){
      // Use the narrowest applicable grant. A retired v2 reply never reopens using v1.
      const selected=pairs.find(x=>offerStatedPair(issued.source,basis,budget,x.policy))?.r;
      if(selected){
@@ -227,7 +228,7 @@ export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:
      }
     }
     if(singles.length&&bindRecognitionCalculatorQuery(issued.source,basis,budget).status==='unresolved'){
-     const selected=singles.find(x=>offerStatedCalculatorIntent(issued.source,basis,budget,x.policy))?.r;
+     const selected=singles.find(x=>(!stageRuntime||!hasStagedMinimizedMount(stageRuntime)||x.r.lane==='minimized_single')&&offerStatedCalculatorIntent(issued.source,basis,budget,x.policy))?.r;
      if(selected){
       if(!await recognitionHasNoCommercialRows(db,ownerId,q.id))throw new HttpError(409,'AI_REQUEST_CHANGED');
       await terminal(db);if(statedApplicationResource(runtime,pool,ownerId,selected.lane)!==selected)throw new HttpError(409,'AI_STATE_CHANGED');

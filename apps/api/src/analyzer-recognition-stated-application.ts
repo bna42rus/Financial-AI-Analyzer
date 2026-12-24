@@ -1,3 +1,8 @@
+import {readPreparedStagingProfile,type prepareStagingProfile} from './analyzer-recognition-staging-profile-preparation.ts';
+import {minimizedPolicy} from './analyzer-recognition-minimized-policy.ts';
+import {readStagingMinimizedServing} from './analyzer-recognition-staging-release.ts';
+import {minimizedOfferedPacket,resolveMinimizedReply} from './analyzer-recognition-calculator-binding.ts';
+import {quotedMinimizedPacket,recognitionCallContract} from './analyzer-recognition-dispatch.ts';
 import {proposalOwner} from './analyzer-recognition-proposal-scope.ts';
 import {proposalRegistryOwner,proposalRegistryInventory,proposalRegistryPinnedDigest} from './analyzer-recognition-proposal-registry.ts';
 import {unselectedProposalSelection} from './analyzer-recognition-calculator-binding.ts';
@@ -45,7 +50,8 @@ const alternativePairAuthorities=new WeakMap<RecognitionDeterministicRuntime,{re
 const privatePairAuthorities=new WeakMap<RecognitionDeterministicRuntime,{resource:Resource;interpret:Interpret;live:()=>boolean}>();
 const proposalAuthorities=new WeakMap<RecognitionDeterministicRuntime,{resource:Resource;interpret:Interpret;live:()=>boolean}>();
 const registryProposalAuthorities=new WeakMap<RecognitionDeterministicRuntime,{resource:Resource;interpret:Interpret;live:()=>boolean}>();
-const table=(lane:StatedLane)=>({registry_proposal_single:registryProposalAuthorities,proposal_single:proposalAuthorities,private_pair:privatePairAuthorities,alternative_single:alternativeSingleAuthorities,alternative_pair:alternativePairAuthorities,single:authorities,declared_single:declaredSingleAuthorities,pair:pairedAuthorities,registered_pair:registeredPairAuthorities,declared_pair:declaredPairAuthorities})[lane];
+const neverSynthetic=new WeakMap<RecognitionDeterministicRuntime,{resource:Resource;interpret:Interpret;live:()=>boolean}>();
+const table=(lane:StatedLane)=>({minimized_single:neverSynthetic,registry_proposal_single:registryProposalAuthorities,proposal_single:proposalAuthorities,private_pair:privatePairAuthorities,alternative_single:alternativeSingleAuthorities,alternative_pair:alternativePairAuthorities,single:authorities,declared_single:declaredSingleAuthorities,pair:pairedAuthorities,registered_pair:registeredPairAuthorities,declared_pair:declaredPairAuthorities})[lane];
 const deny=()=>new TypeError('APPLICATION_STATED_TERMS_UNAVAILABLE');
 /** Only an operator may install this callback on its own stock runtime; no HTTP/config field, fixture enrollment or public reader can do so. */
 export function installStatedCalculatorAuthority(config:Config,runtime:RecognitionDeterministicRuntime,provider:AssistantProvider,ownerId:string,interpret:Interpret){
@@ -82,7 +88,7 @@ export function installSyntheticTypedProposalAuthority(config:Config,runtime:Rec
 function installStated(config:Config,runtime:RecognitionDeterministicRuntime,provider:AssistantProvider,ownerId:string,interpret:Interpret,lane:StatedLane){
  const authority=table(lane),purpose=purposeOf(lane);
  const archive=readRecognitionApplicationArchive(runtime,config.pool),brand=syntheticSharedBudgetTestProviderScope(provider);
- if(config.environment!=='test'||!archive||authority.has(runtime)||!operatorStatementArchiveAllowsOwner(archive,ownerId)||typeof interpret!=='function'||
+ if(lane==='minimized_single'||config.environment!=='test'||!archive||authority.has(runtime)||!operatorStatementArchiveAllowsOwner(archive,ownerId)||typeof interpret!=='function'||
     brand?.profile!=='scoped_36'||brand.ownerId!==ownerId||brand.pool!==config.pool||brand.lane!=='assistant')throw deny();
  const pool=config.pool,monthly=createSyntheticSharedMonthlyCostGrant(provider,ownerId),profile=operatorStatementArchiveBinding(archive);
  if(!monthly||!profile||!isSyntheticBudgetedScopedCompoundCostGrant(monthly,provider,pool,ownerId))throw deny();
@@ -109,7 +115,7 @@ export function installStagingStatedCalculatorAuthorities(runtime:RecognitionSta
  let byOwner=stagingAuthorities.get(runtime);if(!byOwner){byOwner=new Map();stagingAuthorities.set(runtime,byOwner);}
  if(byOwner.has(ownerId))throw deny();const lanes=new Map<StatedLane,Authority>();
  for(const lane of [...singleLanes,...pairLanes]){
-  if(lane==='proposal_single'||lane==='registry_proposal_single')continue; // old release authorization cannot send unclassified user text.
+  if(lane==='minimized_single'||lane==='proposal_single'||lane==='registry_proposal_single')continue; // old release authorization cannot send unclassified user text.
   const stage=Object.freeze({pin,email,binding:release.binding});
   const profileDigest=recognitionDigest({purpose:'cashneuro-staging-stated-calculator/1',lane,ownerId,releaseBinding:release.binding,
    rolePolicy:statedProfiles[lane].policy,certificate:release.certificate});
@@ -120,6 +126,28 @@ export function installStagingStatedCalculatorAuthorities(runtime:RecognitionSta
   }}));
  }
  byOwner.set(ownerId,lanes);
+}
+const minimizedCounters=new WeakMap<Resource,NonNullable<ReturnType<typeof readStagingMinimizedServing>>['countTokens']>();
+// Sticky privacy mode: withholding or revoking the current approval must never fall back to an older raw-text sender.
+const minimizedMounts=new WeakSet<RecognitionStagingApplicationRuntime>();
+export const hasStagedMinimizedMount=(r:RecognitionStagingApplicationRuntime)=>minimizedMounts.has(r);
+export function installStagedMinimizedProposal(runtime:RecognitionStagingApplicationRuntime,pool:Pool,ownerId:string,
+ prep:ReturnType<typeof prepareStagingProfile>,current:()=>Readonly<{payload:string;signature:string}>|null){
+ const actor=readRecognitionStagingApplicationOwner(runtime,pool,ownerId);if(!actor||minimizedMounts.has(runtime)||!proposalRegistryInventory().pinned)throw deny();
+ const {pin,email,provider}=actor,base=readRecognitionStagingReleasePin(pin,pool,provider,ownerId,email);
+ const inspect=()=>{try{const p=readPreparedStagingProfile(prep,runtime,pool,ownerId),v=current(),a=readRecognitionStagingApplicationOwner(runtime,pool,ownerId);
+  return p?.profile==='registry_proposal_v2'&&p.namespace===prep.namespace&&v&&a?.pin===pin&&a.provider===provider&&a.email===email?
+   readStagingMinimizedServing(pin,v.payload,v.signature,ownerId,p.namespace):null;}catch{return null;}};
+ const signed=inspect();if(!base||!signed)throw deny();
+ const owners=stagingAuthorities.get(runtime)??new Map<string,Map<StatedLane,Authority>>(),lanes=owners.get(ownerId)??new Map<StatedLane,Authority>();
+ if(lanes.has('minimized_single'))throw deny();owners.set(ownerId,lanes);stagingAuthorities.set(runtime,owners);
+ const lane='minimized_single',stage=Object.freeze({pin,email,binding:base.binding}),certificate=signed.certificate;
+ const profileDigest=recognitionDigest({purpose:statedProfiles[lane].purpose,lane,ownerId,releaseBinding:base.binding,preparedNamespace:prep.namespace,
+  registry:proposalRegistryPinnedDigest,policy:minimizedPolicy,approval:signed.digest,certificate});
+ const resource:Resource=Object.freeze({lane,runtime,pool,ownerId,provider,stage,profileDigest,certificate});
+ let revoked=false;const live=()=>{if(!revoked&&inspect()?.digest!==signed.digest)revoked=true;return !revoked;};
+ minimizedCounters.set(resource,async(...args)=>{if(!live())throw deny();return signed.countTokens(...args);});
+ lanes.set(lane,Object.freeze({resource,live}));minimizedMounts.add(runtime);
 }
 export async function requireStatedApplicationAccess(db:PoolClient,runtime:StatedApplicationRuntime,pool:Pool,ownerId:string,authorize?:(db:PoolClient)=>Promise<void>){
  if(isRecognitionStagingApplicationRuntime(runtime,pool)){if(!authorize||!nextPublicationSessionGuard(authorize,ownerId))throw deny();return requireRecognitionStagingApplicationAccess(db,runtime,pool,ownerId,authorize);}
@@ -159,6 +187,10 @@ export function armStatedTurn(t:StatedTurn,o:StatedCalculatorIntent,s:Recognitio
  if(!e||isStatedPairLane(e.resource.lane)||o.version!==statedProfiles[e.resource.lane].intentVersion||!statedIntentBelongsTo(o,s)||e.secret.consumed||e.secret.wire||e.id!==s.frame.requestId||
   statedApplicationResource(e.resource.runtime,e.resource.pool,e.resource.ownerId,e.resource.lane)!==e.resource||
   !same(quote.basis,{...s.frame,contextDigest:recognitionDigest([])}))return false;
+ if(e.resource.lane==='minimized_single'){
+  const p=minimizedOfferedPacket(o,s);if(!e.resource.stage||!p||quotedMinimizedPacket(quote)!==p||quote.bound.outputTokens!==statedReleaseOutputBound(e.resource))return false;
+  e.secret.wire=recognitionDispatchBody(quote,e.resource.certificate);e.secret.quote=quote;return true;
+ }
  const wire=recognitionDispatchBody(quote,e.resource.certificate),payload=JSON.parse(JSON.parse(wire).messages[1].content);
  if(payload.original!==s.evidence.text||!same(payload.context,[])||!same(Object.keys(payload).sort(),['context','original','registry']))return false;
  // Check the actual quoted projection belongs to this offered owner before releasing a single byte to the interpreter.
@@ -180,10 +212,11 @@ export function readStagingStatedPrimaryGate(t:StatedTurn,provider:AssistantProv
  const e=turns.get(t),r=e?.resource;if(!e||!r?.stage||r.lane==='proposal_single'||r.lane==='registry_proposal_single'||r.provider!==provider||e.secret.quote!==q||e.secret.consumed||q.basis.requestId!==e.id||
   r!==statedApplicationResource(r.runtime,r.pool,r.ownerId,r.lane))return null;
  const p=readRecognitionStagingReleasePin(r.stage.pin,r.pool,provider,r.ownerId,r.stage.email);
- return p&&same(p.certificate,q.certificate)&&q.bound.outputTokens<=statedReleaseOutputBound(r)?Object.freeze({certificate:r.certificate,guardFetch:e.guardFetch}):null;
+ return p&&(r.lane==='minimized_single'?!!quotedMinimizedPacket(q)&&same(r.certificate,q.certificate):same(p.certificate,q.certificate))&&q.bound.outputTokens<=statedReleaseOutputBound(r)?Object.freeze({certificate:r.certificate,guardFetch:e.guardFetch}):null;
 }
 export function statedReleaseOutputBound(r:Resource){return Math.min(declaredOutputLimit,r.certificate.outputLimit);}
 export function statedInputCounter(r:Resource){
+ if(r.lane==='minimized_single'){const c=minimizedCounters.get(r);if(!c)throw deny();return c;}
  if(r.stage){const p=readRecognitionStagingReleasePin(r.stage.pin,r.pool,r.provider,r.ownerId,r.stage.email);if(!p)throw deny();return p.countTokens;}
  if(r.lane==='registry_proposal_single')return async(body:string,wireDigest:string,c:RecognitionCertificate)=>{
   const messages=JSON.parse(body).messages;
@@ -217,8 +250,8 @@ import type {CallReceipt} from './assistant-workflow.ts';
 import {tokenCost} from '../../../packages/analyzer/src/cost.ts';
 import {nextStoreVersion} from './analyzer-recognition-read-contract.ts';
 export type StatedResource=Resource;
-const callDigest=(q:RecognitionDispatch)=>nextCallFingerprint({phase:'understand',protocol:recognitionContract.transportVersion,
- prompt:recognitionContract.promptHash,schema:recognitionContract.schemaHash,
+const callDigest=(q:RecognitionDispatch)=>nextCallFingerprint({phase:'understand',protocol:recognitionCallContract(q).transportVersion,
+ prompt:recognitionCallContract(q).promptHash,schema:recognitionCallContract(q).schemaHash,
  input:{wireDigest:q.wireDigest,profile:q.certificate.primaryProfileId,revision:q.certificate.revision}});
 /** A source quotation alone is not consent to dispatch. A distinct transaction must observe the actually committed native reservation with its matching body, frame, price, owner and live lease. */
 async function liveHeldSlot(r:Resource,id:string,q:RecognitionDispatch,parent?:string,authorize?:(db:PoolClient)=>Promise<void>){const db=await r.pool.connect();let destroy=false;
@@ -309,16 +342,18 @@ export async function recheckStatedCalculation(db:PoolClient,r:Resource,frame:Re
       same(entry.calculation,invokeRecognitionCalculator(recognitionExecutionKey(p.node),p.node.variant??'registered',p.node.parameters,budget));});
   }
   if(!answer.calculation)return false;
-  const o=offerStatedCalculatorIntent(source,basis,budget,statedProfiles[r.lane].policy);if(!o||(o.owner===null?r.stage||!(r.lane==='proposal_single'?proposalOwner(answer.calculation.kind):r.lane==='registry_proposal_single'&&proposalRegistryOwner(answer.calculation.kind)):o.owner!==answer.calculation.kind))return false;
+  const o=offerStatedCalculatorIntent(source,basis,budget,statedProfiles[r.lane].policy);if(!o||(o.owner===null?r.stage&&r.lane!=='minimized_single'||!(r.lane==='proposal_single'?proposalOwner(answer.calculation.kind):(r.lane==='registry_proposal_single'||r.lane==='minimized_single')&&proposalRegistryOwner(answer.calculation.kind)):o.owner!==answer.calculation.kind))return false;
   const cands=o.owner===null?unselectedProposalSelection(o,source)?.candidates:[o.candidate];if(!cands)return false;
   const qb={...frame,contextDigest:recognitionDigest([])},p=projectRecognition({candidates:cands,complete:true},qb,[],recognitionWire.bytePolicy.semanticMaxRequestBytes);
   if(p.status!=='projection_ready')return false;
-  const quote=await prepareRecognitionDispatch({original,context:[],projection:p.projection,basis:qb,deploymentScope:r.stage?'staging':'test',primaryProfileId:r.certificate.primaryProfileId,
+  const quote=await prepareRecognitionDispatch({...(r.lane==='minimized_single'?{minimized:minimizedOfferedPacket(o,source)??undefined}:{}),original,context:[],projection:p.projection,basis:qb,deploymentScope:r.stage?'staging':'test',primaryProfileId:r.certificate.primaryProfileId,
    requiredFeatures:[],maxOutputTokens:r.stage?statedReleaseOutputBound(r):declaredStatedLane(r.lane)?statedSingletonOutputBound(o,source)??0:200,deadline,tailMs:2000},r.certificate,{now:()=>performance.now(),current:async()=>r===statedApplicationResource(r.runtime,r.pool,r.ownerId,r.lane),
    countTokens:statedInputCounter(r)});
   if(quote.status!=='ready'||call.fingerprint!==callDigest(quote.quote))return false;
   if((r.stage||declaredStatedLane(r.lane))&&!await exactDeclaredQuoteHold(db,r,frame.requestId,quote.quote))return false;
-  const d=partitionRecognitionQuotedReply(call.value,quote.quote,p.projection,budget,()=>o.owner),proof=admitStatedCalculatorIntent(o,d,p.projection,source,basis,budget);
+  let resolved:{text:string;owner:string}|undefined;
+  if(r.lane==='minimized_single'){try{resolved=resolveMinimizedReply(call.value,o,source,basis,budget);}catch{return false;}}
+  const d=partitionRecognitionQuotedReply(resolved?.text??call.value,quote.quote,p.projection,budget,()=>resolved?.owner??o.owner),proof=admitStatedCalculatorIntent(o,d,p.projection,source,basis,budget);
   return !!proof?.node.parameters&&proof.node.proof==='model_only'&&proof.node.operation===answer.calculation.kind&&same(answer.calculation,invokeRecognitionCalculator(recognitionExecutionKey(proof.node),'registered',proof.node.parameters,budget));
  }finally{retireRecognitionExtractionSource(source);}
 }

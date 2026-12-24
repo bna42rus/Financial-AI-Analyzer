@@ -8,6 +8,11 @@ import { completionEndpoints } from './benchmark-transport.ts';
 import { recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
 import type { JsonValue } from './analyzer-recognition-wire.ts';
 
+import type {MinimizedPacket} from './analyzer-recognition-minimized-source.ts';
+import {minimizedPrompt,minimizedPolicy} from './analyzer-recognition-minimized-policy.ts';
+const redactedQuotes=new WeakMap<RecognitionDispatch,MinimizedPacket>();
+export const quotedMinimizedPacket=(q:RecognitionDispatch)=>redactedQuotes.get(q);
+export const recognitionCallContract=(q:RecognitionDispatch)=>quotedMinimizedPacket(q)?{transportVersion:minimizedPolicy.protocol,promptHash:minimizedPolicy.promptHash,schemaHash:minimizedPolicy.schemaHash}:recognitionContract;
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const positive = (value: number) => Number.isSafeInteger(value) && value > 0;
 const policy = recognitionWire.bytePolicy;
@@ -123,6 +128,7 @@ export function inspectRecognitionWireEnvelope(input:Readonly<{original:string;c
 /** Use server-owned certification and deployment identity, before reservation. */
 export async function prepareRecognitionDispatch(
   input: Readonly<{
+    minimized?: MinimizedPacket;
     original: string;
     context: readonly JsonValue[];
     projection: RecognitionProjection;
@@ -164,7 +170,18 @@ export async function prepareRecognitionDispatch(
       maxOutputTokens > snapshot.outputLimit || !Number.isFinite(deadline) || deadline > ports.now() + 110000 || !timeFits()) {
     return { status: 'time_or_output_limit' } as const;
   }
-  const rendered=renderRecognitionEnvelope(original,context,projection,snapshot.model,maxOutputTokens,snapshot.maxRequestBytes,
+  let minimized:ReturnType<typeof renderRecognitionEnvelope>|undefined;
+  if(snapshot.primaryProfileId===minimizedPolicy.profile||input.minimized){
+   const packet=input.minimized;
+   if(!packet||snapshot.primaryProfileId!==minimizedPolicy.profile||snapshot.deploymentScope!=='staging'||snapshot.templateHash!==minimizedPolicy.promptHash||
+    snapshot.revision!==minimizedPolicy.protocol||context.length||!((await import('./analyzer-recognition-minimized-source.ts')).isMinimizedPacket(packet))||
+    packet.frame.requestId!==basis.requestId||packet.frame.sourceDigest!==basis.sourceDigest||packet.frame.basisDigest!==basis.basisDigest||
+    recognitionDigest(projection.leafCandidates)!==recognitionDigest(packet.public.candidates.map(k=>'calc:'+k)))return {status:'projection_or_proof_incomplete'} as const;
+   const body=JSON.stringify({model:snapshot.model,messages:[{role:'system',content:minimizedPrompt},{role:'user',content:JSON.stringify(packet.public)}],
+     temperature:0,stream:false,n:1,max_completion_tokens:maxOutputTokens,response_format:{type:'json_object'}});
+   const bytes=Buffer.byteLength(body);minimized=bytes<=snapshot.maxRequestBytes?{status:'encoded',body,bytes,representation:'plain',wireDigest:hash(body)}:{status:'request_bytes_limit',bytes};
+  }
+  const rendered=minimized??renderRecognitionEnvelope(original,context,projection,snapshot.model,maxOutputTokens,snapshot.maxRequestBytes,
     snapshot.features.includes('registry_compact'));
   if(rendered.status!=='encoded')return rendered;
   const {body,bytes,representation,wireDigest}=rendered;
@@ -187,6 +204,7 @@ export async function prepareRecognitionDispatch(
     reserveAtoms: tokenCost(snapshot.price, bound.inputTokens, bound.outputTokens), deadline, tailMs };
   Object.defineProperty(quote, quoteIssuer, { value: true });
   const issued = Object.freeze(quote) as RecognitionDispatch;
+  if(input.minimized)redactedQuotes.set(issued,input.minimized);
   quotedProjections.set(issued, projection);
   return { status: 'ready', quote: issued } as const;
 }

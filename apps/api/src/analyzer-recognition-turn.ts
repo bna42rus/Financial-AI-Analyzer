@@ -100,6 +100,7 @@ export type RecognitionCoordinatorPorts<Ticket> = Readonly<{
     canValidate: boolean; fullSource: boolean; requiredFeatures: readonly string[]; outputTokens?:number;
   }>>;
   /** Only a nominal R17 pair can narrow the source sent to the interpreter. No arbitrary replacement strings. */
+  minimized?:Readonly<{packet:()=>import('./analyzer-recognition-minimized-source.ts').MinimizedPacket|null;resolve:(reply:string,b:RecognitionWorkBudget)=>{text:string;owner:string}}>;
   scopedPair?:Readonly<{
     deploymentScope?:'staging';
     active:()=>{pair:import('./analyzer-recognition-stated-pair.ts').StatedPair;source:import('./analyzer-recognition-extraction-source.ts').RecognitionExtractionSource}|null;
@@ -327,7 +328,7 @@ export async function coordinateRecognitionTurn<Ticket>(
         // the authority's maximum reply reservation.
         const outputTokens=slice.outputTokens??maxOutputTokens;
         if(!Number.isSafeInteger(outputTokens)||outputTokens<1||outputTokens>maxOutputTokens)throw new TypeError('ANALYZER_PROJECTION_REPLY_BOUND');
-        const prepared = await prepareRecognitionDispatch({ original, context: slice.context, projection,
+        const prepared = await prepareRecognitionDispatch({ ...(ports.minimized?{minimized:ports.minimized.packet()??undefined}:{}), original, context: slice.context, projection,
           basis: projectionBasis, deadline, tailMs, maxOutputTokens:outputTokens, deploymentScope, primaryProfileId,
           requiredFeatures: slice.requiredFeatures,
         }, certificate, { now: ports.now, current, countTokens: ports.countTokens });
@@ -350,8 +351,9 @@ export async function coordinateRecognitionTurn<Ticket>(
           const reply = await ports.dispatch(prepared.quote, ticket);
           mark('dispatch_port_returned');
           if (!await current()) throw new TypeError('ANALYZER_BASIS_STALE');
-          const normalized = partitionRecognitionQuotedReply(reply.value, prepared.quote, projection, budget,
-            id => ports.sourceCase(id, source, frame));
+          const resolved=ports.minimized?.resolve(reply.value,budget);
+          const normalized = partitionRecognitionQuotedReply(resolved?.text??reply.value, prepared.quote, projection, budget,
+            id => resolved?.owner??ports.sourceCase(id, source, frame));
           const checked = snapshot(await ports.verifyCandidate(normalized, projection, needs, source, local.branches, frame, budget));
           if (!sameReceipt(checked) || !checked.fullCoverage || !checked.localPreserved || !rowsMatch(checked.branches, needs)) {
             throw new TypeError('ANALYZER_VALIDATION_RECEIPT');

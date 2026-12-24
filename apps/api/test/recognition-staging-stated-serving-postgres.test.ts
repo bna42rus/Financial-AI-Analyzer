@@ -38,7 +38,7 @@ const reply={action:'compute',subject:'deposit',operation:'deposit_projection',p
 const hidden=privateNativeExamples[0]![1],publicClause=alternativeExamples[0]![1].replace(/^Рассчитай /u,'')+'. Что получится?';
 const cut='; отдельно: ';
 
-for(const selectedStageTest of ['baseline','preparation','exact'] as const)test(selectedStageTest==='exact'?'operator staged exact Ref writer and reader, distinct approvals, fresh and cold, zero provider calls':selectedStageTest==='preparation'?'signed staged profile preparation, stock HTTP/PG and cold authorization, no activation':
+for(const selectedStageTest of ['baseline','preparation','exact','minimized'] as const)test(selectedStageTest==='minimized'?'operator staged minimized C04, polarity, private wire, one C07 and cold C10':selectedStageTest==='exact'?'operator staged exact Ref writer and reader, distinct approvals, fresh and cold, zero provider calls':selectedStageTest==='preparation'?'signed staged profile preparation, stock HTTP/PG and cold authorization, no activation':
  'staged attested ledger, typed native dialogue and private-local pair via stock C10 and SQL, mocked provider, no legacy fallback', {timeout:180000}, async t=>{
  const pg=await postgresFixture({name:'finance_staging'});let poolToClose:Pool|undefined;t.after(async()=>{await poolToClose?.end();await pg.close();});
  // This is ONLY a disposable owner-provisioned grant in the freshly created
@@ -76,12 +76,28 @@ for(const selectedStageTest of ['baseline','preparation','exact'] as const)test(
   price:{version:'local-staged-fixture-tariff',currency:'RUB' as const,inputRubPerMillion:'15.86',outputRubPerMillion:'61'}};
  const settings={realm,apiKey:'synthetic-staged-provider-key-1234567890',allowedEmails:[owner.email],sourceSha256,modelMetadataSha256,maximumCalls:12,
   admission:{budgetSha256:'c'.repeat(64),spentAtoms:'0',calls:58,stageCapAtoms:'10000000000',stageMaximumCalls:70},expiresAt:until,tariffCheckedAt:freshAt,tariffSource:assistantTariffSource,cost};
- let gets=0,calls=0,unknown=false;const seen:string[]=[];
+ let corrupt='',gets=0,calls=0,unknown=false;const seen:string[]=[];
  const provider=await createStagingAssistantProvider(stagePool,settings,async(url,o)=>{
   if(o?.method==='GET'&&String(url).endsWith('/models')){gets++;return Response.json({data:[metadata]});}
   assert.equal(String(url),completionEndpoints.cloud);assert.equal(o?.method,'POST');assert.equal(o?.redirect,'error');assert.equal((o?.headers as Record<string,string>).authorization,'Bearer '+settings.apiKey);
   const body=String(o?.body),request=JSON.parse(body),payload=JSON.parse(request.messages[1].content);seen.push(body);calls++;
-  assert.equal(request.n,1);assert.deepEqual(payload.context,[]);assert.ok(payload.original===terms||payload.original===publicClause);
+  assert.equal(request.n,1);
+  if(selectedStageTest==='minimized'){
+   const {minimizedPrompt}=await import('../src/analyzer-recognition-minimized-policy.ts');
+   assert.equal(request.messages[0].content,minimizedPrompt);assert.equal(request.messages.length,2);
+   assert.deepEqual(Object.keys(payload).sort(),['version','query','candidates','slots'].sort());assert.equal(payload.version,'stated-text/1');
+   const op=payload.candidates[0];assert.ok(['refinance','cash_runway'].includes(op));assert.deepEqual(payload.candidates,[op]);
+   for(const secret of ['48123','4812300','рублей','разовые расходы','Мне бы понять','Секретов','@',owner.id,foreign.id,generation!,settings.apiKey])assert.ok(!body.includes(secret));
+   const roles=op==='cash_runway'?['savings.initialCapital','budget.monthlyExpenses']:['loan.remainingBalance','refinance.currentRate','refinance.currentMonths','refinance.newRate','refinance.newMonths','refinance.upfrontFees'];
+   assert.equal(payload.slots.length,roles.length);const bindings=Object.fromEntries(roles.map((role,i)=>{const a=payload.slots[i];assert.deepEqual(a.roles,[role]);return [role,a.ref];}));
+   const relation=op==='cash_runway'?'as_stated':(payload.query.startsWith('Не учитывай')?'exclude:':'include:')+bindings['refinance.upfrontFees'];
+   const hold=(await pg.owner.query("SELECT c.quoted_input_tokens,c.quoted_output_tokens FROM commerce.ai_cost_reservation c JOIN commerce.analyzer_request r USING(user_id,request_id,step) WHERE r.user_id=$1 AND c.state='reserved' AND r.state='sent'",[owner.id])).rows;
+   assert.deepEqual(hold,[{quoted_input_tokens:Buffer.byteLength(body)*2+48,quoted_output_tokens:1200}]);
+   if(corrupt==='slot')bindings[roles[0]!]='vNotOffered';if(corrupt==='swap')[bindings[roles[2]!],bindings[roles[4]!]]=[bindings[roles[4]!],bindings[roles[2]!]];
+   return Response.json({model,usage:{prompt_tokens:120,completion_tokens:58,total_tokens:178},choices:[{finish_reason:'stop',message:{role:'assistant',
+    content:JSON.stringify({version:'role-links/1',operation:corrupt==='op'?'unauthorized':op,relation:corrupt==='polarity'?'as_stated':relation,bindings})}}]});
+  }
+  assert.deepEqual(payload.context,[]);assert.ok(payload.original===terms||payload.original===publicClause);
   for(const secret of [owner.id,generation!,foreign.id,'Личный исходный остаток','4,25 рубля','-6,75 рубля','2847'])assert.ok(!body.includes(secret));
   const hold=(await pg.owner.query(`SELECT c.quoted_input_tokens,c.quoted_output_tokens,r.state,r.usage_state,c.state AS cs FROM commerce.ai_cost_reservation c JOIN commerce.analyzer_request r USING(user_id,request_id,step) WHERE c.user_id=$1 AND c.state='reserved'`,[owner.id])).rows;
   assert.equal(hold.length,1);assert.deepEqual(hold[0],{quoted_input_tokens:Buffer.byteLength(body)+64,quoted_output_tokens:1200,state:'sent',usage_state:'unknown',cs:'reserved'});
@@ -109,7 +125,7 @@ for(const selectedStageTest of ['baseline','preparation','exact'] as const)test(
  const config:Config={profile:'finance',environment:'staging',pool:stagePool,origin,baseURL:apiOrigin,assistantProvider:provider,authSecret:randomBytes(40).toString('hex'),wrappingKey:kms.bytes,kmsKey:kms};
  await assert.rejects(createServer(config),/ANALYZER_RECOGNITION_STAGING_ACTIVATION_BLOCKED/);
  let ledgerEnabled=false;
- async function start(renewed=false){const pin=issuePin(renewed),runtime=await issueRecognitionStagingApplicationRuntime(config,pin,provider,archive,owner.id);installStagingStatedCalculatorAuthorities(runtime,stagePool,owner.id);
+ async function start(renewed=false,legacy=true){const pin=issuePin(renewed),runtime=await issueRecognitionStagingApplicationRuntime(config,pin,provider,archive,owner.id);if(legacy)installStagingStatedCalculatorAuthorities(runtime,stagePool,owner.id);
   assert.equal(statedApplicationResource(runtime,stagePool,owner.id,'registry_proposal_single'),null);
   assert.equal(statedApplicationResource(runtime,stagePool,owner.id,'proposal_single'),null,'a signed existing stage release never enables unclassified proposal text');
   const grant={version:stagingLedgerApprovalVersion,releaseBinding:pin.binding,archiveBinding:operatorStatementArchiveBinding(archive),ownerId:owner.id,scope:'exact_closed_ledger_total',notBefore:freshAt,expiresAt:until};
@@ -156,6 +172,50 @@ for(const selectedStageTest of ['baseline','preparation','exact'] as const)test(
     realm,releaseBinding:h.pin.binding,artifact,basePins:releaseContractPins,archiveBinding:operatorStatementArchiveBinding(archive),ownerId:owner.id,
     profile:stagedProfileSpecs[feature].profile,profilePolicy:stagedProfileSpecs[feature],notBefore:freshAt,expiresAt:until});
    const original=draft('reference'),ref=envelope(original),prop=envelope(draft('proposal'));
+   if(selectedStageTest==='minimized'){
+    const {installStagedMinimizedProposal}=await import('../src/analyzer-recognition-stated-application.ts');
+    const {minimizedPolicy}=await import('../src/analyzer-recognition-minimized-policy.ts');
+    let pc:typeof prop|null=prop,active:typeof prop|null=null;
+    const prep=()=>prepareStagingProfile(h.runtime,stagePool,owner.id,'proposal',()=>pc);
+    let hp=prep();const doc={version:'cashneuro-staging-minimized-serving-approval/1',phase:minimizedPolicy.phase,realm,releaseBinding:h.pin.binding,
+     artifact,archiveBinding:operatorStatementArchiveBinding(archive),basePins:releaseContractPins,ownerId:owner.id,preparedNamespace:hp.namespace,
+     registry:stagedProfileSpecs.proposal.registry,policy:minimizedPolicy,counter:{version:minimizedPolicy.counter,model,evidenceSha256:'7'.repeat(64),maxTokensPerByte:2,fixedTokens:48},notBefore:freshAt,expiresAt:until};
+    const install=()=>installStagedMinimizedProposal(h.runtime,stagePool,owner.id,hp,()=>active);
+    for(const bad of [prop,envelope(doc,generateKeyPairSync('ed25519').privateKey),envelope({...doc,ownerId:foreign.id}),envelope({...doc,registry:'0'.repeat(64)}),
+     envelope({...doc,expiresAt:freshAt}),envelope({...doc,policy:{...minimizedPolicy,disclosure:'raw'}}),envelope({...doc,artifact:{...artifact,tree:'0'.repeat(40)}})]){
+      active=bad;assert.throws(install);}
+    const fields='остаток долга: 48123 рублей; текущая ставка: 12% годовых; текущий срок: 12 месяцев; новая ставка: 5% годовых; новый срок: 12 месяцев; разовые расходы: 100 рублей; оба кредита аннуитетные';
+    const title='Мне бы понять, что даст рефинансирование: ',tx=(yes:boolean)=>(yes?'Учитывай':'Не учитывай')+' разовые расходы. '+title+fields;
+    const qa=await fresh(tx(true)),qb=await fresh(tx(false));assert.notEqual((await go(qa)).v.result?.status,'ok');assert.equal(calls,0);
+    active=envelope(doc);install();assert.throws(install);assert.equal(statedApplicationResource(h.runtime,stagePool,foreign.id,'minimized_single'),null);
+    const results:Awaited<ReturnType<typeof go>>["v"][]=[];for(const q of [qa,qb]){
+     const raw=await go(q);assert.equal(raw.s,200,JSON.stringify(raw.v));assert.equal(raw.v.result?.status,'ok',JSON.stringify(raw.v));
+     assert.equal(raw.v.result.understandingCalls,1);assert.equal(raw.v.answer.calculation.kind,'refinance');results.push(raw.v);
+     const holds=await ledger(q);assert.equal(holds.length,1);assert.equal(holds[0].cs,'settled');assert.equal(holds[0].units,1);assert.ok(BigInt(holds[0].spent)>0n);
+    }
+    const metric=(i:number,key:string)=>BigInt(results[i].answer.calculation.metrics.find((m:any)=>m.metricId===key).value);
+    assert.equal(metric(0,'cost'),10000n);assert.equal(metric(1,'cost'),0n);assert.equal(metric(1,'net_result')-metric(0,'net_result'),10000n);
+    assert.match(results[1].answer.text,/исключены только из этого сценария/u);assert.notEqual(seen[0],seen[1]);assert.equal(calls,2);
+    for(const text of [tx(true)+'; клиент Секретов',tx(true)+'; «мой счёт»',tx(true)+'; iban ABC123',
+     tx(true).replace('; оба кредита аннуитетные',''),tx(true).replace('48123 рублей','48123 рублей если банк согласится')]){
+     const bad=await fresh(text);assert.notEqual((await go(bad)).v.result?.status,'ok');assert.deepEqual(await ledger(bad),[]);assert.equal(calls,2);
+    }
+    const second=await go(await fresh('Мне бы понять, на сколько хватит денег: без доходов; уже накоплено: 2501 рубль; расходы на жизнь: 1000 рублей в месяц'));
+    assert.equal(second.v.answer.calculation.kind,'cash_runway');assert.equal(second.v.answer.calculation.metrics.find((m:any)=>m.metricId==='months').value,'2');
+    assert.equal(calls,3);
+    const existing=await fresh('Рассчитай '+fields.replace(/^остаток долга/u,'рефинансирование: остаток долга'));
+    await go(existing);assert.equal(calls,3,'no paid slot for an explicit local arithmetic request');assert.deepEqual(await ledger(existing),[]);
+    for(corrupt of ['slot','swap','op','polarity']){
+      const n:number=calls;const bad=await fresh(tx(false)),r=await go(bad);assert.notEqual(r.v.result?.status,'ok');assert.ok(!r.v.answer?.calculation);assert.equal(calls,n+1);await go(bad);assert.equal(calls,n+1,'invalid response cannot obtain another slot');
+    }
+    corrupt='';const n=calls;assert.ok([403,404,409].includes((await post('/finance/analyzer-task',qa,other.cookie)).s));assert.equal(calls,n);
+    const view=async()=>{const r=await post('/finance/analyzer-state',{chatId:qb.chatId,search:''},cookie);return r.v.chats?.find((x:any)=>x.id===qb.chatId)?.messages.find((m:any)=>m.id===qb.id)?.recognitionDisplay?.kind;};
+    assert.equal(await view(),'current_verified');await h.close();h=await start(false,false);assert.notEqual((await go(qb)).s,200);assert.notEqual(await view(),'current_verified');assert.equal(calls,n);
+    hp=prep();install();const replay=await go(qb);assert.equal(replay.s,200,JSON.stringify(replay.v));assert.equal(replay.v.result.replayed,true);assert.deepEqual(replay.v.answer,results[1].answer);
+    assert.equal(calls,n);assert.equal(await view(),'current_verified');active=null;assert.notEqual(await view(),'current_verified');assert.notEqual((await go(qb)).s,200);assert.equal(calls,n);
+    const fallback=await fresh(terms);await go(fallback);assert.equal(calls,n,'revoked minimized mount remains closed');
+    await h.close();h=await start();hp=prep();active=envelope(doc);install();pc=null;assert.notEqual((await go(qa)).s,200);assert.equal(calls,n);return;
+   }
    if(selectedStageTest==='exact'){
     const {installStagedExactWriter,readStagedExactWriter,stagedExactServingVersion}=await import('../src/analyzer-recognition-staging-exact-serving.ts');
     const {stagingExactServingApprovalVersion}=await import('../src/analyzer-recognition-staging-release.ts');

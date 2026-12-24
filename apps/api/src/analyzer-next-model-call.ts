@@ -17,7 +17,8 @@ export function nextCallFingerprint(input:CompletionInput){
  return createHash('sha256').update('cashneuro-next-call/1\0'+stable).digest('hex');
 }
 export async function nextModelCall(model:AssistantModel,journal:AssistantJournal,input:CompletionInput,index:0|1|2=0,dispatch:'allow'|'replay_only'='allow',legacyPilot=false,deadline?:number){
- if(input.protocol==='cashneuro-semantic-http/2'&&(index!==0||journal.receipt.route||journal.receipt.calls.length>1||legacyPilot||
+ const exactRecognition=input.protocol==='cashneuro-semantic-http/2'||input.protocol==='cashneuro-minimized-proposal-http/1';
+ if(exactRecognition&&(index!==0||journal.receipt.route||journal.receipt.calls.length>1||legacyPilot||
    !journal.recordDispatch||!journal.recordSettlement)){
   throw new AssistantError('ASSISTANT_CALL_LIMIT');
  }
@@ -76,7 +77,7 @@ export async function nextModelCall(model:AssistantModel,journal:AssistantJourna
   return {value:structuredClone(value),usage:structuredClone(usage),replayed:false};
  }catch(error){
   if(sent&&journal.receipt.calls[index]!.state==='sent'){
-   if(input.protocol==='cashneuro-semantic-http/2'&&isDeadlineBeforeSemanticFetch(error)&&journal.recordSettlement){
+   if(exactRecognition&&isDeadlineBeforeSemanticFetch(error)&&journal.recordSettlement){
     await journal.recordSettlement(index,{...journal.receipt.calls[index]!,state:'failed',code:'ASSISTANT_TURN_DEADLINE'},'not_sent');
     throw new AssistantError('ASSISTANT_TURN_DEADLINE');
    }

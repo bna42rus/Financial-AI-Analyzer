@@ -9,7 +9,7 @@ import {isDeepStrictEqual as same} from 'node:util';
 import type {Pool,PoolClient} from 'pg';
 import {recognitionContract,type RecognitionCertificate} from './analyzer-recognition-dispatch.ts';
 import {completionEndpoints} from './benchmark-transport.ts';
-import {recognitionDigest,recognitionWire,freezeRecognitionValue} from './analyzer-recognition-wire.ts';
+import {recognitionDigest,recognitionWire,freezeRecognitionValue,type JsonObject} from './analyzer-recognition-wire.ts';
 import {isAssistantProvider,stagingRecognitionProviderProfile,type AssistantProvider} from './analyzer-assistant-provider.ts';
 import {costPolicy,type CostPolicy} from './analyzer-cost.ts';
 import {nativeSharedMonthlyAiCostVersion} from './analyzer-native-shared-monthly-cost.ts';
@@ -239,4 +239,28 @@ export async function verifyRecognitionStagingDatabase(db:PoolClient,expected:St
   AND (SELECT system_identifier::text FROM pg_catalog.pg_control_system())=$6 AS ok
   FROM pg_database d,pg_roles r WHERE d.datname=current_database() AND r.rolname=current_user`,[expected.databaseOid,expected.serverAddress,expected.clientAddress,expected.serverPort,owner??null,expected.clusterSystemIdentifier]);
  return row?.ok===true;}catch{return false;}
+}
+
+/** Independently signed disclosure, protocol and tokenizer evidence. The base permit only limits provider/price/context. */
+import {minimizedPolicy} from './analyzer-recognition-minimized-policy.ts';
+export function readStagingMinimizedServing(pin:StagingRecognitionReleasePin,payload:string,signature:string,owner:string,namespace:string){
+ try{
+  const verified=verifiedSupplement(pin,payload,signature,owner,8192);if(!verified||!sha(namespace))return null;
+  const {r,raw}=verified,p=r.permit,x=fields(raw,['version','phase','realm','releaseBinding','artifact','archiveBinding','basePins','ownerId','preparedNamespace','registry','policy','counter','notBefore','expiresAt']);
+  const c=fields(x.counter,['version','model','evidenceSha256','maxTokensPerByte','fixedTokens']);
+  if(x.version!=='cashneuro-staging-minimized-serving-approval/1'||x.phase!==minimizedPolicy.phase||x.realm!==p.realm||x.releaseBinding!==pin.binding||
+    !same(x.artifact,p.release)||x.archiveBinding!==p.archiveBinding||!same(x.basePins,p.pins)||x.ownerId!==owner||x.preparedNamespace!==namespace||
+    x.registry!==stagedProfileSpecs.proposal.registry||!same(x.policy,minimizedPolicy)||c.version!==minimizedPolicy.counter||c.model!==p.certificate.model||
+    !sha(c.evidenceSha256)||!int(c.maxTokensPerByte,1,8)||!int(c.fixedTokens,0,8192)||!stamp(x.notBefore)||!stamp(x.expiresAt)||
+    Date.parse(x.notBefore)<Date.parse(p.notBefore)||Date.parse(x.expiresAt)>Date.parse(p.expiresAt)||Date.parse(x.notBefore)>r.now()||Date.parse(x.expiresAt)<=r.now())return null;
+  const digest=createHash('sha256').update(payload).digest('hex');
+  const certificate=freezeRecognitionValue({...p.certificate,primaryProfileId:minimizedPolicy.profile,revision:minimizedPolicy.protocol,
+    templateHash:minimizedPolicy.promptHash,counterId:recognitionDigest(c as JsonObject),features:[]});
+  const mult=Number(c.maxTokensPerByte),fixed=Number(c.fixedTokens);
+  return {digest,certificate,countTokens:async(body:string,wireDigest:string,active:RecognitionCertificate)=>{
+   if(!r.current()||!same(active,certificate)||Buffer.byteLength(body)>certificate.maxRequestBytes||createHash('sha256').update(body).digest('hex')!==wireDigest)return denied();
+   const inputBound=Buffer.byteLength(body)*mult+fixed;if(!int(inputBound,1,certificate.contextLimit))return denied();
+   return {wireDigest,counterId:certificate.counterId,templateHash:certificate.templateHash,model:certificate.model,method:'certified_upper' as const,inputBound};
+  }};
+ }catch{return null;}
 }

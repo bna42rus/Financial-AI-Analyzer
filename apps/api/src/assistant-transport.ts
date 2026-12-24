@@ -12,10 +12,10 @@ export async function callRecognitionPrimary(
   journal: AssistantJournal,
   dispatch: 'allow' | 'replay_only',
 ) {
-  const { recognitionContract, recognitionDispatchBody } = await import('./analyzer-recognition-dispatch.ts');
+  const { recognitionCallContract, recognitionDispatchBody } = await import('./analyzer-recognition-dispatch.ts');
   const { nextModelCall } = await import('./analyzer-next-model-call.ts');
   const body = recognitionDispatchBody(quote, active);
-  const cert = quote.certificate;
+  const cert = quote.certificate,recognitionContract=recognitionCallContract(quote);
   const model = cert.provider === 'yandex' ? /^gpt:\/\/[a-z0-9]{20}\/(.+)$/u.exec(cert.model)?.[1] : cert.model;
   if (!model) throw new TypeError('ANALYZER_DISPATCH_MISMATCH');
   const call: CompletionInput = Object.freeze({
