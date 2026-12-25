@@ -11,6 +11,7 @@ import {weekend,workweek} from './weekdays.ts';
 import {clockFromQuestion,literalReadFilter,exactTemporalRead} from './read-filters.ts';
 import {reportFollowUp} from './report-followup.ts';
 import {explicitNewTaskBody,freshTaskParsingState,nowDiscourseParticle} from './independent-composition.ts';
+import {amountMeaning} from './amount-bound-evidence.ts';
 import {assistantAmountLiteral} from '../assistant-money.ts';
 import {readScopeWithoutPeriod} from './source-intent.ts';
 
@@ -118,22 +119,37 @@ function expensesAndRefunds(phrase:string,date:string){
 
 /** Parse an intersection of typed clauses in any order. Every character
  * between clauses must be consumed and every field must have a unique value. */
-function qualifiedRead(env:Environment,active:ReadTask|undefined):ReadIntent|null{
+function qualifiedRead(env:Environment,active:ReadTask|undefined,amountWitness=false):ReadIntent|null{
  const question=env.question.trim().replace(/[?!.]+$/u,'');
  const fresh=/^(?:(?:скажи|подскажи),?\s+)?(?:(?:покажи|посчитай|найди|выведи)\s+(расходы|траты|доходы)|сколько\s+(?:я\s+)?(потратил[а]?|заработал[а]?))\s+/iu.exec(question);
  const follow=active&&!active.node.query.filter.rowSelection&&!active.node.query.options?.groupFilter&&/^(?:а(?:\s+теперь)?|теперь)[,:]?\s+/iu.exec(question);
- const prefix=fresh||follow;
+ // The additional complete phrases below are witnesses after a read proposal,
+ // not a new unconditional local-dispatch route. No field may be skipped.
+ const explicit=amountWitness&&/^(расходы|траты|доходы)\s+/iu.exec(question);
+ const categoryVerb=amountWitness&&!fresh&&!explicit&&/^(?:посчитай|покажи|выведи)\s+/iu.exec(question);
+ const prefix=fresh||follow||explicit||categoryVerb;
  if(!prefix)return null;
- const metric=fresh?(/^(?:доходы|заработал[а]?)$/iu.test(fresh[1]??fresh[2]!)?'income':'expenses'):active!.node.query.metric;
+ const metric=fresh?(/^(?:доходы|заработал[а]?)$/iu.test(fresh[1]??fresh[2]!)?'income':'expenses'):
+  explicit?(/^доходы$/iu.test(explicit[1]!)?'income':'expenses'):categoryVerb?'expenses':active!.node.query.metric;
  if(metric!=='income'&&metric!=='expenses')return null;
  const tail=question.slice(prefix[0].length);
  const words=[...tail.matchAll(/«[^»\n]{1,160}»|["“][^"”\n]{1,160}["”]|[^\s]+/gu)];
  if(words.length<3||words.length>38||tail.length>420)return null;
  type Edit=Parameters['conditions'][number];
- const atom=(expression:string):Edit|null=>{
+ const atom=(expression:string,first:boolean):Edit|null=>{
   const text=foldSource(expression);
+  if(categoryVerb&&first){
+   // A bare catalog label can denote an expense subject only if there is
+   // exactly one such owned expense category and no competing catalog role.
+   const all=Object.values(env.catalog).flat().filter(i=>foldSource(i.name)===text);
+   if(all.length!==1||!env.catalog.categories.some(i=>i===all[0]&&i.role==='expense'&&!('hidden' in i&&i.hidden)))return null;
+   return {field:'categories',op:'set',expression};
+  }
+  if(amountWitness&&/^(?:только )?покупки$/iu.test(text)){
+   const quote=expression.match(/покупки$/iu)![0];return {field:'kind',op:'set',expression:quote};
+  }
   if(/^(?:за|с|в) /u.test(text)&&isExactPeriodLiteral(expression,env.date,active&&!fresh?active.node.query.filter:{}))return setPeriod(expression);
-  if(/^(?:(?:строго )?(?:дороже|больше|дешевле|меньше)|не (?:больше|меньше|менее|более)|от|до) [+-]?\d/u.test(text)){
+  if((amountWitness&&amountMeaning(expression,true))||/^(?:(?:строго )?(?:дороже|больше|дешевле|меньше)|не (?:больше|меньше|менее|более)|от|до) [+-]?\d/u.test(text)){
    try{assistantAmountLiteral(expression,'absolute_operation');return {field:'amount',op:'set',expression};}
    catch(error){if(!(error instanceof TypeError))throw error;}
   }
@@ -158,9 +174,10 @@ function qualifiedRead(env:Environment,active:ReadTask|undefined):ReadIntent|nul
   }catch(error){if(error instanceof TypeError)return null;throw error;}
  };
  const edges=words.map((first,start)=>words.slice(start,start+12).flatMap((last,i)=>{
-  const raw=tail.slice(first.index!,last.index!+last[0].length);
+  const span=tail.slice(first.index!,last.index!+last[0].length);
+  const raw=amountWitness?span.replace(/,$/u,''):span;
   if(/[;!?,]/u.test(raw.replace(/(\d),(?=\d)|«[^»]+»|"[^"]+"|“[^”]+”/gu,'')))return [];
-  const edit=atom(raw);
+  const edit=atom(raw,start===0);
   return edit?[{edit,next:start+i+1}]:[];
  }));
  const interpretations:Edit[][]=[];
@@ -172,9 +189,20 @@ function qualifiedRead(env:Environment,active:ReadTask|undefined):ReadIntent|nul
  }
  walk(0,[]);
  if(interpretations.length!==1)return null;
- return fresh?baseRead(metric,interpretations[0]):read({...empty,conditions:interpretations[0]!},continuation);
+ return fresh||explicit||categoryVerb?baseRead(metric,interpretations[0]):read({...empty,conditions:interpretations[0]!},continuation);
 }
 
+
+/** Complete standalone intersection; only a single asserted monetary predicate
+ * and its own explicit unit can witness a normalized weak-model threshold. */
+export function proveAmountReadSource(env:Environment){
+ if(env.question.length>520||!/[0-9]/u.test(env.question))return null;
+ const intent=qualifiedRead(env,undefined,true);
+ if(!intent||intent.binding.mode!=='new')return null;
+ const amounts=intent.parameters.conditions.filter(e=>e.field==='amount');
+ if(amounts.length!==1||amounts[0]!.op!=='set'||!amountMeaning(amounts[0]!.expression,true))return null;
+ return {intent,quote:amounts[0]!.expression};
+}
 
 /** Each operand has its own literal entity and calendar proof. Never
  * interpret unrecognized trailing conditions as part of a known period. */

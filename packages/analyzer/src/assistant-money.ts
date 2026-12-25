@@ -7,6 +7,9 @@ import { parseOperationsFilter } from '../../finance-core/src/operations.ts';
  * historical parser is left unchanged. */
 export function assistantAmountLiteral(expression: string, basis: string) {
   const text = expression.normalize('NFKC').toLocaleLowerCase('ru-RU').replace(/\s+/gu, ' ').trim().replace(/[.?]$/u, '')
+    .replace(/^≥/u,'>=').replace(/^≤/u,'<=').replace(/^==(?=\s|[+\-]?\d)/u,'=')
+    .replace(/^не дороже(?=\s|[+\-]?\d)/u,'не больше').replace(/^не дешевле(?=\s|[+\-]?\d)/u,'не меньше')
+    .replace(/^(?:как минимум|больше или равно)(?=\s)/u,'не меньше').replace(/^(?:как максимум|меньше или равно)(?=\s)/u,'не больше')
     .replace(/^строго (?=(?:больше|меньше)(?:\s|[+-]?\d))/u,'')
     .replace(/^(?:крупнее|более|выше)(?=\s|[+-]?\d)/u,'больше')
     .replace(/^(?:мельче|ниже)(?=\s|[+-]?\d)/u,'меньше')

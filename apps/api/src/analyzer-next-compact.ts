@@ -75,7 +75,7 @@ export function compactUnderstandingCall(call:CompletionInput):CompletionInput{
 
 }
 
-export type WireNormalization='compact_wire_v1'|'wire_layout_v1'|'source_wordform_v1';
+export type WireNormalization='compact_wire_v1'|'wire_layout_v1'|'source_wordform_v1'|'source_amount_bound_v1';
 export type WireIssue='wire_conflict'|'wire_structure';
 type Normalized={value:unknown;normalizations:WireNormalization[];issue?:WireIssue};
 class InvalidWire extends TypeError{constructor(readonly issue:WireIssue){super(issue);}}

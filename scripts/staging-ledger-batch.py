@@ -6,7 +6,14 @@ sys.dont_write_bytecode=True
 LIVE='fd562c45c8b79b442a037a597459ac73507e982a'
 BASE_HASH='ce256659f6850058ceb1e27821fa8935a4800327cde13542fdc6370d130ff7e0'
 CATALOG='26114928cd831ba99ad3f5f845a796a150edd9e934a80614e05a579f742e09e1'
-ROOT=Path('/srv/cashneuro/staging/backend-releases')/LIVE
+RELEASES=Path('/srv/cashneuro/staging/backend-releases')
+HERE=Path(__file__).absolute()
+INSTALLED=(HERE.name=='staging-ledger-batch.py' and HERE.parent.name=='scripts' and HERE.parent.parent.parent==RELEASES
+           and bool(re.fullmatch('[a-f0-9]{40}',HERE.parent.parent.name)))
+if INSTALLED:
+    LIVE=HERE.parent.parent.name
+    BASE_HASH='8f4b7cdfdd9f4fe17d534a7a3e22b15b12ceb158bd53528a48e3b797ec9d17f2'
+ROOT=RELEASES/LIVE
 PRESET='ledger-boundaries-v1'
 FIRST=['food-bank-threshold-base','food-bank-upper-strict','food-bank-upper-inclusive']
 NODE=r"""
@@ -60,9 +67,9 @@ def trust(path,private_dir=False):
 
 def core():
     here=Path(__file__).absolute();base=ROOT/'scripts/staging-ledger-diagnostic.py'
-    require(os.geteuid()==0 and here.parent.parent==Path('/run') and
-            re.fullmatch(r'cashneuro-smoke\.[A-Za-z0-9]{8}',here.parent.name) and here.name=='runner.py','ROOT_OPERATOR_REQUIRED')
-    trust(here,True);trust(base)
+    require(os.geteuid()==0 and (INSTALLED or here.parent.parent==Path('/run') and
+            re.fullmatch(r'cashneuro-smoke\.[A-Za-z0-9]{8}',here.parent.name) and here.name=='runner.py'),'ROOT_OPERATOR_REQUIRED')
+    trust(here,not INSTALLED);trust(base)
     require(hashlib.sha256(base.read_bytes()).hexdigest()==BASE_HASH,'DEPLOYED_RUNNER_CHANGED')
     s=importlib.util.spec_from_file_location('deployed_runner',base);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);return m
 

@@ -19,14 +19,14 @@ import {nextModelCall,nextCallFingerprint} from './analyzer-next-model-call.ts';
 import {asksToCheckPreviousTotal,previousMerchantReport,reviewNextUnderstanding} from './analyzer-next-review.ts';
 import {presentNextResult} from './analyzer-next-presenter.ts';
 import {nextUnderstandingCall,weakUnderstandingCall} from './analyzer-next-understanding.ts';
-import {contradictsIndependentProof,independentlyVerified,proveLocalComposition,proveLocalTask,restoreBareUnderstanding,proveIndependentReadComposition,independentlyVerifiedComposition} from './analyzer-next-verification.ts';
+import {certifyStandaloneAmountRead,contradictsIndependentProof,independentlyVerified,proveLocalComposition,proveLocalTask,restoreBareUnderstanding,proveIndependentReadComposition,independentlyVerifiedComposition} from './analyzer-next-verification.ts';
 import {assessInterpretation,confirmedTruncation,knownInvalidWire,knownInvalidReviewWire,mayRecoverInterpretation,nextModelDeadlineMs,requiresIndependentStrongInterpretation,strongUnderstandingIndex,understandingIndex,weakRecoveryRoute,recoveryResultAllowed} from './analyzer-next-routing.ts';
 import {sharedReportEvidence,sharedReportVerified,proveSharedReadReport} from './analyzer-next-report-proof.ts';
 import {strongPilotUnderstanding} from './analyzer-next-strong-pilot.ts';
 import {changeInspection,localChangeIntent} from '../../../packages/analyzer/src/next/local-change.ts';
 import type {ChangeInspection} from '../../../packages/analyzer/src/next/local-change.ts';
 import {purchaseAnalyticsRequest,localPurchaseContinuation,localSplitPurchaseSubject,localScopedHistorySubject} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
-import {resolvePurchaseContext} from '../../../packages/analyzer/src/next/tasks.ts';
+import {PreparationError,resolvePurchaseContext} from '../../../packages/analyzer/src/next/tasks.ts';
 import {eventExpenseDialogue} from '../../../packages/analyzer/src/next/event-expense-dialogue.ts';
 import {localCalculatorIntent,localCalculatorClarification,localNaturalBudgetScenario,localExplicitCalculatorIntent,structuredEditSignal} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {localLoanIntent,localComposedLoanClarification} from '../../../packages/analyzer/src/next/local-loan.ts';
@@ -422,13 +422,20 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    additional?.diagnose?.('bare_intent_v1');
    return normalized.reply;
   };
-  let compactInterpretation=false;
+  let compactInterpretation=false,amountProof:Prepared|null=null;
+  const checkedAmount=(v:unknown)=>{
+   const attested=certifyStandaloneAmountRead(v,session.snapshot(),env);
+   if(attested==='conflict')throw new PreparationError('TASK_AMOUNT_LITERAL_REQUIRED');
+   amountProof=attested?.proof??null;
+   if(attested?.changed)additional?.diagnose?.('source_amount_bound_v1');
+   return attested?.value??v;
+  };
   const normalizeReply=(raw:unknown,call:CompletionInput):{value:unknown;issue?:WireIssue}=>{
    compactInterpretation=call.protocol===compactUnderstandingProtocol;
-   if(!compactInterpretation)return {value:normalize(raw)};
+   if(!compactInterpretation)return {value:checkedAmount(normalize(raw))};
    const result=normalizeUnderstandingWire(raw,env);
    for(const change of result.normalizations)additional?.diagnose?.(change);
-   return {issue:result.issue,value:result.issue?null:normalize(result.value)};
+   return {issue:result.issue,value:result.issue?null:checkedAmount(normalize(result.value))};
   };
   let interpretedBy:string|null=null;
   const recordRoute=async(reason:NextModelRoute['reason'])=>{
@@ -536,7 +543,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const selected=strong();
    selectedPreparation=undefined;
    interpretedBy=selected.bound.modelVersion;
-   return normalize((await nextModelCall(selected,journal,strongPilotUnderstanding(input,journal.receipt.calls[index]),index,dispatch,false,deadline)).value);
+   return checkedAmount(normalize((await nextModelCall(selected,journal,strongPilotUnderstanding(input,journal.receipt.calls[index]),index,dispatch,false,deadline)).value));
   }};
   const services:Services={
    current:()=>env,authorize,
@@ -559,8 +566,8 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const index=understandingIndex(journal.receipt)===1?2:1;
     const existingReview=journal.receipt.calls[index];
     const recovering=journal.receipt.route?.reason==='invalid_review';
-    const completeProof=serverProof();
-    const verified=independentlyVerified(snapshot,env,compiled,completeProof,compactInterpretation)||sharedReportVerified(snapshot,env,compiled)||independentlyVerifiedComposition(snapshot,env,compiled);
+    const completeProof=serverProof()??amountProof;
+    const verified=independentlyVerified(snapshot,env,compiled,completeProof,compactInterpretation||!!amountProof)||sharedReportVerified(snapshot,env,compiled)||independentlyVerifiedComposition(snapshot,env,compiled);
     additional?.observe?.('verify',performance.now()-verifyStarted);
     if(verified&&!existingReview){additional?.reviewDecision?.('server_proof');return true;}
     if(journal.receipt.route?.reason==='semantic_contradiction'||journal.receipt.route?.reason==='weak_semantic_contradiction'||additional?.weakReady===false)return false;

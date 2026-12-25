@@ -1,3 +1,4 @@
+import './analyzer-amount-read-evidence.test.ts';
 import './analyzer-next-compact.test.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';

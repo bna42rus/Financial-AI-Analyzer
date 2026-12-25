@@ -7,7 +7,9 @@ import {compileTask,PreparationError} from '../../../packages/analyzer/src/next/
 import type {CompiledTask,Environment,Prepared,State} from '../../../packages/analyzer/src/next/tasks.ts';
 import {localCalculatorIntent} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {localLoanIntent} from '../../../packages/analyzer/src/next/local-loan.ts';
-import {localReportIntent} from '../../../packages/analyzer/src/next/local-report.ts';
+import {equivalentAmountBound} from '../../../packages/analyzer/src/next/amount-bound-evidence.ts';
+import {namedReadEvidence} from '../../../packages/analyzer/src/next/read-filters.ts';
+import {localReportIntent,proveAmountReadSource} from '../../../packages/analyzer/src/next/local-report.ts';
 import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
 import {defaultDepositMonthlyAdditionRubles} from '../../../packages/analyzer/src/calculators.ts';
 import {actionableClause} from './analyzer-next-clause.ts';
@@ -207,6 +209,36 @@ export function independentlyVerified(state:State,env:Environment,compiled:Compi
  const origins={...other,bank:query.filter.bankId!==task.node.query.filter.bankId?proof.node.origins.bank:bank,
   categories:query.filter.categoryIds!==task.node.query.filter.categoryIds?proof.node.origins.categories:categories};
  return isDeepStrictEqual(proof,{...task,presentation,node:{...task.node,query,origins}});
+}
+
+/**
+ * A model can encode >1000 instead of quoting the question. Do not authorize
+ * that number. Recompile a complete, uniquely segmented source read with the
+ * user's literal, then compare both prepared reads, including other filters,
+ * polarity, bindings and scope. No graph, clarification or mutation uses this.
+ */
+export function certifyStandaloneAmountRead(raw:unknown,state:State,env:Environment){
+ if(state.pending||state.running||state.failure||!raw||typeof raw!=='object'||Array.isArray(raw)||
+    Object.keys(raw).length!==2||!('relevance'in raw)||raw.relevance!=='financial'||!('intent'in raw))return null;
+ try{
+  const intent=parseIntent(raw.intent);
+  if(intent.action!=='read'||intent.binding.mode!=='new'||intent.parameters.groupFilter)return null;
+  const edits=intent.parameters.conditions,amounts=edits.filter(e=>e.field==='amount');
+  if(amounts.length!==1||amounts[0]!.op!=='set')return null;
+  const proposed=amounts[0]!.expression,source=proveAmountReadSource(env);
+  if(!source)return null;
+  // Even a literal substring may invert an operator ("выше" in "не выше")
+  // or truncate a decimal. No other review may silently approve that change.
+  if(!equivalentAmountBound(proposed,source.quote))return 'conflict' as const;
+  // No model-side unit conversion or ±1 substitution is executed.
+  const parameters={...intent.parameters,conditions:edits.map(e=>e.op!=='set'?e:{...e,
+   expression:e.field==='amount'?source.quote:(namedReadEvidence(e.field,e.expression,env)??e.expression)})};
+  const normalized={...intent,parameters};
+  const expected=compileTask(state,env,source.intent),proof=comparable(expected);
+  const compiled=compileTask(state,env,normalized);
+  if(!proof||proof.kind!=='read'||!independentlyVerified(state,env,compiled,proof,true))return null;
+  return {value:{relevance:'financial' as const,intent:normalized},compiled,proof,changed:proposed!==source.quote};
+ }catch(e){if(e instanceof PreparationError||e instanceof TypeError)return null;throw e;}
 }
 
 /** Versioned at the decision boundary. The guarded ledger keeps the raw JSON.

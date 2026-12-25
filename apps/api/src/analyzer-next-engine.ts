@@ -208,7 +208,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     deadline:performance.now()+Math.max(0,nextModelDeadlineMs-Math.max(0,Date.now()-calendar.now.getTime())),
     diagnose:(code,stage)=>{
      if(code==='bare_intent_v1')timings.normalization=code;
-     else if(code==='compact_wire_v1'||code==='wire_layout_v1'||code==='source_wordform_v1')
+     else if(code==='compact_wire_v1'||code==='wire_layout_v1'||code==='source_wordform_v1'||code==='source_amount_bound_v1')
       timings.normalizations=[...new Set([...(timings.normalizations??[]),code])];
      else if(stage==='retry')timings.retryFailure??=code;
      else timings.firstFailure??=code;

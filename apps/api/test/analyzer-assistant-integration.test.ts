@@ -566,6 +566,32 @@ test('single diagnostic: genuine staging HTTP and PostgreSQL charge, exact owner
    const q=s.answer.query,v=await post('/finance/operations-selection',{generation:seal.generation,revision:seal.revision,query:{filter:{...q.filter,metric:q.metric}}});
    assert.equal(v.statusCode,200,v.body);ids.push(v.json().operationIds.map((id:string)=>sealed.labels.indexOf(id)+1).sort((a:number,b:number)=>a-b));}
   assert.deepEqual(ids,[[1,2,3,4,8],[5,9]]);
-
+  // The actual Timeweb GPT-OSS amount field was ">1000" (the remaining synthetic
+  // fields are the declared expected read). Exercise its real limited diagnostic path.
+  for(const [text,expression,want,key,value,labels] of [
+   ['Посчитай продукты по Т-Банку дороже 1000 рублей за октябрь 2026.','>1000','240000','amountFrom','100001',[1]],
+   ['Расходы на продукты по Т-Банку за октябрь 2026, только покупки строго дешевле 2400 рублей.','<2400','0','amountThrough','239999',[]],
+   ['Расходы на продукты по Т-Банку за октябрь 2026, только покупки не выше 2400 рублей.','≤2400','240000','amountThrough','240000',[1]],
+   ['Посчитай продукты по Т-Банку дороже 1000 рублей за октябрь 2026.','>=1000',null,null,null,null],
+   ['Посчитай продукты по Т-Банку дороже 1000 рублей за октябрь 2026.','>900',null,null,null,null],
+   ['Посчитай продукты по Т-Банку не выше 1000 рублей за октябрь 2026.','выше 1000 рублей',null,null,null,null],
+   ['Посчитай продукты по Т-Банку >1000 рублей за октябрь 2026.','>100',null,null,null,null],
+  ] as const){
+   run=randomUUID();path=diagnosticDirectory+'/'+run+'.json';hdr['x-cashneuro-diagnostic-run']=run;
+   const ch=(await post('/finance/analyzer-chat',{id:randomUUID(),create:true})).json();
+   const body2={...req,id:randomUUID(),chatId:ch.id,chatEpoch:ch.chatEpoch,text};
+   Object.assign(grant,{run,request:body2.id,bodyHash:hashBody(body2)});
+   const conditions=[{field:'categories',op:'set',expression:'продукты'},{field:'bank',op:'set',expression:'Т-Банку'},
+    {field:'period',op:'set',expression:'октябрь 2026'},{field:'amount',op:'set',expression},
+    ...(text.includes('покупки')?[{field:'kind',op:'set',expression:'покупки'}]:[])];
+   outputs=[{relevance:'financial',intent:intent('read',{metric:'expenses',comparison:'none',grouping:'none',conditions,options:{}})}];
+   const before:number=calls;const resp=await post(url,body2,hdr);assert.equal(calls,before+1,resp.body);
+   const v=resp.json();
+   if(want===null){assert.notEqual(v.result?.status,'completed');assert.match(resp.body,/TASK_AMOUNT_LITERAL_REQUIRED/);continue;}
+   assert.equal(v.result.status,'completed',resp.body);assert.equal(v.answer.analysis.value,want);
+   assert.equal(v.answer.query.filter.bankId,'tbank');assert.equal(v.answer.query.filter[key!],value);
+   const selected=await post('/finance/operations-selection',{generation:seal.generation,revision:seal.revision,query:{filter:{...v.answer.query.filter,metric:'expenses'}}});
+   assert.deepEqual(selected.json().operationIds.map((id:string)=>sealed.labels.indexOf(id)+1),labels);
+  }
  }finally{await target.close();}
 });
