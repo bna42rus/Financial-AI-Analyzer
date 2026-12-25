@@ -18,6 +18,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(m.scrub_failure({'relevance':'clarify','missingField':'period'},q)['missingField'],'period')
         self.assertIsNone(m.scrub_failure({'relevance':'unknown-sensitive','missingField':'untrusted-text'},q)['relevance'])
         self.assertEqual(v['codes'],['TASK_X']);self.assertEqual([x['expression'] for x in v['modelIntent']['conditions']],['>1000','Т-Банк','[not a verified public literal]','[not a verified public literal]'])
+    def test_prompt_quality_probe_is_separate_and_requires_actual_billing_and_precise_gap(self):
+        def forbidden(*args):self.fail('no gold replacement')
+        with self.assertRaises(ValueError):m.cases_for(m.PROMPT_ID+',other',[m.PROMPT_ID,'other'],repo,forbidden)
+        case=m.cases_for(m.PROMPT_ID,[m.PROMPT_ID],repo,forbidden)[0];self.assertEqual(case['fixture'],'supplemental-prompt-quality')
+        response={'result':{'status':'ambiguous','replayed':False},'answer':{'mode':'clarification','notice':{'code':'TASK_CLARIFICATION_REQUIRED'},'text':'За какой период считать?','clarificationDraft':{'question':m.PROMPT_QUESTION}}}
+        b={'receiptVerified':True,'providerExercised':True,'modelCalls':1};r={'calls':1,'timings':{'route':'primary'}};detail={'missingField':'period','relevance':'clarify'}
+        self.assertTrue(m.judge_prompt(response,b,r,detail)['ok'])
+        for bad in [{**b,'providerExercised':False},{**b,'receiptVerified':False}]:self.assertFalse(m.judge_prompt(response,bad,r,detail)['ok'])
+        self.assertFalse(m.judge_prompt(response,b,r,{**detail,'missingField':'metric'})['ok'])
+        response['answer']['query']={};self.assertFalse(m.judge_prompt(response,b,r,detail)['ok'])
     def test_exact_frozen_manifest_and_budget(self):
         self.assertEqual(len(oracle({'op':'list'})),360);self.assertEqual(m.choose(m.PRESET),m.FIRST)
         self.assertEqual(m.cap_atoms('6.68',2225201920,3),6680000000)

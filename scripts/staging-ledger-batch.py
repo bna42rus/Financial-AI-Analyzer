@@ -16,6 +16,29 @@ if INSTALLED:
 ROOT=RELEASES/LIVE
 PRESET='ledger-boundaries-v1'
 FIRST=['food-bank-threshold-base','food-bank-upper-strict','food-bank-upper-inclusive']
+# A separate opt-in prompt-quality probe, not a row of the unchanged 360-case catalog.
+PROMPT_ID='prompt-gap-period-v1'
+PROMPT_QUESTION='Покажи расходы в категории «Продукты» за тот период.'
+def cases_for(selector,ids,release,data_node):
+    if PROMPT_ID not in ids:return data_node(release,{'op':'plan','ids':ids})
+    require(selector==PROMPT_ID and ids==[PROMPT_ID],'PROMPT_PROBE_MUST_RUN_ALONE')
+    fingerprint=hashlib.sha256((PROMPT_ID+'\0'+PROMPT_QUESTION+'\0period/weak_one/no_read/no_write/retained').encode()).hexdigest()
+    return [{'id':PROMPT_ID,'fixture':'supplemental-prompt-quality','sha':fingerprint,'expected':{'text':PROMPT_QUESTION}}]
+
+def judge_prompt(response,b,r,detail):
+    a=response.get('answer') or {};result=response.get('result') or {}
+    checks=[]
+    def add(k,e,v):checks.append({'check':k,'expected':e,'actual':v,'ok':e==v})
+    add('status','ambiguous',result.get('status') if result.get('status') in ('ambiguous','completed','failed','waiting','unsupported') else None)
+    add('fresh',True,result.get('replayed') is False)
+    add('one_confirmed_model',True,b.get('receiptVerified') is True and b.get('providerExercised') is True and b.get('modelCalls')==1
+        and r.get('calls')==1 and (r.get('timings') or {}).get('route')=='primary')
+    add('missing','period',detail.get('missingField'));add('typed_reply','clarify',detail.get('relevance'))
+    add('saved_original',True,(a.get('clarificationDraft') or {}).get('question')==PROMPT_QUESTION)
+    add('user_question',True,a.get('mode')=='clarification' and (a.get('notice') or {}).get('code')=='TASK_CLARIFICATION_REQUIRED' and 'период' in str(a.get('text','')).lower())
+    add('no_calculation_or_change',True,all(k not in a for k in ('query','result','analysis','report','calculation','proposal')))
+    return {'ok':all(c['ok'] for c in checks),'checks':checks,'proofScope':'PROMPT_CLARIFICATION_ONLY','formalAcceptance':False}
+
 NODE=r"""
 import {readFileSync} from 'node:fs';import {createHash} from 'node:crypto';
 import {loadPublicAcceptanceFixtures} from './scripts/analyzer-v2-coverage.mjs';
@@ -196,8 +219,8 @@ def execute():
     m=core();m.active(LIVE);os.umask(0o077)
     if args.list:
         require(not args.max_rub and not args.confirm_run,'READ_ONLY_FLAGS_REQUIRED')
-        printj({'catalogSha256':CATALOG,'cases':node(ROOT,{'op':'list'}),'paidCalls':0});return 0
-    selector=args.run or args.report;ids=choose(selector);cases=node(ROOT,{'op':'plan','ids':ids})
+        printj({'catalogSha256':CATALOG,'cases':node(ROOT,{'op':'list'}),'supplementalDiagnostics':[PROMPT_ID],'paidCalls':0});return 0
+    selector=args.run or args.report;ids=choose(selector);cases=cases_for(selector,ids,ROOT,node)
     require([c['id'] for c in cases]==ids,'CATALOG_MISMATCH')
     conf=Path('/etc/cashneuro/ai/assistant-staging.json');m.safe(conf,private=True)
     require(conf.stat().st_size<=65536,'INVALID_CONFIGURATION')
@@ -286,10 +309,13 @@ def execute():
                         return sorted(seal['labels'].index(i)+1 if i in seal['labels'] else -1 for i in v['operationIds'])
                     selection=selected('answer.query') if 'selection' in turn or 'calendarOracle' in turn else None
                     sections={x['path']:selected(x['path']) for x in turn.get('sectionSelections',[])}
-                    verdict=node(ROOT,{'op':'judge','id':id,'response':response,'receipt':r,'labels':seal['labels'],'selection':selection,'sections':sections,'anchor':before if before==after else None})
+                    if id==PROMPT_ID:
+                        detail=failure_projection(m,cost,j,text);res['diagnosis']=detail
+                        verdict=judge_prompt(response,b,r,detail)
+                    else:verdict=node(ROOT,{'op':'judge','id':id,'response':response,'receipt':r,'labels':seal['labels'],'selection':selection,'sections':sections,'anchor':before if before==after else None})
                     unchanged=sealed()==seal
                     res.update(verdict);res['datasetUnchanged']=unchanged;res['status']='PASS' if unchanged and verdict['ok'] else 'FAIL'
-                    if res['status']=='FAIL':
+                    if res['status']=='FAIL' and 'diagnosis' not in res:
                         try:res['diagnosis']=failure_projection(m,cost,j,text)
                         except Exception:res['diagnosis']={'code':'STORED_DETAIL_UNAVAILABLE'}
                 except Exception as e:

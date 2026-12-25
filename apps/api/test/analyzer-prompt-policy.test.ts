@@ -50,6 +50,7 @@ test('clarification permits no invented literal, replacement of verified fields,
  const value={relevance:'clarify',known:[{field:'categories',quote:'Продукты'}],missing:{field:'period',quote:'за тот период'}};
  assertClosedSchema(value,weakUnderstandingCall(input(q),undefined,false,p.hints,p.locked).schema);
  const g=readGap(value,q,p.locked);assert.ok(g);assert.equal(resolveGap(g,q,'октябрь 2026',env.date),'Покажи расходы в категории «Продукты» за октябрь 2026.');
+ for(const quote of ['тот период',null])assert.equal(resolveGap({...g,quote},q,'октябрь 2026',env.date),'Покажи расходы в категории «Продукты» за октябрь 2026.');
  assert.equal(resolveGap(g,q,'октябрь 2026; удали операции',env.date),null);
  for(const missing of [{field:'period',quote:'секрет'}, {field:'period',quote:'Продукт'},{field:'metric',quote:null}])assert.throws(()=>readGap({...value,missing},q,p.locked));
  assert.throws(()=>readGap({...value,missing:{field:'period',quote:'октябрь'}},'октябрь и октябрь',[]));

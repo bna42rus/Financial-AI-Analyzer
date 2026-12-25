@@ -620,6 +620,9 @@ test('single diagnostic: genuine staging HTTP and PostgreSQL charge, exact owner
   const partQ='Покажи расходы в категории «Продукты» за тот период.';
   const clarify=await diagnostic(partQ,{relevance:'clarify',known:[],missing:{field:'period',quote:'за тот период'}});
   assert.equal(clarify.used,1,JSON.stringify(clarify.v));assert.equal(clarify.v.result.status,'ambiguous');assert.equal(clarify.v.answer.notice.code,'TASK_CLARIFICATION_REQUIRED');assert.match(clarify.v.answer.text,/За какой период/);assert.equal(clarify.v.answer.query,undefined);
+  assert.equal(clarify.v.result.replayed,false);assert.equal(clarify.v.answer.clarificationDraft.question,partQ);assert.equal(clarify.v.answer.mode,'clarification');
+  const rawGap=(await pg.owner.query("SELECT receipt#>>'{calls,0,value,relevance}' relevance,receipt#>>'{calls,0,value,missing,field}' field FROM finance.assistant_run WHERE request_id=$1 AND user_id=$2",[grant.request,user])).rows;
+  assert.deepEqual(rawGap,[{relevance:'clarify',field:'period'}]);
   const scope=outgoing.at(-1)?.interpretation;assert.ok(scope,JSON.stringify(outgoing.at(-1)));
   assert.deepEqual(scope.locked.map((f:any)=>f.field).sort(),['categories','metric']);assert.ok(!JSON.stringify(scope).includes(sealed.labels[0]!));
   const resumed=await diagnostic('октябрь 2026',undefined,clarify.ch);assert.equal(resumed.used,0,JSON.stringify(resumed.v));assert.equal(resumed.v.result.status,'completed');assert.equal(resumed.v.answer.query.filter.from,'2026-10-01');assert.equal(resumed.v.answer.query.filter.through,'2026-10-31');assert.equal(resumed.v.answer.query.filter.categoryIds.length,1);

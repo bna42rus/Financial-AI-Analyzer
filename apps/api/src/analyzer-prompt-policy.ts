@@ -102,7 +102,19 @@ export function resolveGap(g:Gap,original:string,reply:string,date:string){
  if(!shape[g.field])return null;
  const clause=g.field==='period'&&!/^(?:в|за|с) /iu.test(answer)?'за '+answer:answer;
  const neutral:Partial<Record<GapField,RegExp>>={period:/^(?:(?:в|за) )?(?:(?:тот|нужный|этот) (?:период)|когда-то|такой период)$/iu,amount:/^(?:дороже чего-то|с каким-то порогом)$/iu};
- if(g.quote&&neutral[g.field]?.test(g.quote)&&!g.known.some(k=>k.quote.includes(g.quote!)))return original.replace(g.quote,()=>clause);
- if(g.quote)return null; // replacing non-placeholder words would silently remove constraints
+ let target=g.quote;
+ if(!target&&g.field==='period'){
+  const mask=original.replace(/«[^»]*»|"[^"]*"|“[^”]*”/gu,v=>' '.repeat(v.length));
+  const placeholders=Array.from(mask.matchAll(/(?:^|(?<=\s))(?:(?:в|за) )?(?:(?:тот|нужный|этот) период|когда-то|такой период)(?!\p{L})/giu));
+  if(placeholders.length===1)target=placeholders[0]![0];
+ }
+ if(target&&neutral[g.field]?.test(target)&&!g.known.some(k=>k.quote.includes(target!))){
+  const at=original.indexOf(target);
+  if(at<0||original.lastIndexOf(target)!==at)return null;
+  const before=original.slice(0,at),after=original.slice(at+target.length);
+  const oldPrep=g.field==='period'&&!/^(?:в|за) /iu.test(target)?/(?:^|\s)(?:в|за)\s+$/iu.exec(before):null;
+  return (oldPrep?before.slice(0,oldPrep.index)+(oldPrep.index?' ':''):before)+clause+after;
+ }
+ if(target)return null; // replacing non-placeholder words would silently remove constraints
  return original.replace(/[.!?]+$/u,'')+' '+clause;
 }
