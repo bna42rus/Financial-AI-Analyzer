@@ -156,7 +156,7 @@ function scalarClauses(body:string):string[]|null{
   if(join)parts[parts.length-1]+=', а '+part;else parts.push(part);
   return true;
  };
- for(const match of body.matchAll(/;\s*|,\s+(?:[аи]\s+)?|\s+[аи]\s+/gu)){
+ for(const match of body.matchAll(/;\s*|,\s+(?:[аи]\s+)?|\s+[аи]\s+|\s+(?=но\s+)/gu)){
   if(!append(body.slice(start,match.index)))return null;
   const last=parts.at(-1)!;
   join=/(?:^|[\s,])а\s*$/u.test(match[0])&&/(?:^|\s)не\s+\S/u.test(last)&&!last.includes(', а ');
@@ -220,8 +220,14 @@ export function resolveScalarClarification(question:string,fields:readonly strin
  const alternative=/\s+или\s+/u.test(body);
  const clauses=scalarClauses(alternative?body.replace(/\s+или\s+/gu,'; '):body);if(!clauses)return unknown;
  const candidates:Candidate[][]=[];let blocked=false;
- for(const raw of clauses){
-  let clause=raw.replace(/^(?:а|и)\s+/u,'').trim();
+ // A contrast can update a *named*, unit-checked existing input alongside an answer
+ // to the current clarification. Never treat a free-standing "но" or a bare number
+ // as permission to overwrite a stored value. The entire utterance must match.
+ let hasContrastEdit=false;
+ for(const [index,raw] of clauses.entries()){
+  const contrastEdit=index>0&&missing.length>0&&/^но\s+/u.test(raw);
+  if(contrastEdit)hasContrastEdit=true;
+  let clause=(contrastEdit?raw.replace(/^но\s+/u,''):raw).replace(/^(?:а|и)\s+/u,'').trim();
   const localCorrection=correction.exec(clause);
   if(localCorrection)clause=clause.slice(localCorrection[0].length);
   const labels=[...new Set(fields)].flatMap(field=>((calculator?decisionMetadata(calculator)?.fields[field]:undefined)??aliases[field]??[]).flatMap(role=>aliasForms(role).map(label=>({field,label,role})))).filter(({label})=>clause.startsWith(label+' ')||clause.startsWith(label+':')||clause.startsWith(label+'=')).sort((a,b)=>b.label.length-a.label.length);
@@ -244,7 +250,7 @@ export function resolveScalarClarification(question:string,fields:readonly strin
    recognized=true;
    if(!aliasAllowed(calculator,field,role))continue;
    if(contrast&&known&&known[field]!==undefined&&!sameScalar(field,known[field],contrast.old))continue;
-   if(!missing.includes(field)&&!globalCorrection&&!localCorrection&&!inlineCorrection&&!contrast&&
+   if(!missing.includes(field)&&!globalCorrection&&!localCorrection&&!inlineCorrection&&!contrast&&!contrastEdit&&
       (!known||known[field]!==undefined&&!sameScalar(field,known[field],value)))continue;
    options.push({field,value});
   }
@@ -271,6 +277,7 @@ export function resolveScalarClarification(question:string,fields:readonly strin
  }
  if(blocked||alternative)return conflict;
  const assignment=uniqueAssignment(candidates);
+ if(hasContrastEdit&&(!assignment||!assignment.some(entry=>missing.includes(entry.field))))return conflict;
  return assignment?{kind:'resolved',edits:assignment.map(candidate=>({...candidate,op:'set' as const,quote:question.trim()}))}:conflict;
 }
 export function scalarClarificationEdits(question:string,fields:readonly string[],missing:readonly string[],known?:Readonly<Record<string,unknown>>,calculator?:string):ScalarEdit[]|null{

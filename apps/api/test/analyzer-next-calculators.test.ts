@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import Ajv2020 from 'ajv/dist/2020.js';
 import assert from 'node:assert/strict';
 import {executeNextTurn} from '../src/analyzer-next-turn.ts';
 import {nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
@@ -227,10 +228,19 @@ test('delivery suite verifies every synthetic result with zero paid calls and ca
   const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){
    await before();
    const value=call.phase==='understand'?frames[id]:{version:nextReviewVersion,decision:'accept',conditions:[{quote:c.question,covered:true}]};
-   assertClosedSchema(value,call.schema);
+   // Exercise the emitted provider schema. The production parser independently checks
+   // the report envelope and each child. Never use a fixture depth limit as a transport failure.
+   const validate=new Ajv2020({strictTypes:false,ownProperties:true}).compile(call.schema as object);
+   assert.ok(validate(value),JSON.stringify(validate.errors));
+   if(call.phase==='understand'&&id==='delivery-reviewed-report'){
+    const bad=structuredClone(value) as typeof frames;
+    (bad.intent as {parameters:{steps:{intent:{parameters:Record<string,unknown>}}[]}}).parameters.steps[0]!.intent.parameters.unregistered=true;
+    assert.equal(validate(bad),false,'unregistered nested report fields stay invalid');
+   }
    return {value,usage:fakeUsage};
   }};
-  assert.equal((await runDeliveryTurn(c,new PrototypeSession(scope),e,()=>model,h.value,async()=>{},'allow')).matches,true,c.id);
+  const checked=await runDeliveryTurn(c,new PrototypeSession(scope),e,()=>model,h.value,async()=>{},'allow');
+  assert.equal(checked.matches,true,c.id+': '+JSON.stringify(checked.result));
   assert.equal(h.counts.reserves,2);
  }
  assert.deepEqual(failures,[]);
@@ -364,7 +374,7 @@ test('the paid Staging interest reply is reused and only the missing deposit rev
   value:received,usage:{...fakeUsage,inputTokens:10162,outputTokens:478}};
  saved.value.receipt.calls.push(structuredClone(first));
  let sends=0;
- const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){
+ const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:12000,outputTokens:500},async complete(call,before){
   assert.equal(call.phase,'check_changes');
   assert.match(call.prompt,/сумму разницы вычислит калькулятор/u);
   const effect=(call.input as {effect:{kind:string;criterion:string;scenarios:string[]}}).effect;
@@ -374,6 +384,10 @@ test('the paid Staging interest reply is reused and only the missing deposit rev
   await before();sends++;
   return {value:{version:nextReviewVersion,decision:'accept',conditions:[{quote:c.question,covered:true}]},usage:fakeUsage};
  }};
+ const tooSmall={...model,bound:{...model.bound,inputTokens:1000}};
+ const refused=await runConnectedTurn(c,prior(),env,()=>tooSmall,saved.value,auth,'replay_only');
+ assert.equal('code'in refused.result&&refused.result.code,'ASSISTANT_MODEL_CHANGED');
+ assert.equal(sends,0);assert.deepEqual(saved.counts,{reserves:0,settles:0});
  const missing=await runConnectedTurn(c,prior(),env,()=>model,saved.value,auth,'replay_only');
  assert.equal('code'in missing.result&&missing.result.code,'PILOT_REPLAY_MISSING');
  assert.equal(saved.counts.reserves,0);
@@ -480,8 +494,8 @@ test('the rejected deposit continuation is local while compound commands and mis
  assert.equal((await execute(pending,environment(8563,savingsPilotCases[3]!.question),journal())).result.status,'waiting');
  assert.equal(localCalculatorIntent(change.question,pending.snapshot()),null);
 });
-test('the HTTP engine executes all fourteen calculators through ordinary model review and replays both slots for free',async()=>{
- for(const [i,c]of calculatorExamples.entries()){
+test('the ordinary calculator engine checks all fourteen numerical oracles and replays its actual route without reserving twice',async t=>{
+ for(const [i,c]of calculatorExamples.entries())await t.test(c.id,async()=>{
   const h=journal(),e=environment(8000+i,'Разбери задачу со всеми её условиями. '+c.question);let calls=0;
   const reply={relevance:'financial',intent:{version:intentVersion,action:'calculate',binding:{mode:'new'},parameters:{calculator:c.input.kind,edits:Object.entries(c.input).filter(([field])=>field!=='kind').map(([field,value])=>({field,op:'set',value,quote:c.question}))},presentation:{format:'auto',detail:'normal'}}};
   const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){await before();calls++;
@@ -492,9 +506,20 @@ test('the HTTP engine executes all fourteen calculators through ordinary model r
    const value=call.phase==='understand'?reply:{version:nextReviewVersion,decision:'accept',conditions:[{quote:c.question,covered:true}]};assertClosedSchema(value,call.schema);return {value,usage:fakeUsage};}};
   const run=(session:PrototypeSession,replay=false)=>executeNextTurn(session,e,()=>model,h.value,async()=>{},async()=>{throw Error('No financial read');},replay?'replay_only':'allow');
   const result=await run(new PrototypeSession(scope));if(result.result.status!=='completed'||result.result.outcome.kind!=='calculation')throw Error(c.id+JSON.stringify(result));
-  assert.equal(exampleMatches(c,result.result.outcome.result),true,c.id);assert.deepEqual(result.answer.calculation,result.result.outcome.result);assert.equal(calls,2);assert.equal(h.counts.reserves,2);assert.equal(h.counts.settles,2);
-  assert.equal((await run(new PrototypeSession(scope),true)).result.status,'completed');assert.equal(calls,2);assert.equal(h.counts.reserves,2);
- }
+  const calculation=result.result.outcome.result;assert.equal(exampleMatches(c,calculation),true,c.id);assert.deepEqual(result.answer.calculation,calculation);
+  // Money oracles are in kopecks, not counts. The two term fields below are months;
+  // the named deposit and real-return result fields have their own explicit units.
+  for(const path of Object.keys(c.numbers)){
+   const index=/^metrics\.(\d+)\.value$/u.exec(path)?.[1];if(index===undefined)continue;
+   const isTerm=c.id==='loan-term'&&index==='0'||c.id==='goal-term'&&index==='2';
+   assert.equal('metrics'in calculation&&calculation.metrics[Number(index)]?.unit,isTerm?'count':'money',c.id+':'+path);
+  }
+  const phases=h.value.receipt.calls.map(call=>call.phase);
+  const firstCalls=['deposit','percentage','investment-change'].includes(c.id)?0:2;assert.equal(calls,firstCalls,c.id);
+  assert.deepEqual(phases,firstCalls===0?[]:['understand','check_changes']);assert.deepEqual(h.counts,{reserves:firstCalls,settles:firstCalls});
+  const replay=await run(new PrototypeSession(scope),true);assert.equal(replay.result.status,'completed');assert.deepEqual(replay.answer.calculation,result.answer.calculation);
+  assert.equal(calls,firstCalls);assert.deepEqual(h.counts,{reserves:firstCalls,settles:firstCalls});
+ });
 });
 test('whole deposit clauses handle zero contributions locally and leave additional conditions visible',()=>{
  const state=new PrototypeSession(scope).snapshot();
@@ -511,7 +536,12 @@ test('complete help and definitions use no model, reserve or tool, preserve acti
  for(const [i,q]of ['Что ты умеешь?','А какие функции у тебя пока недоступны?','Что означает капитализация процентов?','Ты умеешь посчитать вклад с капитализацией?'].entries()){
   const h=journal(),session=new PrototypeSession(scope),before=session.snapshot();let guards=0;
   const r=await executeNextTurn(session,environment(8100+i,q),()=>{throw Error('No model');},h.value,async()=>{guards++;},async()=>{throw Error('No read');});
-  assert.equal(r.result.status,'explanation');assert.equal(r.answer.mode,'ai');assert.equal(r.result.understandingCalls,0);assert.equal(h.counts.reserves,0);assert.equal(h.value.receipt.calls.length,0);assert.deepEqual(session.snapshot(),before);assert.equal(guards,1);
+  assert.equal(r.result.status,'explanation');assert.equal(r.answer.mode,'ai');assert.equal(r.result.understandingCalls,0);assert.equal(h.counts.reserves,0);assert.equal(h.value.receipt.calls.length,0);assert.deepEqual(session.snapshot(),i===2?{...before,education:{concepts:['капитализация']}}:before);assert.equal(guards,1);
+  if(i===2){
+   const follow=await executeNextTurn(session,environment(8150,'Приведи пример'),()=>assert.fail('No model'),h.value,async()=>{},async()=>assert.fail('No read'));
+   assert.equal(follow.result.status,'explanation');assert.match(follow.answer.text,/процент/iu);
+   assert.deepEqual(session.snapshot(),{...before,education:{concepts:['капитализация']}});assert.deepEqual(h.counts,{reserves:0,settles:0});
+  }
   await assert.rejects(executeNextTurn(session,environment(8200+i,q),()=>{throw Error('No model');},journal().value,async()=>{throw Error('ACCESS_REVOKED');},async()=>{throw Error('No read');}),/ACCESS_REVOKED/);
  }
 });
@@ -702,7 +732,7 @@ test('the live retest selects only four received failures, with repeatable new I
  }
 });
 
-test('only a complete explicit capitalization choice resolves a matching draft without model or private reads',async()=>{
+test('only complete capitalization answers and verified simultaneous edits resolve a matching draft without model or private reads',async()=>{
  const deposit=calculatorExamples[0]!.input;
  const seedSession=new PrototypeSession(scope);
  const question='Вклад 1000 рублей под 12% годовых на 2 месяца, с пополнением 100 рублей в конце каждого месяца.';
@@ -737,10 +767,26 @@ test('only a complete explicit capitalization choice resolves a matching draft w
   if(r.answer.calculation?.kind==='deposit')assert.equal(r.answer.calculation.input.capitalization,i===0);
  }
  const h=journal();
- const stopModel=()=>{throw Error('FALLBACK');};
+ const combined='Без капитализации, но на 3 года';
+ const combinedEnv=environment(9930,combined),paired=PrototypeSession.fromTrustedCheckpoint(scope,state);
+ const answerEdits=[{field:'capitalization',op:'set',value:false,quote:'Без капитализации'},{field:'months',op:'set',value:36,quote:'на 3 года'}];
+ const candidate=(edits:unknown[])=>({version:intentVersion,action:'calculate',binding:{mode:'answer',clarification:state.pending!.handle,option:null},parameters:{calculator:'deposit',edits},presentation:{format:'auto',detail:'normal'}});
+ for(const wrong of [answerEdits.slice(0,1),answerEdits.slice(1),[answerEdits[0],{...answerEdits[1],value:3}],[...answerEdits,{field:'principalRubles',op:'set',value:'36',quote:'3 года'}]]){
+  assert.throws(()=>prepareTask(state,combinedEnv,candidate(wrong)),/TASK_CLARIFICATION_FIELD_CONFLICT/);
+ }
+ const pair=await executeNextTurn(paired,combinedEnv,()=>assert.fail('complete pair must be free'),h.value,async()=>{},noRead);
+ assert.equal(pair.result.status,'completed',JSON.stringify(pair.result));assert.equal(pair.result.understandingCalls,0);
+ assert.equal(pair.answer.calculation?.kind,'deposit');if(pair.answer.calculation?.kind!=='deposit')assert.fail();
+ assert.deepEqual(pair.answer.calculation.input,{...deposit,months:36,capitalization:false});
+ assert.equal(pair.answer.calculation.endingMinor,'559000');assert.equal(paired.snapshot().pending,null);
+ let attempts=0; const stopModel=()=>{attempts++;throw Error('FALLBACK');};
  const waiting=()=>PrototypeSession.fromTrustedCheckpoint(scope,state);
- await assert.rejects(executeNextTurn(waiting(),environment(9923,'Без капитализации, но на 3 года'),stopModel,h.value,async()=>{},noRead),/FALLBACK/);
- await assert.rejects(executeNextTurn(new PrototypeSession(scope),environment(9924,'Без капитализации.'),stopModel,h.value,async()=>{},noRead),/FALLBACK/);
+ for(const [session,n,text] of [[waiting(),9923,'Без капитализации, но срок выберу позже'],[new PrototypeSession(scope),9924,'Без капитализации.']] as const){
+  const before=session.snapshot(),priorAttempts=attempts;
+  const rejected=await executeNextTurn(session,environment(n,text),stopModel,h.value,async()=>{},noRead);
+  assert.equal(rejected.result.status,'failed');assert.equal('code'in rejected.result&&rejected.result.code,'PROVIDER_FAILED');
+  assert.equal(attempts,priorAttempts+1);assert.deepEqual(session.snapshot(),before);assert.equal(rejected.answer.calculation,undefined);
+ }
  const denied=await executeNextTurn(waiting(),environment(9925,'Без капитализации.'),stopModel,h.value,async()=>{throw Error('DENIED');},noRead);
  assert.equal(denied.result.status,'failed');
  assert.equal(h.value.receipt.calls.length,0);

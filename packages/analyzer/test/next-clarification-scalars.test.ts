@@ -92,3 +92,18 @@ test('qualified scalar roles cannot transfer values across financial instrument 
  const combined=resolveScalarClarification('Ставка кредита 12%, ставка вклада 10%',['annualRatePercent','depositRatePercent'],['annualRatePercent','depositRatePercent'],{},'deposit_or_prepay');
  assert.ok(combined.kind==='resolved');assert.deepEqual(combined.edits.map(e=>[e.field,e.value]),[['annualRatePercent','12'],['depositRatePercent','10']]);
 });
+
+test('a contrast must both answer the pending question and identify which existing input to correct',()=>{
+ const fields=['capitalization','months','principalRubles','annualRatePercent'],missing=['capitalization'];
+ const known={months:2,principalRubles:'1000',annualRatePercent:'12'};
+ for(const q of ['Без капитализации, но на 3 года','Без капитализации но срок 36 месяцев','С ежемесячной капитализацией; но на полтора года']){
+  const edits=scalarClarificationEdits(q,fields,missing,known,'deposit');assert.ok(edits,q);
+  assert.deepEqual(edits.map(e=>[e.field,e.value]),[['capitalization',q.startsWith('С ')],['months',q.includes('полтора')?18:36]]);
+  assert.ok(preservesClarification(known,missing,edits as any,q,fields,'deposit'));
+ }
+ for(const q of ['Но на 3 года','Без капитализации, но 36','Без капитализации, но 3 года','Без капитализации, но на 3 года или на 5 лет',
+  'Без капитализации, но на 3 года и удали расходы','Без капитализации, но не на 3 года','Без капитализации, но срок кредита 36 месяцев',
+  'Сумма вклада 1000 рублей, но на 3 года','Без капитализации, но на 3 года, но на 5 лет']){
+  assert.equal(scalarClarificationEdits(q,fields,missing,known,'deposit'),null,q);
+ }
+});

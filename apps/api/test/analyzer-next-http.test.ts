@@ -2617,6 +2617,34 @@ test('loan requests with extra conditions and unbound choices still require ordi
  assert.equal((await saved(b)).history.length,0);
 });
 
+test('authenticated regression: reviewed gross October expenses and refunds use independent filters, and replay for free',async()=>{
+ const b=await body();
+ await within(async db=>{
+  const cat=(await financeView(db,'first')).categories.find(c=>c.name==='Продукты'&&c.parentId===null)!;
+  await syntheticOperations(db,'first',1,account,cat.id,'October purchase',{date:'2025-10-19',amountMinor:'-16800'});
+ });
+ const question='Пожалуйста, помоги разобраться. Мне нужно увидеть полный расход за октябрь 2025 и отдельно сумму возвратов за октябрь 2025, двумя разными итогами.';
+ const steps=['gross_expenses','refunds'].map((metric,i)=>({key:'part'+(i+1),after:[],bindings:[],intent:intent('read',{metric,grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'октябрь 2025'}],options:{}}).intent}));
+ outputs=[intent('report',{steps})];
+ const req={...b,text:question},r=await run(req);
+ assert.equal(r.statusCode,200,r.body);assert.equal(r.json().result.status,'completed',r.body);
+ const sections=r.json().answer.report.sections;
+ assert.deepEqual(sections.map((s:any)=>[s.answer.query.metric,s.answer.query.filter.from,s.answer.query.filter.through,s.answer.analysis.value]),
+  [['gross_expenses','2025-10-01','2025-10-31','16800'],['refunds','2025-10-01','2025-10-31','0']]);
+ assert.equal(calls,2);const repeated=await run(req);assert.equal(repeated.json().result.replayed,true);assert.deepEqual(repeated.json().answer,r.json().answer);assert.equal(calls,2);
+});
+test('authenticated regression: answering capitalization and correcting the period updates both fields atomically',async()=>{
+ const b={...await body(),text:'Вклад 1000 рублей под 12% годовых на 2 месяца, с пополнением 100 рублей в конце каждого месяца.'};
+ outputs=[intent('calculate',{calculator:'deposit',edits:[setLoan('principalRubles','1000','1000 рублей'),setLoan('annualRatePercent','12','12% годовых'),setLoan('months',2,'2 месяца'),setLoan('monthlyAdditionRubles','100','100 рублей')]})];
+ const w=await run(b);assert.equal(w.statusCode,200,w.body);assert.equal(w.json().result.status,'waiting',w.body);assert.ok((await saved(b)).pending);
+ const old=calls,reply={...b,id:randomUUID(),text:'Без капитализации, но на 3 года'};
+ const r=await run(reply);assert.equal(r.statusCode,200,r.body);assert.equal(r.json().result.status,'completed',r.body);
+ const calc=r.json().answer.calculation;assert.deepEqual(calc.input,{kind:'deposit',principalRubles:'1000',annualRatePercent:'12',monthlyAdditionRubles:'100',capitalization:false,months:36});
+ assert.equal(calc.contributedMinor,'460000');assert.equal(calc.interestMinor,'99000');assert.equal(calc.endingMinor,'559000');
+ assert.equal((await saved(b)).pending,null);assert.equal(calls,old);assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE request_id=$1',[reply.id])).rows[0].n,'0');
+ assert.equal((await run(reply)).json().result.replayed,true);assert.equal(calls,old);
+});
+
 test('each connected calculator has a labelled zero-call path through HTTP',async()=>{
  const b=await body();
  const cases:Record<string,string>={
