@@ -10,6 +10,12 @@ class Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.cases=oracle({'op':'plan','ids':m.FIRST})
+    def test_only_public_case_can_be_echoed_on_failure(self):
+        q='Посчитай продукты по Т-Банку дороже 1000 рублей за октябрь 2026.'
+        v=m.scrub_failure({'codes':['TASK_X','ignore me'],'intent':{'action':'read','metric':'expenses','conditions':[
+            {'field':'amount','op':'set','expression':'>1000'},{'field':'merchant','op':'set','expression':'Т-Банк'},
+            {'field':'merchant','op':'set','expression':'private-secret-account'},{'field':'amount','op':'set','expression':'>10001'}]}},q)
+        self.assertEqual(v['codes'],['TASK_X']);self.assertEqual([x['expression'] for x in v['modelIntent']['conditions']],['>1000','Т-Банк','[not a verified public literal]','[not a verified public literal]'])
     def test_exact_frozen_manifest_and_budget(self):
         self.assertEqual(len(oracle({'op':'list'})),360);self.assertEqual(m.choose(m.PRESET),m.FIRST)
         self.assertEqual(m.cap_atoms('6.68',2225201920,3),6680000000)

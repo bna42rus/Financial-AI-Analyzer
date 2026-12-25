@@ -1,0 +1,256 @@
+/** Source-grounded, positive single-read scopes. The local catalogue never leaves the server.
+ * A fuzzy name can produce a question, never a filter. Unconsumed prose is not proof. */
+import type {PoolClient} from 'pg';
+import type {OperationsFilter} from '../../../packages/finance-core/src/operations.ts';
+import {dictionaryMerchant} from '../../../packages/finance-core/src/merchant-dictionary.ts';
+import {resolveLexeme} from '../../../packages/analyzer/src/next/lexicon.ts';
+import {safeText} from '../../../packages/privacy/src/text.ts';
+import {intentVersion,parseIntent,type ConditionEdit,type SimpleIntent} from '../../../packages/analyzer/src/next/intent.ts';
+import {compileTask,type Environment,type State} from '../../../packages/analyzer/src/next/tasks.ts';
+import {literalReadFilter} from '../../../packages/analyzer/src/next/read-filters.ts';
+import {foldSource,sourceNameIndex} from '../../../packages/analyzer/src/next/source-literals.ts';
+import {isExactPeriodLiteral} from '../../../packages/analyzer/src/next/period.ts';
+import {amountMeaning,equivalentAmountBound} from '../../../packages/analyzer/src/next/amount-bound-evidence.ts';
+import {isDeepStrictEqual} from 'node:util';
+export type ExtraEntities={banks:string[];merchants:string[];overflow:boolean};
+export type Role='bank'|'categories'|'accounts'|'counterparties'|'merchant';
+type Ref={field:Role;id:string;name:string;label:string;aliases:string[];value:OperationsFilter};
+type Directory={rows:Ref[];extras:ExtraEntities};
+type Clause={field:Role|'untyped'|'period'|'kind'|'amount';expression:string;child?:true};
+type Entry={clause:Clause;ref:Ref};
+export type EntityOffer={label:string;reply:string;field:Role;id:string;literal:string;clause:number};
+export type EntityChoice={question:string;options:EntityOffer[];request:string;revision:string;access:string;global:number;date:string;until:number;selected:EntityOffer[]};
+type Read=Extract<SimpleIntent,{action:'read'}>;
+const roles:Role[]=['bank','categories','accounts','counterparties','merchant'];
+const ru:Record<Role,string>={bank:'банк',categories:'категория',accounts:'счёт',counterparties:'контрагент',merchant:'продавец'};
+const bankNames:Record<string,string>={tbank:'Т-Банк',sber:'Сбербанк',ozon:'Ozon Банк',other:'Банк не определён'};
+const roleLabel=(ref:Ref)=>(ref.field==='categories'&&ref.value.subcategoryIds?'подкатегория':ru[ref.field])+' «'+ref.label+'»';
+const clean=(s:string)=>foldSource(s).replace(/^["'](.+)["']$/u,'$1');
+const displayable=(s:string)=>{try{return !!s&&s.length<=100&&safeText(s,100)===s&&!/[\n\r{}<>\[\]@]|[\da-f]{8}-[\da-f]{4}-|\d{5,}|(?:^|\s)(?:пароль|токен|password|token)(?:\s|:|$)/iu.test(s);}catch{return false;}};
+const head=/^(?:(?:(?:покажи|посчитай|выведи|найди)\s+)?(?:(расходы|траты|доходы)|сколько (?:я )?(потратил[аи]?|заработал[аи]?))\s+|(посчитай|покажи|выведи)\s+)/iu;
+export function maybeEntityRead(q:string){return q.length<=520&&head.test(q)&&!/[;\n]/u.test(q);}
+// Operator-maintained merchant aliases may suggest a name, but a merchant can
+// bind only if that exact canonical label also exists among THIS owner's rows.
+function catalogMerchantName(s:string){
+ const key=clean(s);if(key.length>100)return null;const entry=dictionaryMerchant(key)?.entry;
+ return entry&&[entry.name,...entry.forms].some(v=>clean(v)===key)?entry.name:null;
+}
+export async function extraEntityNames(db:PoolClient,user:string,question:string):Promise<ExtraEntities>{
+ const stop=new Set(['мои','покажи','посчитай','расходы','доходы','траты','только','дороже','дешевле','строго','покупки','магазине','магазину','продавца','счету','счете','контрагенту','категории','подкатегории','банку','рубля','рублей','рубль','октябрь','сентябрь','ноябрь','декабрь']);
+ const words=[...new Set((clean(question).match(/[\p{L}\p{N}]+/gu)??[]).filter(w=>w.length>=2&&!stop.has(w)&&!/^\d+$/.test(w)))].slice(0,40);
+ // Only distinct, owner-scoped effective classifications are read, never statement rows or descriptions.
+ // Two-character stems allow local near-match ranking even for a typo at the start of a name.
+ const tokens=clean(question).match(/[\p{L}\p{N}-]+/gu)??[];
+ const canonical=[...new Set(tokens.slice(0,40).flatMap((_,i)=>[1,2,3].map(n=>catalogMerchantName(tokens.slice(i,i+n).join(' '))).filter((v):v is string=>!!v)))].slice(0,32).map(clean);
+ const stems=[...new Set(words.flatMap(w=>[w.slice(0,2),...(w.length>=4?[w.slice(2,4)]:[])]))];
+ const merchants=stems.length?(await db.query<{name:string}>(`SELECT DISTINCT semantics#>>'{merchant,value}' AS name FROM finance.transaction
+ WHERE user_id=$1 AND merged_into_id IS NULL AND length(semantics#>>'{merchant,value}') BETWEEN 1 AND 100 AND (replace(lower(semantics#>>'{merchant,value}'),'ё','е')=ANY($3::text[]) OR EXISTS
+ (SELECT 1 FROM unnest($2::text[]) x WHERE strpos(replace(lower(semantics#>>'{merchant,value}'),'ё','е'),x)>0))
+ ORDER BY name LIMIT 257`,[user,stems,canonical])).rows.map(x=>x.name):[];
+ const banks=(await db.query<{bank_id:string}>('SELECT DISTINCT bank_id FROM finance.account WHERE user_id=$1 AND merged_into_id IS NULL ORDER BY bank_id LIMIT 101',[user])).rows.map(x=>x.bank_id);
+ return {banks:banks.slice(0,100),merchants:merchants.slice(0,256),overflow:merchants.length>256||banks.length>100};
+}
+/** Fallback for ordinary ledger reads only. Protected recognition paths retain their whole-
+ * catalogue gate. Each SQL query is owner-scoped, bounded; partial roles require explicit
+ * selection even for an apparently exact hit. A partial lookup never means "no filter". */
+export async function boundedLedgerCatalog(db:PoolClient,user:string,question:string){
+ const stems=[...new Set((clean(question).match(/[\p{L}\p{N}]+/gu)??[]).filter(w=>w.length>=2).flatMap(w=>[w.slice(0,2),...(w.length>=4?[w.slice(2,4)]:[])]))].slice(0,80);
+ const names={accounts:new Set<string>(),categories:new Set<string>(),counterparties:new Set<string>()};
+ type Cat=Environment['catalog'];const catalog:Cat={accounts:[],categories:[],counterparties:[]},partial:(keyof Cat)[]=[];
+ for(const [field,table,name,extra,where,max] of [
+  ['accounts','account','display_name',',analytics_enabled AS "analyticsEnabled"','merged_into_id IS NULL',100],
+  ['categories','category','name',',parent_id AS "parentId",role','hidden=false',250],
+  ['counterparties','counterparty','name','',"merged_into_id IS NULL AND state='registered'",100],
+ ] as const){
+  const base=' FROM finance.'+table+' WHERE user_id=$1 AND '+where;
+  let rows=(await db.query('SELECT id,'+name+' AS name'+extra+base+' ORDER BY id LIMIT '+(max+1),[user])).rows;
+  if(rows.length>max){
+   partial.push(field);
+   // Prioritize long tokens over common letter pairs so a known exact name doesn't
+   // disappear just because another hundred names share its first letter.
+   rows=(await db.query('SELECT id,'+name+' AS name'+extra+base+
+    " AND EXISTS(SELECT 1 FROM unnest($2::text[]) x WHERE strpos(replace(lower("+name+"),'ё','е'),x)>0)"+
+    " ORDER BY (strpos($3,replace(lower("+name+"),'ё','е'))>0) DESC,"+name+",id LIMIT "+max,[user,stems,clean(question)])).rows;
+   if(field==='categories'&&rows.length){const parents=(await db.query('SELECT id,name,parent_id AS "parentId",role FROM finance.category WHERE user_id=$1 AND hidden=false AND id=ANY($2::uuid[])',[user,rows.map(r=>r.parentId).filter(Boolean)])).rows;rows=[...new Map([...rows,...parents].map(r=>[r.id,r])).values()];}
+  }
+  for(const row of rows){if(!displayable(row.name))continue;names[field].add(row.id);(catalog[field] as {id:string;name:string}[]).push(row as {id:string;name:string});}
+ }
+ return {catalog,exactNames:names,ledgerPartialRoles:partial};
+}
+function directory(env:Environment,x:ExtraEntities):Directory{
+ const rows:Ref[]=[];const add=(field:Role,id:string,name:string,label:string,value:OperationsFilter,aliases:string[]=[])=>{
+  if(displayable(name)&&displayable(label))rows.push({field,id,name,label,aliases:[label,name,...aliases].map(clean),value});
+ };
+ for(const id of x.banks){if(!displayable(id))continue;const name=bankNames[id]??id;add('bank',id,name,name,{bankId:id},[id]);}
+ for(const a of env.catalog.accounts)add('accounts',a.id,a.name,a.name,{accountIds:[a.id]});
+ for(const c of env.catalog.categories){const p=c.parentId&&env.catalog.categories.find(p=>p.id===c.parentId);if(c.parentId&&!p)continue;
+  add('categories',c.id,c.name,p?p.name+' / '+c.name:c.name,p?{categoryIds:[p.id],subcategoryIds:[c.id]}:{categoryIds:[c.id]});}
+ for(const c of env.catalog.counterparties)add('counterparties',c.id,c.name,c.name,{counterpartyIds:[c.id]});
+ for(const name of x.merchants)add('merchant',name,name,name,{merchant:name,merchantExact:true});
+ return {rows,extras:x};
+}
+type NameCache=Map<string,string|null>;
+function exact(r:Ref,s:string,env:Environment,cache:NameCache){
+ if(r.aliases.includes(clean(s)))return true;
+ if(r.field==='bank')return literalReadFilter('bank',s)?.bankId===r.id;
+ if(r.field==='merchant'){
+  const key='merchant\0'+s;if(!cache.has(key))cache.set(key,catalogMerchantName(s));
+  return clean(cache.get(key)??'')===clean(r.name);
+ }
+ if(r.field==='categories'){
+  const wanted=resolveLexeme('expense_category',clean(s),false),owned=resolveLexeme('expense_category',clean(r.name),false);
+  if(wanted.status==='known'&&owned.status==='known'&&wanted.key===owned.key)return true;
+ }
+ const key=r.field+'\0'+s;let match=cache.get(key);
+ if(match===undefined){try{match=env.catalog[r.field][sourceNameIndex(r.field,s,env.question,env.catalog[r.field].map(i=>i.name))]?.id??null;}catch{match=null;}cache.set(key,match);}
+ return match===r.id;
+}
+const marker=/^(?:(?:в|по)\s+(подкатегории|категории|банку|банке|магазину|магазине|контрагенту|сч[её]ту)|на\s+(сч[её]те|карте)|(?:со|с)\s+(сч[её]та|карты)|у\s+(продавца|контрагента)|(?:магазин|продавец|контрагент|категория|подкатегория|банк|сч[её]т)\s*[:=])(?![\p{L}\p{N}_])\s*/iu;
+const reserved=/(?:^|\s)(?:за|по|на|от|до|в|у|со|с|и|или|но|без|кроме|только|не|строго|покупки|дороже|дешевле|свыше|ниже|выше|больше|меньше|руб\p{L}*|\d{4})(?=\s|$)|[<>=≥≤!%;?]/iu;
+const typedRole=(s:string):Role=>/категори/iu.test(s)?'categories':/банк/iu.test(s)?'bank':/сч[её]т|карт/iu.test(s)?'accounts':/контрагент/iu.test(s)?'counterparties':'merchant';
+function segment(q:string,env:Environment,d:Directory){
+ const input=q.trim().replace(/[.!?]+$/u,''),h=head.exec(input);if(!h)return null;
+ const bare=!!h[3],metric=/доход|заработ/iu.test(h[0])?'income':'expenses';
+ const words=[...input.slice(h[0].length).matchAll(/«[^»\n]{1,100}»|"[^"\n]{1,100}"|[^\s]+/gu)];
+ if(!words.length||words.length>38)return null;
+ const sequence:Clause[][]=[];let work=0;
+ function walk(i:number,clauses:Clause[]){
+  if(++work>4096||sequence.length>1)return;
+  if(i===words.length){if(clauses.some(c=>roles.includes(c.field as Role)||c.field==='untyped'))sequence.push(clauses);return;}
+  if(clauses.length>=8)return;
+  for(let j=i;j<Math.min(words.length,i+12);j++){
+   const expr=input.slice(h![0].length+words[i]!.index!,h![0].length+words[j]!.index!+words[j]![0].length).replace(/,$/u,'');
+   const f=foldSource(expr);let clause:Clause|undefined;
+   if(/^(за|в|с) /u.test(f)&&isExactPeriodLiteral(expr,env.date))clause={field:'period',expression:expr};
+   else if(amountMeaning(expr,true))clause={field:'amount',expression:expr};
+   else if(/^(только )?покупки$/iu.test(expr))clause={field:'kind',expression:expr.match(/покупки$/iu)![0]};
+   else{
+    const role=marker.exec(expr),prep=/^(?:по|на)\s+/iu.exec(expr),start=role?.[0]??prep?.[0]??(bare&&i===0?'':null);
+    if(start===null)continue;const name=expr.slice(start.length).trim();if(!name||name.length>100)continue;
+    const field=role?typedRole(start):'untyped';
+    if(!role&&/^(?:средним|каждому|периодам|сравнению|времени|категориям|счетам|банкам|дням|месяцам|неделям|магазинам|контрагентам)$/u.test(clean(name)))continue;
+    // Unquoted unknown labels never swallow joins, exclusions or qualifiers. An exact owned
+    // multiword name containing one of these words needs quotation or an explicit role.
+    if(!/^«[^»]+»$|^"[^"]+"$/u.test(name)&&(!/^[\p{L}\p{N} /._–-]+$/u.test(name)||reserved.test(name)||marker.test(name)))continue;
+    // Bare opening subjects without a second financial clue must not capture calculator/goal tasks.
+    if(!role&&!prep&&!d.rows.some(r=>r.aliases.includes(clean(name)))&&!/\sпо\s+(?:банку|сч[её]ту|категории|контрагенту|магазину|т[ -]?банку|сбербанку|ozon банк)/iu.test(input)&&!d.rows.some(r=>r.aliases.some(a=>distance(clean(name),a)<=1)))continue;
+    clause={field,expression:name,...(role&&/подкатегори/iu.test(start)?{child:true as const}:{})};
+   }
+   if(clause.field!=='untyped'&&clauses.some(c=>c.field===clause!.field))continue;
+   walk(j+1,[...clauses,clause]);
+  }
+ }
+ walk(0,[]);
+ return work<=4096&&sequence.length===1?{bare,clauses:sequence[0]!,metric:metric as 'income'|'expenses'}:null;
+}
+// Outside the closed grammar we do NOT replace the whole interpretation. A separately
+// bound, explicitly role-labelled positive operand may still veto a broader fresh read.
+// Leave logical alternatives, exclusions and transactions with other actions to their
+// existing specialised protocol, rather than flattening them into an intersection.
+const rolesPrefix=/(?:^|[\s,])((?:по|в)\s+(?:подкатегории|категории|банку|банке|магазину|магазине|контрагенту|сч[её]ту)|на\s+(?:сч[её]те|карте)|(?:со|с)\s+(?:сч[её]та|карты)|у\s+(?:продавца|контрагента))(?=\s)/giu;
+export function ledgerNamedEvidenceSignal(q:string){
+ return q.length<=720&&/(?:сколько|покаж|найди|выведи|потрат|расход|доход|покупк|посчитай)/iu.test(q)&&
+  !/(?:^|[^\p{L}])(?:или|вместо|исключи|кроме|без|не|добавь|перенеси|исправь|создай|переименуй|удали|назначь|передай|переведи|перечисли деньги|отправь деньги|сравни|сопоставь)(?=$|[^\p{L}])/iu.test(q)&&
+  new RegExp(rolesPrefix.source,'iu').test(q);
+}
+function declaredEntities(q:string):Clause[]{
+ if(!ledgerNamedEvidenceSignal(q))return [];
+ const found:Clause[]=[];
+ for(const a of q.matchAll(rolesPrefix)){
+  if((q.slice(0,a.index!).match(/[«»"“”]/gu)?.length??0)%2)continue;
+  const after=q.slice(a.index!+a[0].length).trimStart(),quoted=/^(«[^»\n]{1,100}»|"[^"\n]{1,100}")/u.exec(after);
+  const name=quoted?.[0]??after.split(/[,;!?]|[.]$|\s+(?:за|с|в|у|на|по|только|сумм\p{L}*|дороже|дешевле|больше|меньше|выше|ниже|строго|и|от|до)(?=\s|$)/iu)[0]?.trim();
+  if(name&&name.length<=100&&(quoted||/^[\p{L}\p{N} -]+$/u.test(name)&&!reserved.test(name)))found.push({field:typedRole(a[1]!),expression:name,...(/подкатегори/iu.test(a[1]!)?{child:true as const}:{})});
+ }
+ return found;
+}
+function distance(a:string,b:string){ // bounded edit distance is only a suggestion rank
+ if(Math.abs(a.length-b.length)>4||Math.min(a.length,b.length)<3)return 99;
+ let row=Array.from({length:b.length+1},(_,i)=>i);
+ for(let i=0;i<a.length;i++){const next=[i+1];for(let j=0;j<b.length;j++)next.push(Math.min(row[j+1]!+1,next[j]!+1,row[j]!+Number(a[i]!==b[j])));row=next;}
+ return row[b.length]!;
+}
+export type ScopePlan={status:'ready';complete:boolean;intent:Read;entries:Entry[];directory:Directory;hints:Record<string,unknown>;bindings:NonNullable<Environment['readEntityBindings']>};
+export type ScopeQuestion={status:'ask';text:string;options:EntityOffer[]};
+export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:EntityOffer[]=[]):ScopePlan|ScopeQuestion|null{
+ if(!maybeEntityRead(env.question)&&!ledgerNamedEvidenceSignal(env.question))return null;
+ const d=directory(env,x),full=maybeEntityRead(env.question)?segment(env.question,env,d):null,complete=!!full;
+ const s=full??{metric:'expenses' as const,clauses:declaredEntities(env.question)};
+ if(!s.clauses.length)return null;
+ const cache:NameCache=new Map(),entries:Entry[]=[],conditions:ConditionEdit[]=[];
+ for(const [index,c] of s.clauses.entries()){
+  if(c.field==='amount'||c.field==='period'||c.field==='kind'){conditions.push({field:c.field,op:'set',expression:c.expression});continue;}
+  const typed=c.field==='untyped'?null:c.field;
+  const pool=d.rows.filter(r=>(!typed||typed===r.field)&&(!c.child||!!r.value.subcategoryIds));
+  let hits=pool.filter(r=>exact(r,c.expression,env,cache));
+  const affirmed=selected.find(o=>o.clause===index&&o.literal===c.expression);
+  if(affirmed)hits=pool.filter(r=>r.id===affirmed.id&&r.field===affirmed.field&&roleLabel(r)===affirmed.label);
+  const partial=x.overflow&&(!typed||typed==='merchant')||!!env.ledgerPartialRoles?.some(r=>!typed||typed===r);
+  if(hits.length!==1||partial&&!affirmed){
+   const ranked=hits.length?hits:pool.map(r=>({r,n:Math.min(...r.aliases.map(a=>distance(clean(c.expression),a)))}))
+    .filter(x=>x.n<=Math.min(3,Math.max(1,Math.floor(clean(c.expression).length/3)))).sort((a,b)=>a.n-b.n||a.r.label.localeCompare(b.r.label,'ru')).map(x=>x.r);
+   // Never present two indistinguishable labels as if the owner could resolve their IDs.
+   // Stable request selector using letters only: browser privacy redaction may mask UUID digit runs.
+   const ticket=env.requestId.replaceAll('-','').replace(/[0-9a-f]/gu,c=>String.fromCharCode(97+parseInt(c,16)));
+   const options=ranked.filter(r=>ranked.filter(other=>other.field===r.field&&clean(other.label)===clean(r.label)).length===1).slice(0,3).map((r,i)=>({clause:index,literal:c.expression,field:r.field,id:r.id,label:roleLabel(r),reply:'Выбираю вариант '+(i+1)+' · '+ticket}));
+   return {status:'ask',text:(partial?'Не удалось однозначно проверить все совпадения':hits.length?'Подходит несколько записей':'Точного совпадения нет')+' для «'+c.expression+'». '+(options.length?(ranked.length>options.length?'Показаны ближайшие варианты. Выберите запись или укажите точное название в новом вопросе.':'Какую запись использовать?'):'Уточните тип и точное название записи.')+' Без подтверждения условия не изменены.',options};
+  }
+  const ref=hits[0]!;if(entries.some(e=>e.ref.field===ref.field))return {status:'ask',text:'В запросе несколько значений одной роли. Уточните, как их объединить.',options:[]};
+  entries.push({clause:c,ref});conditions.push({field:ref.field,op:'set',expression:c.expression});
+ }
+ let verifiedMetric=s.metric;
+ if(full?.bare){
+  const first=entries[0]?.ref,category=first?.field==='categories'?env.catalog.categories.find(c=>c.id===first.id):null;
+  if(!category||!['income','expense'].includes(category.role))return {status:'ask',text:'Что нужно посчитать: расходы или доходы? Укажите показатель в запросе.',options:[]};
+  verifiedMetric=category.role==='income'?'income':'expenses';
+ }
+ const bindings={question:env.question,items:entries.map(e=>({field:e.ref.field,expression:e.clause.expression,value:e.ref.value}))};
+ const hints:Record<string,unknown>={scope:complete?'complete':'partial',matched:entries.map(e=>({field:e.ref.field,quote:e.clause.expression}))};
+ // Optional small dictionaries; private parties and merchants are never bulk exported.
+ for(const field of ['categories','bank','accounts'] as const){const xs=d.rows.filter(r=>r.field===field);
+  if(xs.length&&xs.length<=8&&!env.ledgerPartialRoles?.some(r=>r===field)&&xs.every(r=>r.label.length<=40&&!/\d/u.test(r.label)))hints[field]=xs.map(r=>r.label);}
+ return {status:'ready',complete,intent:{version:intentVersion,action:'read',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},parameters:{metric:verifiedMetric,grouping:'none',comparison:'none',conditions,options:{}}},
+  entries,directory:d,hints,bindings};
+}
+/** A received model can use another grammatical case / role, or omit a constraint.
+ * Every positive model claim must agree with one and only one *proven* source slot;
+ * execution always uses the complete source plan, never the incomplete model plan. */
+export function bindLedgerRead(raw:unknown,plan:ScopePlan,env:Environment,state:State){
+ if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).length!==2||!('relevance'in raw)||raw.relevance!=='financial'||!('intent'in raw))return null;
+ let m;try{m=parseIntent(raw.intent);}catch{return null;}
+ if(m.action!=='read')return null;
+ if(!plan.complete){
+  if(m.binding.mode!=='new')return null;
+  if(m.parameters.rowSelection||m.parameters.groupFilter)throw Error('TASK_READ_SCOPE_CONFLICT');
+  const conditions=m.parameters.conditions.map(c=>({...c})),cache:NameCache=new Map();
+  for(const entry of plan.entries){
+   const matched=conditions.filter(c=>c.field===entry.ref.field&&c.op==='set'&&(clean(c.expression)===clean(entry.clause.expression)||exact(entry.ref,c.expression,env,cache)));
+   if(matched.length!==1||matched[0]!.op!=='set')throw Error('TASK_READ_SCOPE_CONFLICT');
+   matched[0]!.expression=entry.clause.expression;
+  }
+  // The ordinary engine still owns period, numeric, logical and presentation checks.
+  return {relevance:'financial' as const,intent:{...m,parameters:{...m.parameters,conditions}}};
+ }
+ if(m.binding.mode!=='new'||m.parameters.rowSelection||m.parameters.groupFilter||Object.keys(m.parameters.options).length||
+   m.parameters.metric!==plan.intent.parameters.metric||m.parameters.comparison!==null&&m.parameters.comparison!=='none'||m.parameters.grouping!==null&&m.parameters.grouping!=='none'||
+   m.presentation.format!=='auto'||!['normal','short'].includes(m.presentation.detail))throw Error('TASK_READ_SCOPE_CONFLICT');
+ const cache:NameCache=new Map(),seen=new Set<string>();
+ for(const e of m.parameters.conditions){
+  if(e.op!=='set')throw Error('TASK_READ_SCOPE_CONFLICT');
+  if(roles.includes(e.field as Role)){
+   const targets=plan.entries.filter(x=>exact(x.ref,e.expression,env,cache)||clean(e.expression)===clean(x.clause.expression));
+   if(targets.length!==1||seen.has(targets[0]!.ref.field))throw Error('TASK_READ_SCOPE_CONFLICT');
+   if(e.field!==targets[0]!.ref.field&&plan.directory.rows.some(r=>r.field===e.field&&exact(r,e.expression,env,cache)))throw Error('TASK_READ_SCOPE_CONFLICT');
+   seen.add(targets[0]!.ref.field);continue;
+  }
+  const source=plan.intent.parameters.conditions.find(c=>c.field===e.field);
+  if(!source||source.op!=='set')throw Error('TASK_READ_SCOPE_CONFLICT');
+  if(e.field==='amount'){if(!equivalentAmountBound(e.expression,source.expression))throw Error('TASK_AMOUNT_LITERAL_REQUIRED');}
+  else if(e.field==='period'){
+   const clone=(expression:string)=>({...plan.intent,parameters:{...plan.intent.parameters,conditions:[{field:'period',op:'set',expression}]}});
+   const q=(expression:string)=>{const p=compileTask(state,env,clone(expression)).preparation;return p.status==='ready'&&p.task.kind==='read'?p.task.node.query:null;};
+   const actual=q(e.expression);if(!actual||!isDeepStrictEqual(actual,q(source.expression)))throw Error('TASK_READ_SCOPE_CONFLICT');
+  }else if(clean(e.expression)!==clean(source.expression))throw Error('TASK_READ_SCOPE_CONFLICT');
+ }
+ return {relevance:'financial' as const,intent:plan.intent};
+}

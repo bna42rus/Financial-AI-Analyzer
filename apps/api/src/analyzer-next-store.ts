@@ -2361,7 +2361,19 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     await messageCount(db)<maxStoredMessages-1;
    const permitsSavingsHorizonWriter=writerRoom&&transport?.writeSavingsHorizonClarification===true;
    const permitsLoanRateCadenceWriter=writerRoom&&transport?.writeLoanRateCadenceClarification===true;
-   return {checkpoint,catalogSource:admissionSource?.catalogSource??await yandexCatalogWithNameEvidence(db,userId),
+   let catalogSource=admissionSource?.catalogSource;
+   if(!catalogSource){
+    try{catalogSource=await yandexCatalogWithNameEvidence(db,userId);}
+    catch(e){
+     if(recognition||!(e instanceof HttpError)||e.code!=='AI_CATALOG_LIMIT')throw e;
+     const {maybeEntityRead,boundedLedgerCatalog}=await import('./analyzer-ledger-entities.ts');
+     const cs=checkpoint?restoreNextSessionForStore(scope,checkpoint,key,body.generation).snapshot():null;
+     const original=cs?.ledgerEntityChoice?.options.some(o=>o.reply===body.text||o.label===body.text)||cs?.ledgerEntityChoice&&/^(?:вариант )?[1-3]$/iu.test(body.text)?cs?.ledgerEntityChoice?.question:body.text;
+     if(!original||!maybeEntityRead(original)||cs?.running||cs?.pending||cs?.failure)throw e;
+     catalogSource=await boundedLedgerCatalog(db,userId,original);
+    }
+   }
+   return {checkpoint,catalogSource,
     receipt:recovered,permitsGoalRateWriter:writerRoom&&transport?.writeGoalRateClarification===true,permitsSavingsHorizonWriter,permitsLoanRateCadenceWriter,permitsFinancePremiseWriter:writerRoom&&financePremiseWriter,permitsGoalNetIncomeWriter:writerRoom&&transport?.writeGoalNetIncomeClarification===true};
   });
   const receipt=initial.receipt;
@@ -2448,7 +2460,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    },
   };
   await persist();
-  const environment:Environment={scope,requestId:body.id,question:body.text,date:claim.row.input.date,global:claim.row.input.global,dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,catalog:initial.catalogSource.catalog,timezone:expected.timezone};
+  const environment:Environment={scope,requestId:body.id,question:body.text,date:claim.row.input.date,global:claim.row.input.global,dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,catalog:initial.catalogSource.catalog,...(initial.catalogSource.ledgerPartialRoles?{ledgerPartialRoles:initial.catalogSource.ledgerPartialRoles}:{}),timezone:expected.timezone};
   const contextWithin:NextStoreContext['within']=action=>within(async db=>{await guard(db);return action(db);});
   let nameEvidence:ReturnType<BindNames>|undefined,issuedSource=admissionSource?.issued,sourceFrame=admissionSource?.frame;
   const sourceDigest=recognition?hashSource():undefined;

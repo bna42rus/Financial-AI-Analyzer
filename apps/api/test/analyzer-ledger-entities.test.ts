@@ -1,0 +1,59 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {planLedgerEntities,bindLedgerRead} from '../src/analyzer-ledger-entities.ts';
+import {paidLedgerReplies,paidLedgerQuestion} from './fixtures/grounded-ledger-receipts.ts';
+import {catalog,id,scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
+import {compileTask,emptyState} from '../../../packages/analyzer/src/next/tasks.ts';
+import {certifyStandaloneAmountRead} from '../src/analyzer-next-verification.ts';
+const env={scope,requestId:id(75),date:'2026-12-25',global:{revision:0,filter:{},touched:{}},catalog,dataRevision:'1',accessRevision:'1',question:paidLedgerQuestion};
+const x={banks:['tbank','sber','Учебный банк'],merchants:['Лавка','Учебный магазин'],overflow:false},state=emptyState(scope);
+test('both complete paid receipts previously fail, new scope independently proves all four filters',()=>{
+ for(const r of paidLedgerReplies){
+  const before=structuredClone(r),old=certifyStandaloneAmountRead(r,state,env);assert.equal(old,null);
+  assert.throws(()=>compileTask(state,env,r.intent),/TASK_AMOUNT_LITERAL_REQUIRED/);
+  const plan=planLedgerEntities(env,x);assert.ok(plan?.status==='ready');
+  const current={...env,readEntityBindings:plan.bindings};const v=bindLedgerRead(r,plan,current,state);assert.ok(v);
+  const p=compileTask(state,current,v.intent).preparation;assert.ok(p.status==='ready'&&p.task.kind==='read');
+  assert.deepEqual(p.task.node.query.filter,{from:'2026-10-01',through:'2026-10-31',categoryIds:[catalog.categories[0]!.id],bankId:'tbank',amountFrom:'100001',amountBasis:'absolute_operation'});assert.deepEqual(r,before);
+  const hints=JSON.stringify(plan.hints);assert.ok(!hints.includes(catalog.categories[0]!.id)&&!hints.includes('Лавка'));
+  const bad=structuredClone(r);bad.intent.parameters.conditions[1]!.expression='Лавка';assert.throws(()=>bindLedgerRead(bad,plan,current,state),/TASK_READ_SCOPE_CONFLICT/);
+  bad.intent.parameters.conditions[1]!.expression='Сбер';assert.throws(()=>bindLedgerRead(bad,plan,current,state),/TASK_READ_SCOPE_CONFLICT/);
+  bad.intent.parameters.conditions=r.intent.parameters.conditions.map(c=>c.field==='amount'?{...c,expression:'>=1000'}:c);assert.throws(()=>bindLedgerRead(bad,plan,current,state),/TASK_AMOUNT_LITERAL_REQUIRED/);
+ }
+});
+test('unknowns, near candidates, cross-role collisions, overflow, custom bank and store',()=>{
+ const plan=(q:string,extra=x)=>planLedgerEntities({...env,question:q},extra);
+ for(const [role,name] of [['категории','Продуктв'],['банку','Т-Бнк'],['счёту','Учебный счт'],['контрагенту','Нет Такого'],['магазину','Неизвестный магазин']]){
+  const r=plan('Покажи расходы по '+role+' «'+name+'» за октябрь 2026');assert.equal(r?.status,'ask',role);
+  if(name==='Продуктв'){assert.ok(r?.status==='ask'&&r.options[0]?.label.includes('Продукты'));}
+ }
+ const e={...env,question:'Покажи расходы по Лавка за октябрь 2026',catalog:{...catalog,counterparties:[{id:id(78),name:'Лавка'}]}};
+ const collision=planLedgerEntities(e,x);assert.ok(collision?.status==='ask');assert.deepEqual(new Set(collision.options.map(o=>o.field)),new Set(['merchant','counterparties']));
+ const opt=collision.options.find(o=>o.field==='merchant')!;const v=planLedgerEntities(e,x,[opt]);assert.ok(v?.status==='ready');assert.deepEqual(v.bindings.items[0]?.value,{merchant:'Лавка',merchantExact:true});
+ assert.equal(plan('Покажи расходы в магазине «Лавка» за октябрь 2026',{...x,overflow:true})?.status,'ask');
+ const custom=plan('Покажи расходы по банку «Учебный банк» за октябрь 2026');assert.ok(custom?.status==='ready');assert.deepEqual(custom.bindings.items[0]?.value,{bankId:'Учебный банк'});
+ const store=plan('Покажи расходы в магазине «Т-Банк» за октябрь 2026',{...x,merchants:['Т-Банк']});assert.ok(store?.status==='ready');assert.equal(store.entries[0]!.ref.field,'merchant');
+ const remaining=plan('Покажи расходы в категории «Продукты» и передай деньги за октябрь 2026');assert.equal(remaining,null);
+});
+test('partial evidence vetoes an omitted explicit role but keeps other read semantics unchanged',()=>{
+ const e={...env,question:'Сколько денег ушло в категории «Продукты» за неделю?'};
+ const p=planLedgerEntities(e,x);assert.ok(p?.status==='ready'&&!p.complete);const r=structuredClone(paidLedgerReplies[0]!);
+ assert.throws(()=>bindLedgerRead(r,p,e,state),/TASK_READ_SCOPE_CONFLICT/);
+ r.intent.parameters.conditions=[{field:'categories',op:'set',expression:'Продукты'},{field:'period',op:'set',expression:'за неделю'}];
+ const v=bindLedgerRead(r,p,e,state);assert.ok(v);assert.equal(v.intent.parameters.conditions.length,2);
+});
+test('unrelated catalogue names, private strings and large lists are not sent; partial stores are not zero balances',()=>{
+ const e={...env,catalog:{...catalog,accounts:Array.from({length:12},(_,i)=>({...catalog.accounts[0]!,id:id(i+22),name:'Чужое неупомянутое имя '+i})),counterparties:[{id:id(78),name:'Редкое секретное имя'}]}};
+ const p=planLedgerEntities(e,x);assert.ok(p?.status==='ready');const text=JSON.stringify(p.hints);
+ assert.ok(!text.includes('Редкое')&&!text.includes('Чужое')&&!text.includes('Учебный магазин'));
+ assert.equal(planLedgerEntities({...env,question:'Покажи расходы в магазине «Мимо» за октябрь 2026'},x)?.status,'ask');
+ const money=planLedgerEntities({...env,question:'Посчитай зарплату за октябрь 2026',catalog:{...catalog,categories:[{id:id(71),role:'income',name:'Зарплату',parentId:null}]}},x);
+ assert.ok(money?.status==='ready'&&money.intent.parameters.metric==='income');
+});
+test('a registered alias binds only to a merchant actually seen by the owner; child role stays a subcategory',()=>{
+ const env2={...env,question:'Покажи расходы в магазине «вкусвилла» за октябрь 2026'};
+ const yes=planLedgerEntities(env2,{...x,merchants:['ВкусВилл']});assert.ok(yes?.status==='ready');assert.deepEqual(yes.bindings.items[0]?.value,{merchant:'ВкусВилл',merchantExact:true});
+ assert.equal(planLedgerEntities(env2,x)?.status,'ask');
+ const e={...env,question:'Покажи расходы в подкатегории «Продукты» за октябрь 2026',catalog:{...catalog,categories:[...catalog.categories,{id:id(70),name:'Продукты',parentId:catalog.categories[1]!.id,role:'expense',hidden:false}]}};
+ const p=planLedgerEntities(e,x);assert.ok(p?.status==='ready');assert.deepEqual(p.bindings.items[0]?.value,{categoryIds:[catalog.categories[1]!.id],subcategoryIds:[id(70)]});
+});

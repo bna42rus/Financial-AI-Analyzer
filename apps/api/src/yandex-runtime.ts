@@ -105,6 +105,7 @@ export function createYandexAnalyzer(pool: Pool, transport: YandexTransport, pol
 }
 type ExactNameSets = Record<keyof Catalog, Set<string>>;
 export type YandexCatalogNameEvidence = Readonly<{
+  ledgerPartialRoles?:ReadonlyArray<keyof Catalog>;
   catalog: Readonly<Catalog>;
   exactNames: Readonly<Record<keyof Catalog, ReadonlySet<string>>>;
 }>;

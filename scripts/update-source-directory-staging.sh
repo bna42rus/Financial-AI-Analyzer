@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo=${1:?existing staging checkout required}; sha=${2:?exact candidate SHA required}
-base=fd562c45c8b79b442a037a597459ac73507e982a
+base=0a7cee33cc4919d81ee2493d615a93b0b99c6308
 [[ "$sha" =~ ^[0-9a-f]{40}$ && "$sha" != "$base" ]]
 test "$(git -C "$repo" rev-parse "$sha^{commit}")" = "$sha"
 git -C "$repo" merge-base --is-ancestor "$base" "$sha"

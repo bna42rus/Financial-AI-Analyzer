@@ -593,5 +593,41 @@ test('single diagnostic: genuine staging HTTP and PostgreSQL charge, exact owner
    const selected=await post('/finance/operations-selection',{generation:seal.generation,revision:seal.revision,query:{filter:{...v.answer.query.filter,metric:'expenses'}}});
    assert.deepEqual(selected.json().operationIds.map((id:string)=>sealed.labels.indexOf(id)+1),labels);
   }
+  // The actual complete paid replies, including the confused merchant role and missing category.
+  const real=await import('./fixtures/grounded-ledger-receipts.ts');
+  const diagnostic=async(text:string,output?:unknown,again?:{id:string;chatEpoch:string})=>{
+   run=randomUUID();path=diagnosticDirectory+'/'+run+'.json';hdr['x-cashneuro-diagnostic-run']=run;
+   const ch=again??(await post('/finance/analyzer-chat',{id:randomUUID(),create:true})).json<{id:string;chatEpoch:string}>();
+   const body2={...req,id:randomUUID(),chatId:ch.id,chatEpoch:ch.chatEpoch,text};
+   Object.assign(grant,{run,request:body2.id,bodyHash:hashBody(body2)});
+   outputs=output?[structuredClone(output)]:[];const count=calls;
+   const response=await post(url,body2,hdr);assert.equal(response.statusCode,200,response.body);
+   return {v:response.json(),ch,used:calls-count};
+  };
+  for(const raw of real.paidLedgerReplies){
+   const {v,used}=await diagnostic(real.paidLedgerQuestion,raw);assert.equal(used,1);assert.equal(v.result.status,'completed',JSON.stringify(v));
+   assert.equal(v.answer.analysis.value,'240000');assert.equal(v.answer.query.filter.bankId,'tbank');assert.equal(v.answer.query.filter.amountFrom,'100001');assert.equal(v.answer.query.filter.categoryIds.length,1);assert.equal(v.answer.query.filter.merchant,undefined);
+   const pick=await post('/finance/operations-selection',{generation:seal.generation,revision:seal.revision,query:{filter:{...v.answer.query.filter,metric:'expenses'}}});
+   assert.deepEqual(pick.json().operationIds.map((id:string)=>sealed.labels.indexOf(id)+1),[1]);
+   const hints=outgoing.at(-1)?.entityRoles;assert.ok(hints,JSON.stringify(outgoing.at(-1)));assert.deepEqual(hints.matched,[{field:'categories',quote:'продукты'},{field:'bank',quote:'Т-Банку'}]);
+   assert.ok(!JSON.stringify(hints).includes(sealed.labels[0]!));
+  }
+  const typo=await diagnostic('Покажи расходы в категории «Продуктв» за октябрь 2026.');assert.equal(typo.used,0);assert.equal(typo.v.answer.notice?.code,'TASK_ENTITY_CHOICE_REQUIRED');assert.ok(!typo.v.answer.query);
+  const offered=typo.v.answer.entityChoices.find((o:any)=>o.label==='категория «Продукты»');assert.ok(offered);
+  const reject=await diagnostic(offered.reply,undefined);assert.equal(reject.used,0);assert.equal(reject.v.answer.notice?.code,'TASK_ENTITY_CHOICE_STALE');
+  const notSelected=await diagnostic('да',undefined,typo.ch);assert.equal(notSelected.used,0);assert.equal(notSelected.v.answer.notice?.code,'TASK_ENTITY_CHOICE_REQUIRED');assert.equal(notSelected.v.answer.query,undefined);
+  const picked=await diagnostic(offered.reply,undefined,typo.ch);assert.equal(picked.used,0);assert.equal(picked.v.result.status,'completed',JSON.stringify(picked.v));assert.equal(picked.v.answer.query.filter.categoryIds.length,1);assert.equal(picked.v.answer.query.filter.from,'2026-10-01');
+  const replay=await diagnostic(offered.reply,undefined,typo.ch);assert.equal(replay.used,0);assert.equal(replay.v.answer.notice?.code,'TASK_ENTITY_CHOICE_STALE');
+  // Cutover from full private catalogue to candidate lookup, using a real large
+  // owner catalogue. The old protected path still refuses that size.
+  const cli=await pg.owner.connect();
+  try{
+   await cli.query('BEGIN');
+   await cli.query("INSERT INTO finance.counterparty(user_id,id,name,state) SELECT $1,gen_random_uuid(),'Учебное имя '||n,'registered' FROM generate_series(1,105) n",[user]);
+   await cli.query("INSERT INTO finance.counterparty(user_id,id,name,state) VALUES($1,gen_random_uuid(),'Зефирный Куст','registered'),('first',gen_random_uuid(),'Зефирный Чужой','registered')",[user]);
+   const dir=await import('../src/analyzer-ledger-entities.ts'),q='Покажи расходы по контрагенту «Зефирный Куст» за октябрь 2026.';
+   const alt=await dir.boundedLedgerCatalog(cli,user,q);assert.ok(alt.ledgerPartialRoles.includes('counterparties'));assert.ok(alt.catalog.counterparties.some(c=>c.name==='Зефирный Куст'));assert.ok(!alt.catalog.counterparties.some(c=>c.name==='Зефирный Чужой'));
+   const ext=await dir.extraEntityNames(cli,user,q);assert.ok(ext.banks.includes('tbank'));assert.ok(ext.merchants.length<=256);
+  }finally{await cli.query('ROLLBACK');cli.release();}
  }finally{await target.close();}
 });

@@ -120,6 +120,46 @@ def load_billing(m,cost,settings,email,j):
     return b,{k:r[k] for k in ('calls','billing','heldAtoms','timings')}
 
 
+def failure_projection(m,cost,j,question):
+    # Only this authenticated synthetic owner and request, never history, raw messages,
+    # account IDs or provider output. Names are echoed only if attested by this public question.
+    user=j['user'];req=j['request']
+    require(isinstance(user,str) and re.fullmatch('[A-Za-z0-9_-]{1,256}',user) and
+            re.fullmatch('[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',req),'INVALID_DIAGNOSTIC_SCOPE')
+    sql="""BEGIN READ ONLY; SET LOCAL statement_timeout='5s';
+    SELECT json_build_object('codes',(SELECT json_agg(DISTINCT v) FROM jsonb_path_query(
+      jsonb_build_array(t.reply->'result',a.receipt#>'{result,result}',t.reply#>'{answer,notice}'),'lax $.**.code') v
+      WHERE v#>>'{}' ~ '^[A-Z][A-Z_0-9]{2,100}$'),
+      'intent',jsonb_build_object('action',a.receipt#>>'{calls,0,value,intent,action}',
+      'metric',a.receipt#>>'{calls,0,value,intent,parameters,metric}',
+      'grouping',a.receipt#>>'{calls,0,value,intent,parameters,grouping}',
+      'conditions',(SELECT jsonb_agg(jsonb_build_object('field',left(j->>'field',30),'op',left(j->>'op',16),
+      'expression',left(j->>'expression',100))) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(a.receipt#>'{calls,0,value,intent,parameters,conditions}')='array'
+      THEN a.receipt#>'{calls,0,value,intent,parameters,conditions}' ELSE '[]'::jsonb END) j)))
+      FROM finance.analyzer_task_request t JOIN finance.assistant_run a ON (a.user_id,a.request_id)=(t.user_id,t.id)
+      WHERE t.user_id=convert_from(decode('%s','hex'),'UTF8') AND t.id='%s'::uuid; ROLLBACK;""" % (user.encode().hex(),req)
+    x=json.loads(m.sql(cost.account,sql));return scrub_failure(x,question)
+
+def scrub_failure(x,question):
+    fields={'period','postedPeriod','accounts','categories','bank','counterparties','merchant','amount','kind','role'}
+    r=x.get('intent') or {};q=question.casefold().replace('ё','е')
+    conditions=[]
+    for c in (r.get('conditions') or [])[:12]:
+        f=c.get('field');v=c.get('expression');normalized=v.casefold().replace('ё','е') if isinstance(v,str) else ''
+        # Letter/number labels must already be public in this *specific* fixture. A common
+        # normalized bank nominative may be a prefix of its explicit inflected form.
+        ok=bool(normalized and normalized in q and len(v)<=80)
+        if f=='amount' and isinstance(v,str) and re.fullmatch(r'(?:[<>]=?|[≥≤=])\s*\d{1,9}(?:[.,]\d{1,2})?',v):
+            n=re.search(r'\d+(?:[.,]\d+)?',v).group();ok=bool(re.search(r'(?<!\d)'+re.escape(n)+r'(?!\d)',q))
+        conditions.append({'field':f if f in fields else 'other','op':c.get('op') if c.get('op') in ('set','clear','use_current') else 'other','expression':v if ok else '[not a verified public literal]'})
+    closed=lambda k,allowed:r.get(k) if r.get(k) in allowed else None
+    return {'codes':[v for v in x.get('codes') or [] if isinstance(v,str) and re.fullmatch('[A-Z][A-Z_0-9]{2,100}',v)][:8],
+      'modelIntent':{'action':closed('action',('read','report','calculate','clarify','explain')),
+        'metric':closed('metric',('expenses','income','operation_count','refunds','gross_expenses')),
+        'grouping':closed('grouping',('none','category','merchant','bank','account','time','operation')),
+        'conditions':conditions}}
+
+
 def totals(rows):
     bs=[r.get('totals') for r in rows];known=[b for b in bs if b is not None]
     cost=sum((Decimal(b['settledRub']) for b in known),Decimal(0))
@@ -244,6 +284,9 @@ def execute():
                     verdict=node(ROOT,{'op':'judge','id':id,'response':response,'receipt':r,'labels':seal['labels'],'selection':selection,'sections':sections,'anchor':before if before==after else None})
                     unchanged=sealed()==seal
                     res.update(verdict);res['datasetUnchanged']=unchanged;res['status']='PASS' if unchanged and verdict['ok'] else 'FAIL'
+                    if res['status']=='FAIL':
+                        try:res['diagnosis']=failure_projection(m,cost,j,text)
+                        except Exception:res['diagnosis']={'code':'STORED_DETAIL_UNAVAILABLE'}
                 except Exception as e:
                     code=str(e);res['code']=code if re.fullmatch('[A-Z_0-9]{2,100}',code) else 'NOT_CONFIRMED'
                     try:res['totals']=m.billing(cost,settings,email,j)

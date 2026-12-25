@@ -14,6 +14,7 @@ import {NextReadCache,nextReadCacheKey,nextReadCacheShared} from './analyzer-nex
 import {nextModelDeadlineMs} from './analyzer-next-routing.ts';
 import type {Pool,PoolClient} from 'pg';
 import type {AssistantProvider} from './analyzer-assistant-provider.ts';
+import {extraEntityNames} from './analyzer-ledger-entities.ts';
 import {nextStoreVersion,runNextRequest} from './analyzer-next-store.ts';
 import type {NextTimings} from './analyzer-next-store.ts';
 import {executeNextTurn} from './analyzer-next-turn.ts';
@@ -202,6 +203,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
      const evidence=rows.rows[0]!;
      return 'В журнале за интервал между расчётами: подтверждённых действий, затронувших операции исходной или новой выборки, — '+evidence.actions+'; изменений настроек или структуры — '+evidence.settings+'. Это не денежный вклад этих действий. Причина изменения по одному сравнению итогов не доказана: импорт, классификация и другие изменения могут пересекаться. Старый ответ сохранён отдельно.';
     }),
+    entityNames:question=>within(db=>extraEntityNames(db,userId,question)),
     classification:request=>within(db=>readAnalyzerClassification(db,userId,provider,request)),
     obligations:request=>within(db=>obligationDialog(db,userId,env,request)),
     registryRead:request=>within(db=>registryDialogRead(db,userId,env,request)),

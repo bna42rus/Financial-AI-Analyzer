@@ -489,6 +489,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(code==='ASSISTANT_RULE_NO_MATCH')return unavailable('В выбранном наборе нет операций, соответствующих условиям этого правила. История не изменена.',code,true);
  if(code==='ASSISTANT_RULE_UNAVAILABLE')return unavailable('Правило выключено или требует настройки. Проверьте его условия и состояние.',code,true);
  if(code==='ASSISTANT_CHANGE_NEEDS_CHOICE')return unavailable('Уточните название или условия изменения.','ASSISTANT_CHANGE_NEEDS_CHOICE',true);
+ if(code==='TASK_READ_SCOPE_CONFLICT')return unavailable('Не смог подтвердить все условия запроса. Уточните тип или название записи; расчёт по неполной выборке не выполнен.',code,true);
  if(code==='TASK_ENTITY_AMBIGUOUS')return unavailable('Подходит несколько записей. Уточните полное название, а для подкатегории — путь через родительскую категорию.',code,true);
  if(code==='TASK_ENTITY_MISSING')return unavailable('Не удалось найти запись с таким названием. Укажите точное название из сохранённых данных.',code,true);
  if(code==='TASK_TRANSFER_SCOPE_CONFLICT')return unavailable('Уточните, чьи переводы нужно посчитать: укажите одного контрагента и направление перевода.',code,true);

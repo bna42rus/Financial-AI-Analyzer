@@ -102,6 +102,11 @@ export class PrototypeSession {
  snapshot():State{return clone(this.state);}
  /** Commit only after the actual guarded financial read. The prior ordinary
   * task stays in history but is no longer the implicit continuation target. */
+ rememberLedgerEntityChoice(choice:NonNullable<State['ledgerEntityChoice']>){
+  if(this.state.pending||this.state.running)fail('TASK_CONTEXT_INCOMPATIBLE');
+  this.state.ledgerEntityChoice=clone(choice);this.state.revision++;
+ }
+ clearLedgerEntityChoice(){if(this.state.ledgerEntityChoice){delete this.state.ledgerEntityChoice;this.state.revision++;}}
  rememberPurchaseContext(context:NonNullable<State['purchaseContext']>){
   if(this.state.running||this.state.pending||context.generation!==this.state.scope.generation)fail('TASK_CONTEXT_INCOMPATIBLE');
   this.state.purchaseContext=clone(context);delete this.state.scopedReadContext;delete this.state.eventExpenseDraft;this.state.active=null;this.state.failure=null;this.state.revision++;

@@ -126,8 +126,10 @@ export type StoredTask=ReadTask|LoanTask|CalculationTask|(Base&{kind:'budgets';r
  (Base&{kind:'composed_report';count:number;loanGroups?:LoanInput[][];graph?:SavedCompositionGraph;partial?:true;calendar?:{section:number;input:CashflowCalendarInput;obligationSource?:ObligationSourceSnapshot}});
 export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;revision:number;book:TaskBook;history:StoredTask[];active:string|null;
   pending:{handle:string;draft:Draft;parent:string|null}|null;running:{requestId:string;revision:number}|null;failure:string|null;
+  ledgerEntityChoice?:{question:string;options:LedgerEntityOffer[];selected:LedgerEntityOffer[];request:string;revision:string;access:string;global:number;date:string;until:number};
   failedComposition?:{graph:SavedCompositionGraph;dataRevision:string};lastSource?:{requestId:string;request:FinancialSourceRequest};education?:import('./concept-dialogue.ts').EducationContext;purchaseContext?:PurchaseContext;eventExpenseDraft?:import('./event-expense-dialogue.ts').EventExpenseDraft;scopedReadContext?:import('./scoped-selection.ts').SavedScopedReadContext};
-export type Environment={scope:TaskScope;requestId:string;question:string;date:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;catalog:Catalog;timezone?:string;registrySnapshot?:RegistrySnapshot;marketSourcesOnly?:true};
+export type LedgerEntityOffer={label:string;reply:string;field:'bank'|'categories'|'accounts'|'counterparties'|'merchant';id:string;literal:string;clause:number};
+export type Environment={scope:TaskScope;requestId:string;question:string;date:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;catalog:Catalog;timezone?:string;registrySnapshot?:RegistrySnapshot;marketSourcesOnly?:true;ledgerPartialRoles?:ReadonlyArray<keyof Catalog>;readEntityBindings?:{question:string;items:{field:Condition;expression:string;value:OperationsFilter}[]}};
 type Header={requestId:string;scope:TaskScope;revision:number;dataRevision:string;accessRevision:string;presentation:Presentation;parent:string|null;recovery?:{pending:State['pending'];active:string|null;globalRevision:number;date:string;timezone:string|null}};
 type Work=
   {kind:'proposal';change:NextChange;sourceAnswerId:string|null}|{kind:'read';node:TaskNode}|{kind:'read_report';queries:ReportRead[];goalBudget?:GoalDraft}|
@@ -803,6 +805,9 @@ function readBase(state:State,env:Environment,previous:ReadTask|null,pin:boolean
  return resolved.node;
 }
 function expressionEdit(field:Condition,expression:string,env:Environment,base:Query,reference:OperationsFilter={}):ConditionEdit{
+ // Issued only by the server's full source parse in this request, not deserializable from model input.
+ const grounded=env.readEntityBindings?.question===env.question?env.readEntityBindings.items.filter(v=>v.field===field&&v.expression===expression):[];
+ if(grounded.length===1&&env.question.includes(expression))return {field,op:'set',value:parseOperationsFilter(grounded[0]!.value)};
  const literal=literalReadFilter(field,expression);
  if(literal){
   if(!sourceOccurrences(expression,env.question).length)fail('TASK_EVIDENCE_MISSING');
