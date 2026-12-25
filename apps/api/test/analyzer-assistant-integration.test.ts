@@ -274,9 +274,9 @@ test('a one-connection pool can complete a request without waiting for a second 
 });
 
 
-async function stagingConfig(t: any, maximumCalls = 2, allowedEmails = ['first@example.test'], clock = () => new Date(), monthly = false, strong = false) {
+async function stagingConfig(t: any, maximumCalls = 2, allowedEmails = ['first@example.test'], clock = () => new Date(), monthly = false, strong = false, diagnostic = false) {
   const at = clock(), metadata = { id: 'openai/gpt-oss-120b', context_length: 131072, max_model_len: 131072 };
-  const raw = { ...(monthly ? { monthly: { version:'cashneuro-staging-monthly/1',limitRub:'100',activatedAt:at.toISOString() } } : {}), realm:'staging/finance',apiKey:'synthetic-staging-key-for-tests-only',allowedEmails,
+  const raw = { ...(diagnostic?{monthly:{version:'cashneuro-staging-monthly/3',limitRub:null,ledgerReferenceRub:'100',activatedAt:at.toISOString()}}:monthly ? { monthly: { version:'cashneuro-staging-monthly/1',limitRub:'100',activatedAt:at.toISOString() } } : {}), realm:'staging/finance',apiKey:'synthetic-staging-key-for-tests-only',allowedEmails,
     sourceSha256:'a'.repeat(64),modelMetadataSha256:createHash('sha256').update(JSON.stringify(metadata)).digest('hex'),maximumCalls,
     admission:{budgetSha256:'b'.repeat(64),spentAtoms:'0',calls:60-maximumCalls,stageCapAtoms:'10000000000',stageMaximumCalls:60},
     tariffCheckedAt:new Date(at.getTime()-1000).toISOString(),tariffSource:assistantTariffSource,expiresAt:new Date(at.getTime()+3600000).toISOString(),
@@ -287,7 +287,7 @@ async function stagingConfig(t: any, maximumCalls = 2, allowedEmails = ['first@e
     if(String(url).endsWith('/models'))return new Response(JSON.stringify({data:[metadata,...(strong?[{id:'deepseek-ai/DeepSeek-V4-Pro',context_length:1048576,max_model_len:1048576}]:[])]}));
     if(String(url)===assistantTariffSource&&options?.method==='GET')return new Response(syntheticTariffPdf(),{headers:{'content-type':'application/pdf'}});
     return fetcher(url,options);
-  },raw.sourceSha256,clock,undefined,strong,{sealedAcceptance:strong});
+  },raw.sourceSha256,clock,undefined,strong,{sealedAcceptance:strong||diagnostic});
   assert.equal(JSON.stringify(provider.binding).includes(raw.apiKey),false); assert.equal(JSON.stringify(provider.binding).includes(allowedEmails[0]!),false);
   const dir=await mkdtemp(join(tmpdir(),'assistant-staging-kms-'));t.after(()=>rm(dir,{recursive:true,force:true}));
   const realm='staging/finance',rsa=generateKeyPairSync('rsa',{modulusLength:2048}),auth=join(dir,'auth.json'),wrapped=join(dir,'wrapped.json');
@@ -492,4 +492,80 @@ test('program next-period budget is distinguishable from current actual and repo
  const reply=await run(b);assert.equal(reply.json().code,'CHANGE_PROPOSED',reply.body);const actionId=randomUUID(),p=reply.json().answer.proposal;const preview=await request('/finance/analyzer-propose',{actionId,tool:{name:'finance_action',answerId:b.id,intent:p.intent}});assert.equal(preview.statusCode,200,preview.body);assert.equal((await request('/finance/commit',{actionId})).statusCode,200);
  outputs=[{version:assistantVersion,topic:'personal_finance',action:'report',report:{steps:[{kind:'budgets',label:'Бюджеты',request:{names:['Со следующего месяца']}}]}}];const result=await run({...b,id:randomUUID(),text:'Какой факт по этому бюджету?'});assert.equal(result.json().code,'FINANCIAL_REPORT',result.body);const item=result.json().answer.report.sections[0].budgets.items[0];assert.equal(item.indicator,null);assert.equal(item.upcomingLimit.limitMinor,'100000');
  outputs=[{version:assistantVersion,topic:'personal_finance',action:'report',report:{steps:[{kind:'budgets',label:'Будущий факт',request:{names:['Со следующего месяца'],date:'2099-01-01'}}]}}];const future=await run({...b,id:randomUUID(),text:'Покажи фактические расходы по бюджету в будущем'});assert.ok(future.json().answer.report.sections[0].error,future.body);
+});
+
+test('single diagnostic: genuine staging HTTP and PostgreSQL charge, exact owner/question/cap, no formal credential or unbounded fallback',async t=>{
+ const {default:fs}=await import('node:fs/promises'),{syncBuiltinESMExports}=await import('node:module');
+ const {prepareStandardAcceptance}=await import('../src/analyzer-acceptance-provision.ts');
+ const {inspectAcceptanceSeal,acceptanceSealPathFor}=await import('../src/analyzer-acceptance-seal.ts');
+ const {diagnosticDirectory}=await import('../src/analyzer-diagnostic-authorization.ts');
+ const stage=await stagingConfig(t,2,['first@example.test'],undefined,true,false,true),target=await createServer({...stage.config,analyzerNextAll:true});
+ const user='second',source=stage.raw.sourceSha256,sha='f'.repeat(40);
+ try{
+  const seal=await within(db=>prepareStandardAcceptance(db,user,source),user);
+  const sealed=await within(db=>inspectAcceptanceSeal(db,user,source,seal),user);assert.ok(sealed);
+  await pg.owner.query("INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy) VALUES('second',now()-interval '1 day','Europe/Moscow',0,0,true,'{\"source\":\"override\",\"limit\":10000}')");
+  await pg.owner.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',10000,anchor_at FROM commerce.access_cycle WHERE user_id='second'");
+  await pg.owner.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) VALUES('second-account','second','second','credential',$1,now(),now())",[await hashPassword(password)]);
+  const login=await target.fastify.inject({method:'POST',url:'/auth/sign-in/email',payload:{email:'second@example.test',password},headers:{origin:stage.config.origin,'content-type':'application/json'}});
+  assert.equal(login.statusCode,200);const cook=login.cookies.map(c=>c.name+'='+c.value).join('; ');
+  const post=(path:string,v:unknown,h:Record<string,string>={},session=cook)=>target.fastify.inject({method:'POST',url:path,payload:v as Record<string,unknown>,headers:{cookie:session,origin:stage.config.origin,'content-type':'application/json',...h}});
+  const chat=(await post('/finance/analyzer-chat',{id:randomUUID(),create:true})).json();
+  const context=(await post('/finance/analyzer-context',{generation:seal.generation})).json(),req={id:randomUUID(),chatId:chat.id,chatEpoch:chat.chatEpoch,generation:seal.generation,globalRevision:context.revision,text:'Среди магазинов за октябрь 2026 оставь только магазины с расходами более двух тысяч рублей.'};
+  let run=randomUUID(),path=diagnosticDirectory+'/'+run+'.json';const url='/finance/analyzer-diagnostic',hdr={'x-cashneuro-diagnostic-run':run},sealPath=acceptanceSealPathFor('standard_ledger',user);
+  const hashBody=(v:Record<string,unknown>)=>createHash('sha256').update(JSON.stringify(Object.fromEntries(Object.entries(v).sort(([a],[b])=>a<b?-1:1)))).digest('hex');
+  const grant={version:'cashneuro-staging-diagnostic/1',run,request:req.id,user,source,sha,bodyHash:hashBody(req),seal:sealed.sealSha256,start:new Date(Date.now()-1000).toISOString(),end:new Date(Date.now()+220_000).toISOString(),capAtoms:'2230000000'};
+  // Mock only filesystem evidence of trusted operator ownership; no /etc writes.
+  const realOpen=fs.open.bind(fs),realStat=fs.lstat.bind(fs);
+  t.mock.method(fs,'open',async(p:any,...args:any[])=>{
+   if(typeof p==='string'&&(p.startsWith('/etc/cashneuro-analyzer-acceptance/')||p.startsWith(diagnosticDirectory+'/'))){
+    const value=p===path?grant:p===sealPath?seal:null;
+    if(!value)throw Object.assign(Error('no test file'),{code:'ENOENT'});const raw=Buffer.from(JSON.stringify(value));
+    return {readFile:async(enc?:string)=>enc?raw.toString():raw,close:async()=>{},stat:async()=>({uid:0,nlink:1,mode:0o100644,size:raw.length,isFile:()=>true})};
+   }return (realOpen as any)(p,...args);
+  });
+  t.mock.method(fs,'lstat',async(p:any,...args:any[])=>p==='/etc'||p===diagnosticDirectory||p==='/etc/cashneuro-analyzer-acceptance'?{uid:0,mode:0o40755,isDirectory:()=>true}:(realStat as any)(p,...args));
+  t.mock.method(process,'cwd',()=>'/srv/cashneuro/staging/backend-releases/'+sha+'/apps/api');
+  syncBuiltinESMExports();t.after(()=>{t.mock.restoreAll();syncBuiltinESMExports();});
+  assert.equal((await post(url,req)).statusCode,403);
+  assert.equal((await post('/finance/analyzer-task',req,hdr)).statusCode,403);
+  assert.equal((await post(url,{...req,text:req.text+'?'},hdr)).statusCode,403);
+  assert.equal((await post(url,req,{...hdr,'x-cashneuro-acceptance-run':run})).statusCode,403);
+  assert.equal((await post(url,req,hdr,cookie)).statusCode,403);
+  grant.capAtoms='1000000000';assert.equal((await post(url,req,hdr)).statusCode,403);grant.capAtoms='2230000000';
+  assert.equal(calls,0);
+  const boundary=await import('../src/analyzer-diagnostic-authorization.ts');
+  const actualGrant=await boundary.readDiagnostic(run);
+  boundary.admitDiagnostic(actualGrant.value,run,user,source,req,new Date(),process.cwd(),stage.config.assistantProvider.model.bound,stage.config.assistantProvider.policy.price);
+  const own=await within(db=>stage.config.assistantProvider.acceptanceWorkspace!(db,user),user);assert.equal(own?.sealSha256,sealed.sealSha256,'exact seal');
+  await within(db=>stage.config.assistantProvider.forDiagnosticRequest!(db,user,run,req),user);
+  // A deliberately malformed synthetic reply tests the failure/second-call barrier.
+  behavior='invalid-json';const reply=await post(url,req,hdr);
+  assert.equal(calls,1,reply.body);
+  const rows=(await pg.owner.query("SELECT project_id,state,reported_input_tokens,reported_output_tokens,reserved_atoms::text,settled_atoms::text,step,anchor_at,period_start FROM commerce.ai_cost_reservation WHERE request_id=$1",[req.id])).rows;
+  assert.equal(rows.length,1);assert.equal(rows[0].project_id,'staging/diagnostic/'+run);assert.equal(rows[0].state,'settled');assert.equal(rows[0].reserved_atoms,'2225201920');assert.equal(rows[0].step,'assistant_0');
+  assert.equal(rows[0].settled_atoms,'10980000');assert.equal(rows[0].anchor_at.toISOString(),stage.config.assistantProvider.policy.projectPeriodStart);
+  assert.equal(rows[0].reported_input_tokens,500);assert.equal(rows[0].reported_output_tokens,50);
+  assert.equal(await pg.owner.query("SELECT count(*)::int n FROM commerce.ai_cost_reservation WHERE project_id LIKE 'staging/acceptance/%'").then(x=>x.rows[0].n),0);
+  await post(url,req,hdr);assert.equal(calls,1);
+  // A separately approved *synthetic* grant for the actual command's oracle:
+  // observe the normal route, never force a model when the server can prove both reports.
+  run=randomUUID();path=diagnosticDirectory+'/'+run+'.json';hdr['x-cashneuro-diagnostic-run']=run;
+  const next=(await post('/finance/analyzer-chat',{id:randomUUID(),create:true})).json();
+  const actual={...req,id:randomUUID(),chatId:next.id,chatEpoch:next.chatEpoch,text:'Сделай отдельные отчёты по расходам и доходам за октябрь 2026 года.'};
+  Object.assign(grant,{run,request:actual.id,bodyHash:hashBody(actual)});
+  const {intentVersion}=await import('../../../packages/analyzer/src/next/intent.ts');
+  const intent=(action:string,parameters:unknown)=>({version:intentVersion,action,binding:{mode:'new'},parameters,presentation:{format:'auto',detail:'normal'}});
+  const steps=['expenses','income'].map((metric,i)=>({key:'s'+(i+1),after:[],bindings:[],intent:intent('read',{metric,grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'за октябрь 2026 года'}],options:{}})}));
+  outputs=[{relevance:'financial',intent:intent('report',{steps})}];behavior='normal';
+  const ok=await post(url,actual,hdr);assert.equal(ok.statusCode,200,ok.body);
+  const out=ok.json();assert.equal(out.result.status,'completed',ok.body);
+  assert.deepEqual(out.answer.report.sections.map((s:any)=>[s.answer.query.metric,s.answer.analysis.value]),[['expenses','610000'],['income','4530000']]);
+  assert.ok(calls<=2);assert.equal(out.answer.proposal,undefined);
+  const ids=[];for(const s of out.answer.report.sections){
+   const q=s.answer.query,v=await post('/finance/operations-selection',{generation:seal.generation,revision:seal.revision,query:{filter:{...q.filter,metric:q.metric}}});
+   assert.equal(v.statusCode,200,v.body);ids.push(v.json().operationIds.map((id:string)=>sealed.labels.indexOf(id)+1).sort((a:number,b:number)=>a-b));}
+  assert.deepEqual(ids,[[1,2,3,4,8],[5,9]]);
+
+ }finally{await target.close();}
 });

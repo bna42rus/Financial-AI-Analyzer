@@ -22,7 +22,7 @@ async function pendingSeal(pending:string,dataSet:SealedDataSet):Promise<Accepta
 }
 let pool:Pool|undefined;
 try{
- if(process.getuid?.()!==0||process.argv.length!==3||!['--prepare','--verify'].includes(process.argv[2]??''))throw Error('ACCEPTANCE_LOCAL_ROOT_REQUIRED');
+ if(process.getuid?.()!==0||process.argv.length!==3||!['--prepare','--verify','--renew-existing'].includes(process.argv[2]??''))throw Error('ACCEPTANCE_LOCAL_ROOT_REQUIRED');
  const input=JSON.parse(readFileSync(0,'utf8'));
  if(!input||typeof input.email!=='string'||typeof input.userId!=='string'||!/^[A-Za-z0-9_-]{1,256}$/u.test(input.userId)||
   typeof input.databaseUrl!=='string'||typeof input.sourceSha256!=='string')throw Error('ACCEPTANCE_PREPARATION_INPUT_INVALID');
@@ -62,6 +62,7 @@ try{
    // A previous root-issued permit can be refreshed only if the entire
    // original snapshot still matches. Never bless changed user data.
    if(existing&&unpublished)throw Error('ACCEPTANCE_PENDING_SEAL_RECONCILIATION_REQUIRED');
+   if(process.argv[2]==='--renew-existing'&&(!existing||unpublished))throw Error('ACCEPTANCE_EXISTING_SEAL_REQUIRED');
    const prior=existing??unpublished;
    let permit:AcceptanceSeal;
    if(prior){

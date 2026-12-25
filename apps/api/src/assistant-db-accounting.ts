@@ -44,8 +44,8 @@ export async function reserveAssistantCall(db:PoolClient,userId:string,id:string
  await db.query(`INSERT INTO commerce.analyzer_request(user_id,request_id,step,fingerprint,state,provider,model,period_start,anchor_at,usage_state)
   VALUES($1,$2,$3,$4,'sent',$5,$6,$7,$8,'not_sent')`,[userId,id,step,fingerprint,tag,bound.modelVersion,cycle.periodExact,cycle.anchorExact]);
  await provider.prepareDispatch?.(db,policy,parallel);
- const anchorAt=provider.costPeriod==='project'?policy.projectPeriodStart:cycle.anchorExact;
- const periodStart=provider.costPeriod==='project'?policy.projectPeriodStart:cycle.periodExact;
+ const anchorAt=provider.costPeriod==='project'?(provider.diagnosticCustomerAnchor??policy.projectPeriodStart):cycle.anchorExact;
+ const periodStart=provider.costPeriod==='project'?(provider.diagnosticCustomerAnchor??policy.projectPeriodStart):cycle.periodExact;
  const identity={userId,requestId:id,step,anchorAt,periodStart};
  if(sharedMonthlyCost!==undefined)await cap!.reserveWithSyntheticSharedMonthlyCost(db,sharedMonthlyCost,provider,identity,policy,bound,parallel);
  else await reserveCost(db,identity,policy,bound,parallel);

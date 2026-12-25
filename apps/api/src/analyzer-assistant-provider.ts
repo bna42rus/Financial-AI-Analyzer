@@ -18,16 +18,18 @@ import { monthlyPolicy, prepareMonthlyDispatch, authorizeMonthlyDispatch, monthl
 import type { MonthlyBudgetState } from './assistant-monthly.ts';
 import {readAcceptanceSeal,inspectAcceptanceSeal} from './analyzer-acceptance-seal.ts';
 import type {AcceptanceWorkspace} from './analyzer-acceptance-seal.ts';
+import {admitDiagnostic,readDiagnostic} from './analyzer-diagnostic-authorization.ts';
 import { acceptanceBatchPolicy, acceptanceBatchMode, acceptancePermitMatches, readStagingAcceptancePermit } from './analyzer-staging-acceptance-authorization.ts';
 
 export type StrongNextProvider={model:()=>AssistantModel;policy:CostPolicy};
 export type ModelReadiness='disabled'|'ready'|'unavailable'|'config_denied'|'catalog_mismatch';
 export type AssistantProvider = { readonly pool: Pool; readonly environment: 'test' | 'staging'; readonly costPeriod?: 'project'; allowed(email: string): boolean; budgetState?(db: PoolClient): Promise<MonthlyBudgetState | undefined>; prepareDispatch?(db: PoolClient, policy: CostPolicy,parallel?:boolean): Promise<void>; authorizeDispatch(db: PoolClient, policy?: CostPolicy,parallel?:boolean): Promise<void>; readonly model: AssistantModel; forRequest(purpose?: 'assistant'|'classification'): AssistantModel; forNextRequest():AssistantModel; readonly policy: CostPolicy; readonly binding: unknown;
  readonly readiness?:Readonly<{weak:ModelReadiness;strong:ModelReadiness}>;
- readonly weakRecovery?:boolean;
+ readonly weakRecovery?:boolean; readonly diagnosticCustomerAnchor?:string;
  strongForNextRequest?():StrongNextProvider|undefined;
  /** Only for acceptance diagnostics. undefined = no own seal; null = failed verification. */
  acceptanceWorkspace?(db:PoolClient,userId:string):Promise<AcceptanceWorkspace|null|undefined>;
+ forDiagnosticRequest?(db:PoolClient,userId:string,run:string,body:unknown):Promise<AssistantProvider>;
  forAcceptanceRequest?(db:PoolClient,userId:string,run:string,body:unknown):Promise<AssistantProvider>; };
 const providers = new WeakSet<object>();
 /** Public facts of the original credential-backed Staging provider. Acceptance
@@ -190,6 +192,39 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
       try{const permits=(await Promise.all([readAcceptanceSeal('standard_ledger',userId),readAcceptanceSeal('goal_history',userId),readAcceptanceSeal('credit_ledger',userId)])).filter(p=>p!==undefined);
        return permits.length===1?await inspectAcceptanceSeal(db,userId,sourceSha256,permits[0]!,now()):permits.length?null:undefined;}
       catch{return null;}
+    },async forDiagnosticRequest(db:PoolClient,userId:string,run:string,body:unknown){
+      const deny=():never=>{throw new AssistantError('STAGING_DIAGNOSTIC_DENIED');};
+      if(!metered||weakReadiness!=='ready')return deny();
+      const first=await readDiagnostic(run),check=(v:unknown)=>admitDiagnostic(v,run,userId,sourceSha256,body,now(),process.cwd(),model.bound,settings.cost.price);
+      const initial=check(first.value),policy=initial.policy,ordinaryStart=provider.policy.projectPeriodStart;
+      const verify=async(connection:PoolClient)=>{
+       const current=await readDiagnostic(run);if(current.hash!==first.hash||provider.policy.projectPeriodStart!==ordinaryStart)return deny();check(current.value);
+       const seal=await provider.acceptanceWorkspace?.(connection,userId);
+       if(seal?.dataSet!=='standard_ledger'||seal.sealSha256!==initial.seal)return deny();
+      };
+      await verify(db);
+      const single:AssistantProvider=Object.freeze({
+       ...provider,policy,diagnosticCustomerAnchor:ordinaryStart,weakRecovery:false,readiness:Object.freeze({...readiness,strong:'disabled' as const}),
+       binding:{provider:provider.binding,diagnostic:first.hash,project:policy.projectId},
+       forAcceptanceRequest:undefined,forDiagnosticRequest:undefined,strongForNextRequest:()=>undefined,
+       async prepareDispatch(connection:PoolClient,quoted:CostPolicy,parallel=false){
+        if(!isDeepStrictEqual(quoted,policy)||!parallel)return deny();
+        await verify(connection);
+        // Keep the ordinary account's admission/reconciliation lock too.
+        await provider.prepareDispatch?.(connection,provider.policy,false);
+        await provider.prepareDispatch?.(connection,policy,parallel);
+        const old=await connection.query(`SELECT 1 FROM commerce.ai_cost_reservation WHERE
+         project_id=$1 OR(user_id=$2 AND state IN('unknown','reserved')) LIMIT 1`,[policy.projectId,userId]);
+        if(old.rowCount)return deny();
+       },
+       async authorizeDispatch(connection:PoolClient,quoted:CostPolicy=policy,parallel=false){
+        if(!isDeepStrictEqual(quoted,policy)||!parallel)return deny();await verify(connection);
+        const row=await connection.query(`SELECT step,request_id,user_id,state FROM commerce.ai_cost_reservation WHERE project_id=$1 LIMIT 2`,[policy.projectId]);
+        if(row.rowCount!==1||row.rows[0].step!=='assistant_0'||row.rows[0].request_id!==initial.request||
+          row.rows[0].user_id!==userId||row.rows[0].state!=='reserved')return deny();
+        await provider.authorizeDispatch(connection,policy,parallel);
+       },
+      });providers.add(single);return single;
     },async forAcceptanceRequest(db:PoolClient,userId:string,run:string,body:unknown){
       const approval=await readStagingAcceptancePermit(run);
       if(!settings.monthly||!approval||approval.permit.runId!==run||
@@ -215,7 +250,7 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
        ...provider,policy,weakRecovery:mode==='weak_only',
        readiness:mode==='weak_only'?Object.freeze({...readiness,strong:'disabled' as const}):readiness,
        binding:{provider:provider.binding,acceptance:approval.binding,project:policy.projectId,modelMode:mode},
-       forAcceptanceRequest:undefined,
+       forAcceptanceRequest:undefined,forDiagnosticRequest:undefined,
        strongForNextRequest(){
         if(mode==='weak_only')return undefined;
         return strong?{model:()=>strong.model,policy:costPolicy({...policy,price:strong.profile.price})}:undefined;

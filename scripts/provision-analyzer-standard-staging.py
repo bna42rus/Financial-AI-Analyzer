@@ -39,6 +39,7 @@ def main():
     parser.add_argument('--dataset', choices=('standard_ledger','goal_history','credit_ledger'), default='standard_ledger')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--prepare', action='store_true')
+    mode.add_argument('--renew-existing', action='store_true')
     mode.add_argument('--verify', action='store_true')
     parser.add_argument('--confirm-dedicated-empty-account', action='store_true')
     args = parser.parse_args()
@@ -85,7 +86,7 @@ def main():
     if len(owners) != 1 or not re.fullmatch('[A-Za-z0-9_-]{1,256}', owners[0]):
         raise RuntimeError('ACCEPTANCE_ACCOUNT_NOT_UNIQUE')
     payload = {'email': email, 'userId': owners[0], 'databaseUrl': db_url, 'sourceSha256': settings['sourceSha256'], 'dataSet': args.dataset}
-    result = subprocess.run(['/usr/bin/node', '--import', 'tsx', 'src/analyzer-acceptance-provision-main.ts', '--prepare' if args.prepare else '--verify'],
+    result = subprocess.run(['/usr/bin/node', '--import', 'tsx', 'src/analyzer-acceptance-provision-main.ts', '--prepare' if args.prepare else '--renew-existing' if args.renew_existing else '--verify'],
                             cwd=api, input=json.dumps(payload), text=True, capture_output=True, timeout=120,
                             env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'production'})
     if result.returncode:
@@ -95,7 +96,7 @@ def main():
                  if re.fullmatch('ACCEPTANCE_[A-Z0-9_]{1,100}', line.strip())}
         raise RuntimeError(next(iter(codes)) if len(codes) == 1 else 'ACCEPTANCE_PREPARATION_FAILED')
     evidence = json.loads(result.stdout)
-    if evidence != {'status': 'PREPARED' if args.prepare else 'VERIFIED', 'dataSet': args.dataset, 'operations': {'goal_history': 9, 'credit_ledger': 2, 'standard_ledger': 20}[args.dataset], 'paidCalls': 0}:
+    if evidence != {'status': 'PREPARED' if args.prepare or args.renew_existing else 'VERIFIED', 'dataSet': args.dataset, 'operations': {'goal_history': 9, 'credit_ledger': 2, 'standard_ledger': 20}[args.dataset], 'paidCalls': 0}:
         raise RuntimeError('ACCEPTANCE_PREPARATION_EVIDENCE_INVALID')
     print(json.dumps(evidence))
 

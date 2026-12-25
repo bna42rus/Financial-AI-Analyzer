@@ -15,7 +15,7 @@ export function costPolicy(value: unknown): CostPolicy {
   for (const stamp of [r.projectPeriodStart, r.projectPeriodEnd]) if (!iso.test(stamp) || !Number.isFinite(Date.parse(stamp)) || new Date(stamp).toISOString().slice(0,19) !== stamp.slice(0,19)) throw new CostError('AI_BUDGET_CONFIGURATION_DENIED');
   if (Date.parse(r.projectPeriodEnd) <= Date.parse(r.projectPeriodStart)) throw new CostError('AI_BUDGET_CONFIGURATION_DENIED');
   if(Object.hasOwn(r,'projectLimitEnforced')&&(r.projectLimitEnforced!==false||
-   !r.projectId.startsWith('staging/')||r.projectId.startsWith('staging/acceptance/')))
+   !r.projectId.startsWith('staging/')||r.projectId.startsWith('staging/acceptance/')||r.projectId.startsWith('staging/diagnostic/')))
    throw new CostError('AI_BUDGET_CONFIGURATION_DENIED');
   if(Object.hasOwn(r,'sharedCustomerMonthlyCost')&&r.sharedCustomerMonthlyCost!==nativeSharedMonthlyAiCostVersion)throw new CostError('AI_BUDGET_CONFIGURATION_DENIED');
   const limit = rubAmount(r.projectLimitRub);

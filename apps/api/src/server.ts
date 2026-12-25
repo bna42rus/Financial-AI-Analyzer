@@ -137,7 +137,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
   const financeWrites=new Set(['/finance/ai-topup','/finance/analyzer-context','/finance/analyzer-task','/finance/analyzer-task-cancel','/finance/analyzer-chat','/finance/analyzer-query','/finance/analyzer-propose','/finance/preview','/finance/commit','/finance/edit','/finance/import-context','/finance/import-validation','/finance/import-accept','/finance/review-command','/finance/obligations-change','/finance/payment-plan-change']);
   async function rate(request: FastifyRequest) {
     if (request.method !== 'POST') return;
-    const route = request.url.split('?')[0]!.replace(/^\/access\/profile\//,'/account/');
+    const route = request.url.split('?')[0]!.replace(/^\/access\/profile\//,'/account/').replace(/^\/finance\/analyzer-diagnostic$/u,'/finance/analyzer-task');
     const address = typeof (request.body as Record<string, unknown> | undefined)?.email === 'string' ? String((request.body as Record<string, unknown>).email).trim().toLowerCase() : '';
     // Interactive finance snapshots and field edits must not consume authentication budgets.
     // Snapshots and writes have separate IP budgets so two devices and widget reads do not exhaust edits.
@@ -166,7 +166,14 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
       return reply.header('access-control-allow-methods', 'GET, POST').header('access-control-allow-headers', 'Content-Type').code(204).send();
     }
     if (request.method === 'POST' && (origin !== config.origin || request.headers['content-type']?.split(';')[0] !== 'application/json')) return reply.code(403).send({ code: 'ORIGIN_DENIED' });
-    const path = request.url.split('?')[0]!.replace(/^\/access\/profile\//,'/account/');
+    const rawPath=request.url.split('?')[0]!.replace(/^\/access\/profile\//,'/account/');
+    const diagnostic=rawPath==='/finance/analyzer-diagnostic';
+    // Dedicated path: a previous deployment that ignores an unknown header
+    // returns 404; it can never dispatch the unsafeguarded ordinary request.
+    if(diagnostic&&(config.environment!=='staging'||!config.assistantProvider?.forDiagnosticRequest||
+       typeof request.headers['x-cashneuro-diagnostic-run']!=='string')||
+       !diagnostic&&request.headers['x-cashneuro-diagnostic-run']!==undefined)return reply.code(403).send({code:'STAGING_DIAGNOSTIC_DENIED'});
+    const path=diagnostic?'/finance/analyzer-task':rawPath;
     if (path === '/health' && request.method === 'GET') return { status: 'ok', profile: config.profile, ...(config.assistantProvider?{assistant:assistantWorkflowVersion,models:config.assistantProvider.readiness}:{}),...(config.analyzerNextAll?{analyzerNext:'all-staging'}:{}) };
     let db: PoolClient | undefined;
     try {
@@ -399,6 +406,13 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
           const nextSelected=!!recognitionEngine||!!assistant&&await nextRequestRoute(db,s.user.id,request.body,!!nextEngine&&nextAccountEnabled(s.user.email,nextEmails,config.analyzerNextAll===true));
           const acceptanceRun=request.headers['x-cashneuro-acceptance-run'];
           let selectedProvider=config.assistantProvider;
+          const diagnosticRun=request.headers['x-cashneuro-diagnostic-run'];
+          if(diagnosticRun!==undefined){
+            if(acceptanceRun!==undefined||stagingRuntime||recognitionEngine||config.environment!=='staging'||!nextSelected||
+              typeof diagnosticRun!=='string'||!selectedProvider?.forDiagnosticRequest)throw new HttpError(403,'STAGING_DIAGNOSTIC_DENIED');
+            try{selectedProvider=await selectedProvider.forDiagnosticRequest(db,s.user.id,diagnosticRun,request.body);}
+            catch{throw new HttpError(403,'STAGING_DIAGNOSTIC_DENIED');}
+          }
           if(acceptanceRun!==undefined){
             if(stagingRuntime||config.environment!=='staging'||!nextSelected||typeof acceptanceRun!=='string'||
                !selectedProvider?.forAcceptanceRequest)throw new HttpError(403,'STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');

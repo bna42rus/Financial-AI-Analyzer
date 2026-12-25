@@ -16,7 +16,7 @@ account = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(account)
 
 
-def query(settings, request_ids, now=None, account_email=None, permit=None):
+def query(settings, request_ids, now=None, account_email=None, permit=None, diagnostic=None):
     monthly = settings.get('monthly', {})
     limit = monthly.get('limitRub')
     metered = monthly.get('version') == 'cashneuro-staging-monthly/3'
@@ -50,6 +50,11 @@ def query(settings, request_ids, now=None, account_email=None, permit=None):
     if permit is not None:
         config.update(project="staging/acceptance/" + permit["runId"], owner=permit["userId"],
                       limitAtoms=permit["quoteAtoms"], **{"from":permit["startsAt"],"through":permit["expiresAt"]})
+    if diagnostic is not None:
+        if permit is not None or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', diagnostic["run"]) or request_ids != [diagnostic["request"]]:
+            raise ValueError("STAGING_DIAGNOSTIC_SCOPE_INVALID")
+        config.update(project="staging/diagnostic/" + diagnostic["run"], owner=diagnostic["user"],
+                      limitAtoms=diagnostic["quote"], **{"from":diagnostic["start"],"through":diagnostic["end"]})
     encoded = json.dumps(config).encode().hex()
     return """BEGIN READ ONLY;
 SET LOCAL statement_timeout='10s';
