@@ -1,13 +1,13 @@
 import {Plus} from 'lucide-react';
 import {SelectField} from '../../web/src/SelectField';
-import {useEffect,useState} from 'react';
+import {useState} from 'react';
 import {api,ApiError} from '../../web/src/server-client';
 import {OperationDialog,OperationField} from '../../web/src/OperationDialog';
 import {catalogDurationLabel,moneyLabel} from '../../../packages/access/src/model';
 import type {Tariff} from '../../../packages/access/src/model';
 import common from '../../web/src/App.module.css';
 import styles from '../../web/src/ServerAccess.module.css';
-import {useAdminNotice} from './admin-view';
+import {useAdminNotice,useAdminData} from './admin-view';
 import shell from './ServerAdmin.module.css';
 
 type Pack={id:string;units:number;priceMinor:number;enabled:boolean};
@@ -20,9 +20,9 @@ const number=(value:string,min:number,max:number)=>/^\d+$/.test(value)&&Number.i
 const displayPrice=(minor:string|number)=>Number(minor)%100===0?String(Number(minor)/100):'';
 
 export function ServerCommerceCatalog({refresh=0}:{refresh?:number}){
- const [data,setData]=useState<Catalog|null>(null),[draft,setDraft]=useState<Draft|null>(null),[error,setError]=useState(''),[errors,setErrors]=useState<Partial<Record<Field,string>>>({}),[busy,setBusy]=useState(false),[review,setReview]=useState(false),[archive,setArchive]=useState<Tariff|Pack|null>(null);
+ const {data,error,setData}=useAdminData<Catalog>('/control/commerce-catalog',refresh);
+ const [draft,setDraft]=useState<Draft|null>(null),[errors,setErrors]=useState<Partial<Record<Field,string>>>({}),[busy,setBusy]=useState(false),[review,setReview]=useState(false),[archive,setArchive]=useState<Tariff|Pack|null>(null);
  const notify=useAdminNotice();
- useEffect(()=>{const abort=new AbortController();setError('');void api<Catalog>('/control/commerce-catalog',undefined,abort.signal).then(setData).catch(e=>{if(!abort.signal.aborted)setError(e.message);});return()=>abort.abort();},[refresh]);
  function edit(next:Draft){setErrors({});setReview(false);setDraft(next);}
  function update(field:Field,value:string){if(!draft||field==='form'||!/^\d*$/.test(value))return;setErrors(previous=>({...previous,[field]:undefined,form:undefined}));setDraft({...draft,[field]:value.replace(/^0+(?=\d)/,'')});}
  function validate(){

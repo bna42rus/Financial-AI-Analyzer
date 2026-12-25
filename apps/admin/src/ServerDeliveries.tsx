@@ -1,7 +1,6 @@
 import {SearchField,foldSearch} from '../../web/src/SearchFilter';
-import {useEffect,useState} from 'react';
-import {api} from '../../web/src/server-client';
-import {useAdminTime} from './admin-view';
+import {useState} from 'react';
+import {useAdminTime,useAdminData} from './admin-view';
 import shell from './ServerAdmin.module.css';
 import styles from '../../web/src/ServerAccess.module.css';
 type Delivery={id:string;recipient:string|null;subjectId:string|null;kind:string;state:'queued'|'sent'|'failed';attempts:number;createdAt:string;sentAt:string|null;nextAttemptAt:string|null;lastError:string|null;acceptance:string|null;canRetry:boolean};
@@ -10,11 +9,10 @@ const names:Record<string,string>={billing_invitation:'Приглашение п
 const errors:Record<string,string>={STALE:'Событие устарело или срок ссылки истёк. Для приглашения выдайте новую ссылку; сброс пароля пользователь запрашивает сам.',TEMPORARY:'Временная ошибка. Повторная попытка запланирована либо попытки исчерпаны.',REJECTED:'Почтовый сервис отклонил письмо.',DELIVERY_UNKNOWN:'Результат отправки неизвестен. Автоматическая повторная отправка остановлена, чтобы избежать дубля.',INVALID_PAYLOAD:'Письмо невозможно сформировать. Нужна проверка события.',ATTEMPTS_EXHAUSTED:'Все попытки исчерпаны.'};
 export function ServerDeliveries({refresh:refreshVersion,target}:{refresh:number;target?:string}){
  const time=useAdminTime();
- const [queue,setQueue]=useState<Queue|null>(null),[error,setError]=useState(''),[query,setQuery]=useState('');
+ const {data:queue,error}=useAdminData<Queue>('/control/deliveries'+(target?'?id='+encodeURIComponent(target):''),refreshVersion);
+ const [query,setQuery]=useState('');
  const states={queued:'В очереди',sent:'Принято почтовым сервисом',failed:'Не отправлено'};
  const visible=queue?.deliveries.filter(d=>d.id===target||foldSearch([names[d.kind],d.recipient,states[d.state],d.id,d.subjectId].join(' ')).includes(foldSearch(query.trim())));
- async function refresh(){setQueue(await api<Queue>('/control/deliveries'+(target?'?id='+encodeURIComponent(target):'')));}
- useEffect(()=>{setError('');void refresh().catch(e=>setError(e.message));},[refreshVersion,target]);
  return <section className={styles.card}><p>Здесь доступны сведения о доставке. Статус «Принято почтовым сервисом» подтверждает отправку на указанный адрес.</p><div className={shell.filters}><SearchField value={query} onValueChange={setQuery} placeholder="Адрес, тип письма или статус" aria-label="Поиск писем"/></div>
  {error&&<p role="alert" className={styles.error}>{error}</p>}<div className={shell.records}>{!queue&&!error?<p role="status">Загружаем доставку…</p>:!visible?.length&&queue?<p>{query?'Письма не найдены.':'Писем пока нет.'}</p>:visible?.map(d=><article key={d.id} data-highlight={d.id===target}><strong>{names[d.kind]??'Системное письмо'}</strong><p>Получатель · {d.recipient??'Адрес не сохранён'}</p><p>{states[d.state]} · попыток: {d.attempts}</p><p>Создано {time.format(d.createdAt)}{d.sentAt&&<> · принято {time.format(d.sentAt)}</>}</p>{d.lastError&&<p>{errors[d.lastError]??'Отправка не завершилась.'}</p>}{d.state==='queued'&&d.lastError==='TEMPORARY'&&<p>Следующая попытка: {time.format(d.nextAttemptAt)}.</p>}<details key={String(d.id===target)} open={d.id===target||undefined}><summary>Подробнее</summary><div><p>Получатель · {d.recipient??'Адрес не сохранён'}</p><p>Номер письма · {d.id}</p>{d.subjectId&&<p>Связанная запись · {d.subjectId}</p>}</div></details></article>)}</div>
  {!!queue?.audit.length&&<><h2>История повторной отправки</h2>{queue.audit.map(a=><p key={a.actionId}>{time.format(a.createdAt)} · {a.reason}</p>)}</>}

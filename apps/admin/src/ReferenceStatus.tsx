@@ -3,7 +3,7 @@ import {api} from '../../web/src/server-client';
 import {useAdminData,useAdminTime} from './admin-view';
 import styles from './SourceDiagnostics.module.css';
 type Item={id:string;title:string;status:'pending'|'outage'|'ok'|'stale'|'withdrawn'|'confirmation_required';expected:'guidance'|'values';quality:'guidance'|'values'|null;stale:boolean;incidentSince:string|null;recoveredAt:string|null;lastSnapshot:string|null;checkedAt:string|null;
- attempts:{role:'primary'|'reserve';url:string;status:'verified'|'guidance'|'failed'|'not_needed'|'pending';error?:string}[];
+ attempts:{role:'primary'|'reserve'|'independent';url:string;status:'verified'|'guidance'|'failed'|'not_needed'|'pending';error?:string}[];
  documents:{code:string|null;title:string;url:string;at:string;published:string|null;facts:{label:string;value:string}[];notice:string|null}[]};
 type Report={version:'cashneuro-reference-status/1';sources:Item[]};
 const titles={withdrawn:'Программа приостановлена; условия не используются',confirmation_required:'Требуется новое подтверждение программы',pending:'Первая проверка ещё не завершена',outage:'Нужна проверка',ok:'Данные доступны',stale:'Снимок устарел'};
@@ -35,7 +35,7 @@ export function ReferenceStatus({refresh}:{refresh:number}){
    <summary>{s.title} · {titles[s.status]}{s.quality==='guidance'?' · справка без ставки':''}</summary>
    <p>Проверено: {time.format(s.checkedAt)}. Последний сохранённый снимок: {time.format(s.lastSnapshot)}.</p>
    {s.incidentSince?<p>Инцидент с {time.format(s.incidentSince)}.</p>:s.recoveredAt&&<p>Восстановлено: {time.format(s.recoveredAt)}.</p>}
-   <ul>{s.attempts.map(a=><li key={a.role}>{a.role==='primary'?'Основной':'Резерв'}: {a.url} · {stateLabel[a.status]}{a.error?' ('+a.error+')':''}</li>)}</ul>
+   <ul>{s.attempts.map(a=><li key={a.role}>{a.role==='primary'?'Основной':a.role==='reserve'?'Резерв':'Независимый официальный источник'}: {a.url} · {stateLabel[a.status]}{a.error?' ('+a.error+')':''}</li>)}</ul>
    {s.documents.length>0&&<details><summary>{s.stale?'Архивные значения (не для расчёта)':'Данные, доступные анализатору'}</summary>{s.documents.map((d,i)=><div key={i}><strong>{d.code?d.code+' · ':''}{d.title}</strong><p>{d.url} · получено {time.format(d.at)}{d.published?' · дата публикации/наблюдения: '+d.published:''}</p><ul>{d.facts.map((f,j)=><li key={j}>{f.label}: {f.value}</li>)}</ul>{d.notice&&<p>{d.notice}</p>}</div>)}</details>}
    <button type="button" disabled={!!sending||waits.some(([k])=>k===s.id)} onClick={()=>void check(s)}>{waits.some(([k])=>k===s.id)?'Проверка в очереди':'Проверить повторно'}</button>
   </details>)}</details>}

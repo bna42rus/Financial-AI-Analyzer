@@ -92,3 +92,22 @@ test('program withdrawal survives publisher outage and process restart; only fre
   assert.equal((await pg.owner.query('SELECT count(*)::int n FROM public_reference.snapshot WHERE source_id=$1',[spec.id])).rows[0].n,2);
  }finally{await pg.close();}
 });
+
+test('independent IT bulletin: scoped maximum, deadline, ambiguity, withdrawal and expiry even during outage',async()=>{
+ const it=directory.find(s=>s.id==='mortgage_it')!,day='2026-12-25T10:00:00Z';
+ // Short synthetic equivalent markup, no third-party page stored in the repository.
+ const bulletin=(additional='')=>new Response('<h1>Федеральная IT-ипотека</h1><p>16 декабря 2026</p><h2>Как работает льготная программа сейчас</h2><ul><li>Максимальная процентная ставка по кредиту выросла с 4 до 7% годовых.</li>'+additional+'</ul><h2>Что ждет айтишников с 1 января</h2><p>Договор по действующим федеральным условиям можно до 31 декабря 2026 года включительно.</p>');
+ const down=()=>new Response(null,{status:403});
+ const io:typeof fetch=async u=>String(u)===it.independent?bulletin():down();
+ const got=await collectReference(it,day,io);assert.equal(got.healthy,true);assert.equal(got.attempts.length,3);
+ const doc=got.observed!.default![0]!;assert.equal(doc.url,it.independent);assert.equal(doc.publishedDate,'2026-12-16');
+ assert.deepEqual(doc.facts.map(f=>f.value),['до 7% годовых','2026-12-31']);
+ const expired=await collectReference(it,'2027-01-01T10:00:00Z',io);assert.equal(expired.healthy,false);
+ assert.equal(expired.attempts.at(-1)?.error,'FINANCIAL_SOURCE_PROGRAM_INACTIVE');
+ const broken=await collectReference(it,day,async u=>String(u)===it.independent?bulletin('<li>процентная ставка 9% другой программы</li>'):down());assert.equal(broken.healthy,false);
+ const wrong=await collectReference(it,day,async u=>String(u)===it.independent?bulletin():new Response('<title>ИТ-ипотека</title><article><h1>ИТ-ипотека</h1>Программа жилищного кредитования для работников ИТ-компаний.<h2>Процентная ставка</h2><p>до 4 % годовых</p><h2>Срок</h2></article>'));
+ assert.equal(wrong.healthy,false);assert.ok(wrong.attempts.some(a=>a.error==='FINANCIAL_SOURCE_RULE_CONFLICT'));
+ const held=await collectReference(it,day,io,day.slice(0,10),[it.primary]);assert.equal(held.healthy,false);
+ const row={target:'2026-12-31',observed_at:new Date('2026-12-31T12:00:00Z'),quality:'values',facts:{default:[{...doc,facts:doc.facts.slice(0,1)}]}};
+ await assert.rejects(readReference({query:async()=>({rows:[row]})} as never,it.request,'2027-01-01'),/FINANCIAL_SOURCE_STALE/);
+});

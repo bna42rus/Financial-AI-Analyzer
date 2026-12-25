@@ -305,3 +305,27 @@ test('a once occurrence retained as history respects the effective cutoff of its
  assert.match(tooLong.body,/PAYMENT_PLAN_SERIES_BOUNDARY/u);
  assert.deepEqual((await plan(firstDay,firstDay)).events.find(e=>e.id===id),row);
 });
+
+test('undo restores the exact deleted recurring tail and overrides; ownership, monotonic revisions and concurrent writes fence replay',async()=>{
+ const year=newYear(),start=year+'-02-01',next=year+'-03-01',end=year+'-04-01';
+ const {generation}=await plan(start,start),id=randomUUID(),child=randomUUID();
+ const op=async(o:Record<string,unknown>)=>{const r=await change({...o,generation,withUndo:true});assert.equal(r.statusCode,200,r.body);return r.json().undoId as string;};
+ const latest=async(d:string)=>(await plan(d,d)).events.find(e=>e.id===id||e.id===child)!;
+ await op({kind:'create',id,entry:{...item,date:start,repeat:'monthly',amountMinor:'9007199254740993'}});
+ await op({kind:'edit',id,newId:child,revision:(await latest(end)).revision,scope:'following',occurrenceDate:end,entry:{...item,date:end,repeat:'monthly',amountMinor:'104'}});
+ await op({kind:'edit',id:child,revision:(await latest(end)).revision,scope:'single',occurrenceDate:end,entry:{...item,date:end,amountMinor:'123'}});
+ const before=(await latest(next)).revision;
+ const token=await op({kind:'delete',id,revision:before,scope:'following',occurrenceDate:next});
+ assert.equal(await latest(end),undefined);assert.equal(await latest(next),undefined);
+ const undo={kind:'undo',generation,undoId:token};
+ const g2=(await plan(start,start,cookie2)).generation;
+ assert.equal((await change({...undo,generation:g2},cookie2)).statusCode,409);
+ const done=await change(undo);assert.equal(done.statusCode,200,done.body);
+ assert.equal((await latest(end)).amountMinor,'123');assert.equal((await latest(next)).amountMinor,'9007199254740993');
+ assert.ok(BigInt((await latest(next)).revision)>BigInt(before));
+ assert.equal((await change(undo)).statusCode,409);
+ const now=await latest(end);
+ const token2=await op({kind:'delete',id:child,revision:now.revision,scope:'single',occurrenceDate:end});
+ await ok({kind:'create',generation,id:randomUUID(),entry:{...item,date:end}});
+ assert.equal((await change({kind:'undo',generation,undoId:token2})).statusCode,409);assert.equal(await latest(end),undefined);
+});

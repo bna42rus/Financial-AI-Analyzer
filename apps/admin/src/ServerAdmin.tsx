@@ -1,5 +1,5 @@
 import {ServerMaintenance} from './ServerMaintenance';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {Users,ClipboardList,CreditCard,Tag,MailPlus,Mail,History,RefreshCw,UserRound,Wrench,Activity} from 'lucide-react';
 import {OperationDialog} from '../../web/src/OperationDialog';
 import {Notifications} from '../../web/src/Notifications';
@@ -19,7 +19,7 @@ import {ServerDeliveries} from './ServerDeliveries';
 import {ServerRequests,initialRequestFilters} from './ServerRequests';
 import {ServerInvitations} from './ServerInvitations';
 import {ServerAdminAccount} from './ServerAdminAccount';
-import {AdminTimezoneProvider,adminLink,readAdminLocation} from './admin-view';
+import {AdminCacheProvider,AdminReadCache,AdminTimezoneProvider,adminLink,readAdminLocation} from './admin-view';
 import styles from '../../web/src/ServerAccess.module.css';
 import common from '../../web/src/App.module.css';
 import shell from './ServerAdmin.module.css';
@@ -40,6 +40,15 @@ function AdminWorkspace(){
  const main=useRef<HTMLElement>(null);
  const [requestFilters,setRequestFilters]=useState(initialRequestFilters);
  const signedIn=session?.scope==='admin';
+ const cache=useMemo(()=>new AdminReadCache(),[session]);
+ const invalidate=()=>{cache.clear();setSession(null);setAccountOpen(false);setExit(false);setCodes([]);setRequestFilters(initialRequestFilters);setLoaded(false);setSessionAttempt(n=>n+1);};
+ useEffect(()=>{
+  const write=()=>cache.clear(),storage=(e:StorageEvent)=>{if(e.key==='cashneuro-admin-auth')invalidate();},revoked=()=>{if(signedIn)invalidate();};
+  const restored=(e:PageTransitionEvent)=>{if(e.persisted)invalidate();};window.addEventListener('pageshow',restored);
+  window.addEventListener('cashneuro-admin-write',write);window.addEventListener('storage',storage);window.addEventListener('cashneuro-admin-access-lost',revoked);
+  return()=>{cache.clear();window.removeEventListener('pageshow',restored);window.removeEventListener('storage',storage);window.removeEventListener('cashneuro-admin-write',write);window.removeEventListener('cashneuro-admin-access-lost',revoked);};
+ },[cache,signedIn]);
+ function authChanged(){try{localStorage.setItem('cashneuro-admin-auth',crypto.randomUUID());}catch{/* no storage available */}}
  const tab=route.tab==='account'?'users':route.tab;
  useEffect(()=>{
   const container=main.current;if(!container||!route.id)return;
@@ -59,7 +68,7 @@ function AdminWorkspace(){
   void api<{timezone:string}>('/control/admin-preferences',undefined,controller.signal).then(r=>{if(!controller.signal.aborted)setTimezone(r.timezone);}).catch(e=>{if(!controller.signal.aborted)setError(e.message);});
   return()=>controller.abort();
  },[signedIn]);
- async function authenticated(next?:string[]){setSession(await api<Session>('/session'));if(next)setCodes(next);}
+ async function authenticated(next?:string[]){setSession(await api<Session>('/session'));authChanged();if(next)setCodes(next);}
  async function run(work:()=>Promise<void>){
   if(busy)return;setBusy(true);setError('');try{await work();}catch(e){setError(e instanceof Error?e.message:'Не удалось выполнить действие.');}finally{setBusy(false);}
  }
@@ -79,7 +88,7 @@ function AdminWorkspace(){
  {newPassword.fields}<button className={styles.primary} disabled={busy||!initialLink.token}>Сохранить пароль</button></form></section>:!session?
  <main className={styles.landing+' '+shell.entry}><div><p className={styles.eyebrow}>Для администраторов</p><h1>Панель управления CashNeuro</h1><p>Управляйте доступом пользователей, заявками и платежами.</p></div><ServerAuth control onAuthenticated={authenticated}/></main>:
  <ServerAuth key={session.scope} control enrollment onAuthenticated={authenticated}/>}</div>}
- {signedIn&&<>
+ {signedIn&&<AdminCacheProvider value={cache}>
  {codes.length>0&&<section className={styles.card}><h2>Сохраните резервные коды</h2><p>Коды показываются один раз. Для восстановления потребуется текущий пароль и один неиспользованный код.</p><pre className={styles.codes}>{codes.join('\n')}</pre><button className={styles.secondary} onClick={()=>setCodes([])}>Коды сохранены</button></section>}
  <main className={shell.main} ref={main}><h1>{sections.find(s=>s.id===tab)?.name}</h1>
   {tab==='users'&&<ServerManualAccess refresh={refresh} target={route.id}/>}
@@ -93,7 +102,7 @@ function AdminWorkspace(){
   {tab==='history'&&<ServerAdminHistory refresh={refresh} initialSearch={route.search}/>}
  </main>
  {accountOpen&&<OperationDialog title="Аккаунт" onClose={()=>setAccountOpen(false)} footer={<><button className={common.button} disabled={busy} onClick={()=>{setAccountOpen(false);setExit(true);}}>Выйти</button><button className={common.button} onClick={()=>setAccountOpen(false)}>Готово</button></>}><ServerAdminAccount email={session.email??''} timezone={timezone} onTimezone={setTimezone}/></OperationDialog>}
- </>}
- {exit&&<SignOutConfirmation busy={busy} onClose={()=>setExit(false)} onConfirm={()=>{setExit(false);void run(async()=>{await api('/auth/sign-out',{});setSession(null);setAccountOpen(false);setCodes([]);setRequestFilters(initialRequestFilters);});}}/>}
+ </AdminCacheProvider>}
+ {exit&&<SignOutConfirmation busy={busy} onClose={()=>setExit(false)} onConfirm={()=>{setExit(false);void run(async()=>{await api('/auth/sign-out',{});cache.clear();authChanged();setSession(null);setAccountOpen(false);setCodes([]);setRequestFilters(initialRequestFilters);});}}/>}
  <LegalFooter origin={import.meta.env.VITE_FINANCE_ORIGIN}/></div></AdminTimezoneProvider>;
 }

@@ -466,7 +466,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
         else if(path==='/finance/obligations')result=await obligations!.obligationRead(db,s.user.id,request.body);
         else if(path==='/finance/obligations-change')result=await obligations!.obligationChange(db,s.user.id,request.body);
         else if(path==='/finance/payment-plan')result=await payments!.readPaymentPlan(db,s.user.id,lockedWorkspace.generation,request.body);
-        else if(path==='/finance/payment-plan-change')result=await payments!.changePaymentPlan(db,s.user.id,lockedWorkspace.generation,request.body);
+        else if(path==='/finance/payment-plan-change')result=await payments!.changePaymentPlan(db,s.user.id,lockedWorkspace.generation,request.body,s.session.id);
         else if(path==='/finance/state')result=await finance.financeView(db,s.user.id);
         else if(path==='/finance/epoch'){const w=await finance.prepareFinance(db,s.user.id);result={generation:w.generation,revision:w.revision,keyVersion:w.key_version,interfaceEpoch:w.interface_epoch,recentAuthenticationRequired:!(await db.query("SELECT created_at>clock_timestamp()-interval '5 minutes' AS fresh FROM identity.auth_session WHERE user_id=$1 AND id=$2",[s.user.id,s.session.id])).rows[0]?.fresh};}
         else if(path==='/finance/operations-page')result=await operations!.operationsPage(db,s.user.id,request.body);

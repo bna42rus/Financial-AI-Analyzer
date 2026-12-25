@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo=${1:?existing staging checkout required}; sha=${2:?exact candidate SHA required}
-previous=a98c287b76f350002f51650d04c17441997ee9ad
-base=9bf017c60f51fcdef357f5adc4be0921b6011f36
-[[ "$sha" =~ ^[0-9a-f]{40}$ && "$sha" != "$base" && "$sha" != "$previous" ]]
+base=c40b6c65bbf53a901d10185d3ebc1f086f644a77
+[[ "$sha" =~ ^[0-9a-f]{40}$ && "$sha" != "$base" ]]
 test "$(git -C "$repo" rev-parse "$sha^{commit}")" = "$sha"
-git -C "$repo" merge-base --is-ancestor "$previous" "$sha"
+git -C "$repo" merge-base --is-ancestor "$base" "$sha"
 current=$(systemctl show cashneuro-staging-api@finance.service --property=WorkingDirectory --value)
 if [[ "$current" == "/srv/cashneuro/staging/backend-releases/$sha/apps/api" ]]; then
  echo 'Этот SHA уже выбран на staging. Повторный запуск пропущен; состояние служб не проверялось.'; exit 0
 fi
-[[ "$current" == "/srv/cashneuro/staging/backend-releases/$base/apps/api" || "$current" == "/srv/cashneuro/staging/backend-releases/$previous/apps/api" ]] || { echo STAGING_BASE_CHANGED; exit 1; }
+[[ "$current" == "/srv/cashneuro/staging/backend-releases/$base/apps/api" ]] || { echo STAGING_BASE_CHANGED; exit 1; }
 test -x /usr/bin/pdftotext
 test -x /usr/bin/prlimit
 test "$(node -p 'process.versions.node.split(".")[0]')" = 24

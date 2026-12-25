@@ -128,3 +128,25 @@ test('Analyzer sources: grouped incident, readable values and responsive actions
  await page.getByText('Данные, доступные анализатору').click();await expect(page.getByText('Диапазон: 0,1–3% годовых')).toBeVisible();
  await page.getByRole('button',{name:'Проверить повторно'}).click();await expect(page.getByRole('button',{name:'Проверка в очереди'})).toBeDisabled();expect(clicks).toBe(1);
 });
+
+test('cached tab appears before background response; refresh replaces it and auth loss clears it',async({page})=>{
+ let n=0,revisit=false,release!:()=>void,session=true;const gate=new Promise<void>(r=>{release=r;});
+ await page.route(api+'/**',async route=>{
+  const path=new URL(route.request().url()).pathname;
+  const headers={'Access-Control-Allow-Origin':new URL(base).origin,'Access-Control-Allow-Credentials':'true','Access-Control-Allow-Headers':'content-type','Access-Control-Allow-Methods':'GET,POST,OPTIONS'};
+  if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers});
+  if(!session)return route.fulfill({status:401,headers,json:{code:'AUTH_REQUIRED'}});
+  if(path==='/control/workspace-requests'){if(revisit){n++;await gate;}return route.fulfill({headers,json:{requests:[{id:'q',type:'deletion',at:'2026-10-10T00:00:00Z',email:revisit?'fresh@example.test':'first@example.test'}]}});}
+  return route.fulfill({headers,json:path==='/session'?{scope:'admin',name:'A',email:'a@example.test'}:path==='/control/admin-preferences'?{timezone:'device'}:{orders:[]}});
+ });
+ await page.goto(base+'#requests');
+ const nav=page.getByRole('navigation',{name:'Разделы админки'});
+ await expect(page.getByText('first@example.test',{exact:true})).toBeVisible();
+ await nav.getByRole('link',{name:'Платежи',exact:true}).click();await expect(page.getByRole('heading',{name:'Платежи',exact:true})).toBeVisible();
+ revisit=true;await nav.getByRole('link',{name:'Заявки',exact:true}).click();
+ await expect(page.getByText('first@example.test',{exact:true})).toBeVisible();
+ await expect(page.getByText('Загружаем заявки…')).toHaveCount(0);
+ await expect.poll(()=>n).toBeGreaterThan(0);release();await expect(page.getByText('fresh@example.test',{exact:true})).toBeVisible();
+ session=false;await page.getByRole('button',{name:'Обновить данные'}).click();
+ await expect(nav).toHaveCount(0);await expect(page.getByText('fresh@example.test',{exact:true})).toHaveCount(0);
+});

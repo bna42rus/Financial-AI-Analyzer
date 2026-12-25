@@ -11,6 +11,7 @@ const asIso=(v:Date|null|undefined)=>v?.toISOString()??null;
 const unavailable=(code='FINANCIAL_SOURCE_UNAVAILABLE'):never=>{throw new FinancialSourceError(code);};
 const days=(a:string,b:string)=>(Date.parse(a)-Date.parse(b))/86400000;
 function ageOK(spec:SourceSpec,s:Snapshot,date:string){
+ if(spec.numericThrough&&s.quality==='values'&&date>spec.numericThrough)return false;
  if(s.target>date||days(date,s.target)>spec.maxAgeDays)return false;
  const sources=Object.values(s.facts).flat();
  if(!sources.length)return false;
@@ -63,7 +64,7 @@ export async function referenceReport(db:DB,now=new Date()){
   return {id:spec.id,title:spec.title,checkedAt:asIso(r?.checked_at),lastSnapshot:asIso(s?.observed_at),stale,
    incidentSince:asIso(r?.incident_since),recoveredAt:asIso(r?.recovered_at),quality:s?.quality??null,
    expected:spec.wanted,hold,holdSince:asIso(r?.program_blocked_at),status:!r?.checked_at?'pending':hold??(r.incident_since?'outage':stale?'stale':'ok'),
-   attempts:(r?.attempts?.length?r.attempts:[{role:'primary',url:spec.primary,status:'pending'},...(spec.reserve?[{role:'reserve',url:spec.reserve,status:'pending'}]:[])]) as Attempt[],
+   attempts:(r?.attempts?.length?r.attempts:[{role:'primary',url:spec.primary,status:'pending'},...(spec.reserve?[{role:'reserve',url:spec.reserve,status:'pending'}]:[]),...(spec.independent?[{role:'independent',url:spec.independent,status:'pending'}]:[])]) as Attempt[],
    // Always show the exact saved values, clearly separated from stale/unusable ones.
    documents:s?Object.entries(s.facts).flatMap(([code,sources])=>sources.map(x=>({code:code==='default'?null:code,title:x.title,url:x.url,at:x.retrievedAt,published:x.publishedDate??null,facts:x.facts.map(({label,value})=>({label,value})),notice:x.notice}))):[]};
  })};
@@ -89,12 +90,12 @@ async function runClaim(pool:Pool,job:{id:string;day?:string;lease:string;progra
    if(job.day)await db.query('UPDATE public_reference.backfill SET attempted_at=now(),lease=NULL,lease_until=NULL WHERE id=$1 AND day=$2',[job.id,day]);
    else await db.query(`UPDATE public_reference.refresh SET checked_at=$2,attempts=$3::jsonb,
     program_blocked_urls=CASE WHEN cardinality($5::text[])>0 THEN ARRAY(SELECT DISTINCT u FROM unnest(coalesce(program_blocked_urls,'{}')||$5::text[]) u ORDER BY u)
-      WHEN $4 THEN NULL ELSE program_blocked_urls END,
-    program_blocked_at=CASE WHEN cardinality($5::text[])>0 THEN coalesce(program_blocked_at,$2::timestamptz) WHEN $4 THEN NULL ELSE program_blocked_at END,
+      WHEN $7 AND program_blocked_urls IS NULL THEN '{}'::text[] WHEN $4 THEN NULL ELSE program_blocked_urls END,
+    program_blocked_at=CASE WHEN cardinality($5::text[])>0 OR $7 THEN coalesce(program_blocked_at,$2::timestamptz) WHEN $4 THEN NULL ELSE program_blocked_at END,
     program_usable_since=CASE WHEN program_blocked_urls IS NOT NULL AND $4 THEN $2::timestamptz ELSE program_usable_since END,
     recovered_at=CASE WHEN $6 AND incident_since IS NOT NULL THEN $2::timestamptz ELSE recovered_at END,
     incident_since=CASE WHEN $6 THEN NULL ELSE coalesce(incident_since,$2::timestamptz) END,
-    due_at=now()+CASE WHEN $6 THEN interval '6 hours' ELSE interval '30 minutes' END,lease=NULL,lease_until=NULL WHERE id=$1`,[job.id,at,JSON.stringify(c.attempts),c.healthy,withdrawn,publisherResponded]);
+    due_at=now()+CASE WHEN $6 THEN interval '6 hours' ELSE interval '30 minutes' END,lease=NULL,lease_until=NULL WHERE id=$1`,[job.id,at,JSON.stringify(c.attempts),c.healthy,withdrawn,publisherResponded,c.attempts.some(a=>a.error==='FINANCIAL_SOURCE_RULE_CONFLICT')]);
   }
   await db.query('COMMIT');
  }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}

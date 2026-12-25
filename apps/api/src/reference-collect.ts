@@ -1,8 +1,8 @@
 import {bounded,clean,FinancialSourceError,marketReference,nisContribution,familyReferences,readAnalyzerFinancialSources} from './financial-sources.ts';
-import {programs,type Program,type SourceSpec} from './reference-directory-spec.ts';
+import {itFederalWindow,itFiscalBulletin,programs,type Program,type SourceSpec} from './reference-directory-spec.ts';
 import {validSourceDay,type VerifiedSource} from '../../../packages/analyzer/src/financial-sources.ts';
 export type ReferenceValues=Record<string,VerifiedSource[]>;
-export type Attempt={role:'primary'|'reserve';url:string;status:'verified'|'guidance'|'failed'|'not_needed';error?:string;activeProgram?:true};
+export type Attempt={role:'primary'|'reserve'|'independent';url:string;status:'verified'|'guidance'|'failed'|'not_needed';error?:string;activeProgram?:true};
 export type Collected={observed:ReferenceValues|null;quality:'values'|'guidance'|null;healthy:boolean;attempts:Attempt[]};
 const invalid=():never=>{throw new FinancialSourceError('FINANCIAL_SOURCE_FORMAT_CHANGED');};
 const numeric=(s:string)=>/^\d{1,5}(?:[.,]\d{1,8})?$/u.test(s)&&Number(s.replace(',','.'))>0;
@@ -79,6 +79,34 @@ async function program(id:Program,url:string,at:string,fetcher:typeof fetch){
  }
  return {id:'s1',title:spec.title+' · '+new URL(url).hostname,url,retrievedAt:at,facts,notice} satisfies VerifiedSource;
 }
+// A dated official educational bulletin, not a standing rate: match the current-rules
+// section, the previous→current rate distinction, and the explicit federal contract deadline.
+async function fiscalIt(at:string,fetcher:typeof fetch):Promise<VerifiedSource>{
+ const url=itFiscalBulletin,body=await bounded(fetcher,url,{},'html',2_000_000);
+ const visible=body.replace(/<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>|<!--[\s\S]*?-->/giu,' ');
+ const heads=[...visible.matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1>/giu)];
+ if(heads.length!==1||!programs.mortgage_it.marker.test(clean(heads[0]![1]!))||!clean(heads[0]![1]!).includes('Федеральная'))invalid();
+ const masthead=visible.slice(heads[0]!.index!+heads[0]![0].length,heads[0]!.index!+heads[0]![0].length+1800);
+ const datesInHeader=[...masthead.matchAll(/<p\b[^>]*>\s*(\d{1,2}) декабря (\d{4})\s*<\/p>/giu)];
+ if(datesInHeader.length!==1)invalid();
+ const published=datesInHeader[0]![2]+'-12-'+datesInHeader[0]![1]!.padStart(2,'0');
+ if(published!==itFederalWindow.published||published>at.slice(0,10))invalid();
+ const sections=[...visible.matchAll(/<h2\b[^>]*>([\s\S]*?)<\/h2>([\s\S]*?)(?=<h2\b|<\/article>|$)/giu)];
+ const now=sections.filter(m=>/^Как работает льготная программа сейчас$/iu.test(clean(m[1]!)));
+ const future=sections.filter(m=>/^Что жд[её]т айтишников с /iu.test(clean(m[1]!)));
+ if(now.length!==1||future.length!==1)invalid();
+ const terms=[...now[0]![2]!.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/giu)].map(m=>clean(m[1]!)).filter(t=>/процентная ставка/iu.test(t));
+ const dates=[...clean(future[0]![2]!).matchAll(/договор по действующим федеральным условиям можно до (\d{1,2}) декабря (\d{4}) года включительно/giu)];
+ if(terms.length!==1||dates.length!==1)invalid();
+ const rate=/^максимальная процентная ставка по кредиту (?:выросла|снизилась) с \d+(?:[,.]\d+)? до (\d+(?:[,.]\d+)?)\s*% годовых[.;]?$/iu.exec(terms[0]!);
+ const end=dates[0]![2]+'-12-'+dates[0]![1]!.padStart(2,'0');
+ if(!rate||!numeric(rate[1]!)||Number(rate[1]!.replace(',','.'))>100||end!==itFederalWindow.through) return invalid();
+ if(at.slice(0,10)>end)throw new FinancialSourceError('FINANCIAL_SOURCE_PROGRAM_INACTIVE');
+ return {id:'s1',url,title:'НИФИ Минфина России · федеральная ИТ-ипотека',retrievedAt:at,publishedDate:published,
+  facts:[{label:'Опубликованная граница ставки программы (не ставка договора)',value:'до '+rate[1]!.replace('.',',')+'% годовых',unit:'percent'},
+   {label:'Окончание действия программы',value:end,unit:'text'}],
+  notice:'Для новых договоров по федеральной программе до указанного срока. Не индивидуальная ставка, не подтверждение права или условий региональной программы.'};
+}
 async function candidate(spec:SourceSpec,reserve:boolean,day:string,at:string,fetcher:typeof fetch):Promise<ReferenceValues>{
  const url=reserve?spec.reserve!:spec.primary;
  if(spec.request.kind==='official_guidance'){
@@ -104,29 +132,36 @@ async function candidate(spec:SourceSpec,reserve:boolean,day:string,at:string,fe
  return {default:(await readAnalyzerFinancialSources(spec.request,day,fetcher,()=>new Date(at))).sources};
 }
 export async function collectReference(spec:SourceSpec,at:string,fetcher:typeof fetch=fetch,day=at.slice(0,10),requiredActiveUrls:readonly string[]|null=null):Promise<Collected>{
+ const caps=new Set<string>();
  const attempts:Attempt[]=[];let observed:ReferenceValues|null=null,quality:Collected['quality']=null;
- for(const role of ['primary','reserve'] as const){
-  const url=role==='primary'?spec.primary:spec.reserve;if(!url||day!==at.slice(0,10)&&role==='reserve'&&spec.id==='key_rate')continue;
+ for(const role of ['primary','reserve','independent'] as const){
+  const url=role==='primary'?spec.primary:role==='reserve'?spec.reserve:spec.independent;if(!url||day!==at.slice(0,10)&&role==='reserve'&&spec.id==='key_rate')continue;
   if(observed&&quality===spec.wanted&&!Object.hasOwn(programs,spec.id)){attempts.push({role,url,status:'not_needed'});continue;}
   let network:string|undefined;
   const observedFetch:typeof fetch=async (u,init)=>{try{const res=await fetcher(u,init);if(!res.ok)network='HTTP_'+res.status;return res;}catch(e){network=e instanceof Error&&['TimeoutError','AbortError'].includes(e.name)?'TIMEOUT_OR_ABORT':'NETWORK_ERROR';throw e;}};
   try{
-   const result=await candidate(spec,role==='reserve',day,at,observedFetch);
+   const result=role==='independent'&&url===itFiscalBulletin?{default:[await fiscalIt(at,observedFetch)]}:await candidate(spec,role==='reserve',day,at,observedFetch);
    if(spec.id==='mortgage_family'){
     const published=result.default?.[0]?.publishedDate;if(!published||Date.parse(day)-Date.parse(published)>100*dayMs)throw new FinancialSourceError('FINANCIAL_SOURCE_STALE');
    }
    const numeric=spec.id==='currency'||Object.values(result).flat().some(s=>s.facts.some(f=>f.unit==='percent'||f.unit==='money'));
    const q=numeric?'values':'guidance';
+   if(spec.id==='mortgage_it'&&numeric)for(const d of result.default??[])for(const fact of d.facts)if(fact.unit==='percent')caps.add(fact.value);
+   if(spec.numericThrough&&day>spec.numericThrough&&numeric)throw new FinancialSourceError('FINANCIAL_SOURCE_RULE_PERIOD_ENDED');
    const active=result.default?.some(s=>s.facts.some(f=>f.label==='Подтверждённый статус программы'&&f.value==='действует'))===true;
    // During a hold, do not mix another publisher's old numeric terms into a resumption.
    const eligible=requiredActiveUrls===null||(active&&q===spec.wanted&&(!requiredActiveUrls.length||requiredActiveUrls.includes(url)));
-   if(eligible&&(!observed||quality==='guidance'&&q==='values')){observed=result;quality=q;}
+   if(eligible&&(!observed||quality==='guidance'&&q==='values'||role==='independent'&&q==='values')){observed=result;quality=q;}
    attempts.push({role,url,status:numeric?'verified':'guidance',...(active?{activeProgram:true as const}:{}),...(q!==spec.wanted?{error:'NUMERIC_TERMS_NOT_VERIFIED'}:{})});
   }catch(e){const code=e instanceof FinancialSourceError?e.code:'SOURCE_UNAVAILABLE';attempts.push({role,url,status:'failed',error:code==='FINANCIAL_SOURCE_PROGRAM_INACTIVE'?code:network??code});
    // A dated withdrawal is not a network outage. Do not revive a superseded
    // cap from an alternate page or an earlier snapshot.
    // Finish both program checks so every contradicting publisher is remembered.
   }
+ }
+ if(spec.id==='mortgage_it'&&caps.size>1){
+  for(const a of attempts)if(a.status==='verified'){a.status='failed';a.error='FINANCIAL_SOURCE_RULE_CONFLICT';}
+  return {observed:null,quality:null,healthy:false,attempts};
  }
  if(attempts.some(a=>a.error==='FINANCIAL_SOURCE_PROGRAM_INACTIVE')||
    requiredActiveUrls?.some(url=>!attempts.some(a=>a.url===url&&a.activeProgram&&!a.error)))

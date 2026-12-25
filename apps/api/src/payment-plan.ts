@@ -1,3 +1,4 @@
+import {capturePlanFamily,fencePlanWrite,keepPlanUndo,planFamily,undoPaymentPlan} from './payment-plan-undo.ts';
 import { isDeepStrictEqual } from 'node:util';
 import type { PoolClient } from 'pg';
 import { calendarDay } from '../../../packages/finance-core/src/budgets.ts';
@@ -153,7 +154,25 @@ export async function readBoundedPaymentScenarioWindow(db:PoolClient,userId:stri
 }
 
 /** The finance HTTP handler owns the authenticated transaction and locks the workspace. */
-export async function changePaymentPlan(db: PoolClient, userId: string, generation: string, raw: unknown) {
+export async function changePaymentPlan(db: PoolClient,userId:string,generation:string,raw:unknown,session=''){
+  if (typeof raw!=='object'||!raw||Array.isArray(raw))return invalid();
+  const v=raw as Record<string,unknown>;
+  if(v.kind==='undo'){
+    const r=object(v,['kind','generation','undoId']);
+    if(!session||uuid(r.generation)!==generation)return changed();
+    return undoPaymentPlan(db,userId,session,generation,uuid(r.undoId));
+  }
+  const {withUndo,...mutation}=v;
+  if(withUndo!==undefined&&withUndo!==true)return invalid();
+  if(uuid(mutation.generation)!==generation)throw new HttpError(409,'GENERATION_CHANGED');
+  const id=uuid(mutation.id),existing=withUndo&&session?await planFamily(db,userId,id):undefined;
+  const family=existing??id;
+  const before=withUndo&&session&&!(mutation.kind==='create'&&existing)?await capturePlanFamily(db,userId,family):null;
+  const result=await applyPaymentPlan(db,userId,generation,mutation);
+  const stamp=await fencePlanWrite(db,userId);
+  return before?{...result,undoId:keepPlanUndo(userId,session,generation,family,stamp,before)}:result;
+}
+async function applyPaymentPlan(db: PoolClient, userId: string, generation: string, raw: unknown) {
   const r = object(raw, ['kind', 'generation', 'id', 'revision', 'occurrenceDate', 'scope', 'entry', 'newId']);
   if (uuid(r.generation) !== generation) throw new HttpError(409, 'GENERATION_CHANGED');
   const id = uuid(r.id);

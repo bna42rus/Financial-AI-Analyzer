@@ -123,6 +123,15 @@ for(const mobile of [false,true])test(`payment plan: separate screen, persistent
   await editor.getByRole('button',{name:'Удалить запись',exact:true}).click();
   await expect(day).toHaveCount(0);
   await expect(page.getByRole('button',{name:/^15 .*, Поступление$/})).toHaveAttribute('aria-pressed','true');
+  const notifications=page.getByRole('complementary',{name:'Уведомления'});
+  await expect(notifications.getByText('Запись удалена.',{exact:true})).toBeVisible();
+  await expect(page.locator('#plan-entries').locator('..').getByText('Запись удалена.')).toHaveCount(0);
+  await notifications.getByRole('button',{name:'Отменить',exact:true}).click();
+  await expect(page.getByText('−140,02 ₽',{exact:true})).toBeVisible();
+  await notifications.getByRole('button',{name:/Закрыть уведомление: Изменение отменено/}).click();
+  await page.getByRole('button',{name:'Удалить Подписка',exact:true}).click();
+  await editor.getByRole('button',{name:'Удалить запись',exact:true}).click();
+  await expect(day).toHaveCount(0);
   if(!mobile){
    const month=(await page.locator('time').getAttribute('datetime'))!.slice(0,7);
    await page.getByRole('button',{name:'Добавить',exact:true}).click();

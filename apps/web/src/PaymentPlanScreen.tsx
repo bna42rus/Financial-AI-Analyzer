@@ -6,6 +6,7 @@ import {calendarDay} from '../../../packages/finance-core/src/budgets';
 import {parsePersistedMinor} from '../../../packages/finance-core/src/money';
 import {formatMoney} from './demo/overview';
 import {api,ApiError} from './server-client';
+import {useNotices} from './Notifications';
 import {OperationDialog} from './OperationDialog';
 import common from './App.module.css';
 import styles from './PaymentPlanScreen.module.css';
@@ -56,7 +57,10 @@ export function PaymentPlanScreen({timezone,disabled,onBack,onAccessError}:{
  const [loaded,setLoaded]=useState<{month:string;data:PaymentPlan}|null>(null);
  const [loading,setLoading]=useState(true),[readError,setReadError]=useState('');
  const [draft,setDraft]=useState<Draft|null>(null),[formError,setFormError]=useState('');
- const [saving,setSaving]=useState(false),[reload,reloadPlan]=useState(0),[notice,setNotice]=useState('');
+ const [saving,setSaving]=useState(false),[reload,reloadPlan]=useState(0);
+ const notices=useNotices();
+ const mounted=useRef(false);
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;notices?.dismissGroup('payment-plan');};},[notices]);
  const requesting=useRef(false),accessError=useRef(onAccessError);
  const list=useRef<HTMLElement>(null),[reservedHeight,reserveHeight]=useState(0);
  accessError.current=onAccessError;
@@ -81,7 +85,7 @@ export function PaymentPlanScreen({timezone,disabled,onBack,onAccessError}:{
  },[from,through,month,reload]);
 
  function open(next:Draft,_trigger:HTMLElement){
-  setDraft(next);setFormError('');setNotice('');
+  setDraft(next);setFormError('');
  }
  function close(){
   setDraft(null);setFormError('');
@@ -101,7 +105,7 @@ export function PaymentPlanScreen({timezone,disabled,onBack,onAccessError}:{
  function field<K extends keyof Fields>(key:K,value:Fields[K]){
   setDraft(current=>current&&current.kind!=='delete'?{...current,values:{...current.values,[key]:value}}:current);
  }
- function browse(step:number){reserveHeight(list.current?.offsetHeight??0);setMonth(m=>shiftMonth(m,step));setSelected(null);setNotice('');}
+ function browse(step:number){reserveHeight(list.current?.offsetHeight??0);setMonth(m=>shiftMonth(m,step));setSelected(null);}
 
  const occurrence=draft&&draft.kind!=='create'?draft.entry:null;
  const recurring=!!occurrence&&occurrence.repeat!=='once';
@@ -129,14 +133,17 @@ export function PaymentPlanScreen({timezone,disabled,onBack,onAccessError}:{
      comment:values.comment,repeat,endDate:repeat==='once'?null:values.endDate||null};
     if(recurring&&draft.scope==='following')mutation.newId=draft.newId;
    }
-   await api('/finance/payment-plan-change',mutation);
+   const receipt=await api<{undoId?:string}>('/finance/payment-plan-change',{...mutation,withUndo:true});
+   if(!mounted.current)return;
    if(draft.kind!=='delete'){setMonth(draft.values.date.slice(0,7));setSelected(draft.values.date);}
-   setNotice(draft.kind==='delete'?'Запись удалена.':'Запись сохранена.');
+   const id=crypto.randomUUID(),undoId=receipt.undoId,generation=data.generation;
+   notices?.push({id,group:'payment-plan',title:draft.kind==='delete'?'Запись удалена.':'Запись сохранена.',duration:undoId?10000:5000,...(!undoId?{detail:'Быстрая отмена для этого изменения недоступна.'}:{}),
+    ...(undoId?{action:{label:'Отменить',run:()=>void undo(id,undoId,generation)}}:{})});
    close();reloadPlan(n=>n+1);
   }catch(error){
    if(accessError.current(error))return;
    if(error instanceof ApiError&&error.code==='PAYMENT_PLAN_CHANGED'){
-    close();setNotice('Запись уже изменилась. Выберите её ещё раз.');reloadPlan(n=>n+1);
+    close();notices?.push({id:crypto.randomUUID(),group:'payment-plan',title:'Запись уже изменилась. Выберите её ещё раз.',duration:5000});reloadPlan(n=>n+1);
    }else if(error instanceof ApiError&&error.code==='PAYMENT_PLAN_PAST_SERIES'){
     setFormError('Выберите будущую дату для изменения серии или измените только эту запись.');
    }else if(error instanceof ApiError&&error.code==='PAYMENT_PLAN_BEFORE_OCCURRENCE'){
@@ -149,6 +156,16 @@ export function PaymentPlanScreen({timezone,disabled,onBack,onAccessError}:{
   }finally{requesting.current=false;setSaving(false);}
  }
 
+ async function undo(id:string,undoId:string,generation:string){
+  if(!mounted.current||requesting.current||disabled)return;
+  requesting.current=true;setSaving(true);notices?.dismiss(id);
+  try{
+   await api('/finance/payment-plan-change',{kind:'undo',generation,undoId});
+   if(mounted.current)notices?.push({id:crypto.randomUUID(),group:'payment-plan',title:'Изменение отменено.',duration:5000});
+  }catch(e){if(mounted.current&&!accessError.current(e))notices?.push({id:crypto.randomUUID(),group:'payment-plan',
+   title:e instanceof ApiError&&['PAYMENT_PLAN_UNDO_CHANGED','GENERATION_CHANGED'].includes(e.code)?'Отмена больше недоступна. Проверьте текущий план.':'Не удалось подтвердить отмену. Проверьте текущий план.',duration:7000});
+  }finally{requesting.current=false;if(mounted.current){setSaving(false);reloadPlan(n=>n+1);}}
+ }
  return <div className={styles.screen}>
   <div className={styles.toolbar}>
    <button type="button" className={common.button} onClick={onBack} disabled={disabled}><ArrowLeft size={17} aria-hidden="true"/>К анализатору</button>
@@ -206,7 +223,7 @@ export function PaymentPlanScreen({timezone,disabled,onBack,onAccessError}:{
      {days.map(date=>{
       const kinds=[...new Set((byDay.get(date)??[]).map(event=>event.kind))].sort().reverse();
       const label=[dayNames.format(new Date(date)),...kinds.map(kind=>labels[kind])].join(', ');
-      return <button type="button" className={styles.day} key={date} aria-label={label} aria-pressed={selected===date} aria-current={date===data?.today?'date':undefined} onClick={()=>{setSelected(date);setNotice('');}}>
+      return <button type="button" className={styles.day} key={date} aria-label={label} aria-pressed={selected===date} aria-current={date===data?.today?'date':undefined} onClick={()=>{setSelected(date);}}>
        <span>{Number(date.slice(8))}</span><span className={styles.marks}>{kinds.map(kind=><Mark key={kind} kind={kind}/>)}</span>
       </button>;
      })}
@@ -222,7 +239,6 @@ export function PaymentPlanScreen({timezone,disabled,onBack,onAccessError}:{
   {readError&&<div className={styles.toolbar}><p role="alert" className={common.error}>{readError}</p>
    <button type="button" className={common.button} onClick={()=>reloadPlan(n=>n+1)}>Повторить</button>
   </div>}
-    {notice&&<p role="status">{notice}</p>}
     {data&&!readError&&(!entries.length?<p className={styles.empty}>{selected?'На этот день ничего не запланировано.':'Пока нет ближайших запланированных записей.'}</p>:
      <ul className={styles.entries}>{entries.map(entry=><li key={entry.id+':'+entry.occurrenceDate}>
       <div>
