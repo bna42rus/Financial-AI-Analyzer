@@ -59,6 +59,8 @@ for(const mobile of [false,true])test(`payment plan: separate screen, persistent
  const editor=page.getByRole('form'),day=page.getByRole('button',{name:/^15 .*, Списание, Поступление$/});
  async function create(type:'outflow'|'inflow',title:string,amount:string){
   await page.getByRole('button',{name:'Добавить',exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'Новая запись'})).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('form')).toBeVisible();
   await editor.getByLabel('Тип',{exact:true}).selectOption(type);
   await editor.getByLabel('Название',{exact:true}).fill(title);
   await editor.getByLabel('Сумма, ₽',{exact:true}).fill(amount);
@@ -85,9 +87,17 @@ for(const mobile of [false,true])test(`payment plan: separate screen, persistent
   const calendarBox=await page.getByRole('region',{name:await page.locator('#plan-month').innerText()}).boundingBox();
   const listBox=await page.getByRole('region',{name:'Ближайшие записи'}).boundingBox();
   assert.ok(calendarBox&&listBox&&listBox.y>=calendarBox.y+calendarBox.height,'list follows the calendar on all viewport sizes');
-  const current=await page.locator('#plan-month').textContent();
+  const centered=await page.getByRole('button',{name:/^15 .* г\.$/}).evaluate(el=>{
+   const cell=el.getBoundingClientRect(),n=el.firstElementChild!.getBoundingClientRect();
+   return Math.max(Math.abs((n.left+n.right-cell.left-cell.right)/2),Math.abs((n.top+n.bottom-cell.top-cell.bottom)/2));
+  });assert.ok(centered<=1,'date centered in both axes');
+  const current=await page.locator('#plan-month').textContent(),before=await page.locator('#plan-month').boundingBox();
+  let unblock!:()=>void;const hold=new Promise<void>(r=>{unblock=r;});
+  await page.route('**/finance/payment-plan',async route=>{await hold;await route.continue();},{times:1});
   await page.getByRole('button',{name:'Следующий месяц',exact:true}).click();
   await expect(page.locator('#plan-month')).not.toHaveText(current!);
+  const mid=await page.locator('#plan-month').boundingBox();unblock();
+  assert.ok(mid&&before&&Math.abs(mid.y-before.y)<=1,'loading does not move month heading');
   await page.getByRole('button',{name:/^15 .* г\.$/}).click();
   await expect(page.getByText('На этот день ничего не запланировано.',{exact:true})).toBeVisible();
   await create('outflow','Подписка','139,57');

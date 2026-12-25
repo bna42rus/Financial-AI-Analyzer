@@ -1,7 +1,8 @@
 /** Free source probe for the current personal-finance scope. */
-import {readAnalyzerFinancialSources} from '../apps/api/src/financial-sources.ts';
+import {collectReference} from '../apps/api/src/reference-collect.ts';
+import {directory} from '../apps/api/src/reference-directory-spec.ts';
 import type {FinancialSourceRequest} from '../packages/analyzer/src/financial-sources.ts';
-const now=new Date(),date=now.toISOString().slice(0,10);
+const now=new Date();
 const requests:FinancialSourceRequest[]=[...(['deposit','mortgage_market','retail_credit'] as const).map(product=>({kind:'market_reference' as const,product})),{kind:'key_rate'},{kind:'currency',currency:'USD'},...(['mortgage_family','nis_contribution','mortgage_military','mortgage_military_family','mortgage_it','mortgage_rural','mortgage_far_east_arctic'] as const).map(product=>({kind:'market_reference' as const,product}))];
 // Report only transport metadata from fixed public requests, never body,
 // headers carrying credentials, private data or arbitrary exception messages.
@@ -26,7 +27,12 @@ async function inspect(request:FinancialSourceRequest){
  const product=request.kind==='market_reference'?request.product:undefined;
  const numericRequired=product===undefined||['deposit','mortgage_market','retail_credit','mortgage_family','nis_contribution'].includes(product);
  try{
-  const result=await readAnalyzerFinancialSources(request,date,diagnosticFetch);
+  const id=product??request.kind;
+  const spec=directory.find(s=>s.id===id)!;
+  const collected=await collectReference(spec,now.toISOString(),diagnosticFetch);
+  const sources=request.kind==='currency'?collected.observed?.[request.currency]:collected.observed?.default;
+  if(!sources?.length)return {source:request.kind,product,status:'UNAVAILABLE',numericRequired,code:'FINANCIAL_SOURCE_UNAVAILABLE'};
+  const result={sources};
   const facts=result.sources.flatMap(s=>s.facts);
   const numeric=facts.filter(f=>f.unit==='percent'||f.unit==='money');
   const nominal=facts.find(f=>f.label==='Номинал');
@@ -40,7 +46,7 @@ async function inspect(request:FinancialSourceRequest){
   const verified=request.kind==='currency'?Boolean(quote):numeric.length>=requiredCount;
   return {
    source:request.kind,product,
-   status:numericRequired?(verified?'VERIFIED':'UNVERIFIED'):'GUIDANCE_ONLY',
+   status:verified?'VERIFIED':numericRequired?'UNVERIFIED':'GUIDANCE_ONLY',
    numericRequired,
    urls:result.sources.map(source=>source.url),
    published:result.sources.map(source=>source.publishedDate??null),
@@ -55,5 +61,11 @@ async function inspect(request:FinancialSourceRequest){
 const observations=[];
 for(let i=0;i<requests.length;i+=3)observations.push(...await Promise.all(requests.slice(i,i+3).map(inspect)));
 const ready=observations.filter(o=>o.numericRequired).every(o=>o.status==='VERIFIED');
-console.log(JSON.stringify({version:'cashneuro-public-source-preflight/2',scope:'market-statistics-and-programs',checkedAt:now.toISOString(),paidCalls:0,status:ready?'VERIFIED':'BLOCKED',observations,transport}));
+// The restricted SSH wrapper reserializes JSON with ensure_ascii and has an 8 KiB frame.
+// Full per-channel status lives in the authenticated admin page. Trim only transport detail.
+const unique=[...new Map(transport.map(t=>[JSON.stringify([t.url,t.status,t.code]),{url:t.url,...(t.status?{status:t.status}:{}),...(t.code?{code:t.code}:{})}])).values()];
+const report={version:'cashneuro-public-source-preflight/2',scope:'market-statistics-and-programs',checkedAt:now.toISOString(),paidCalls:0,status:ready?'VERIFIED':'BLOCKED',observations,transport:unique,transportOmitted:0};
+const asciiSize=()=>JSON.stringify(report).replace(/[^\x00-\x7f]/gu,c=>c.length===1?'xxxxxx':'xxxxxxxxxxxx').length;
+while(asciiSize()>7400&&report.transport.length){report.transport.pop();report.transportOmitted++;}
+console.log(JSON.stringify(report));
 if(!ready)process.exitCode=2;

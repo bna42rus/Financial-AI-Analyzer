@@ -504,6 +504,14 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
             await requireCurrentOwnedPublicationSession(db,{ownerId:s.user.id,sessionId:s.session.id});
           }
         }
+      } else if(config.profile==='control'&&path==='/control/analyzer-sources'&&request.method==='GET'){
+        await requireAdmin(auth,db,request);
+        result=await (await import('./reference-directory.ts')).referenceReport(db);
+      } else if(config.profile==='control'&&path==='/control/analyzer-sources/recheck'&&request.method==='POST'){
+        await requireAdmin(auth,db,request);
+        const id=fields(request,['id']).id;
+        if(!await (await import('./reference-directory.ts')).requestReferenceRefresh(db,id))throw new HttpError(429,'REFERENCE_RECHECK_UNAVAILABLE');
+        status=202;result={queued:true};
       } else if(config.profile==='control'&&path==='/control/analyzer-diagnostics'&&request.method==='GET'){
         await requireAdmin(auth,db,request);
         const params=new URL(request.url,config.baseURL).searchParams;

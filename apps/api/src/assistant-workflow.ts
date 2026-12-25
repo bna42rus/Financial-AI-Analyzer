@@ -297,7 +297,7 @@ export async function runAssistant(raw: AssistantRequest, model: AssistantModel,
     if(plan.action==='external'){
       if(!services.external)return finish('unsupported','FRESH_SOURCE_UNAVAILABLE','Не подключён доступ к первичным финансовым источникам. Текущие цифры не подставляются.');
       sourcesAttachment=await services.external(plan.external!,calendar);await guard();
-      return finish('answer','VERIFIED_EXTERNAL_FACTS',sourcesAttachment.sources.map(s=>s.title+(s.publishedDate?' · '+s.publishedDate:'')+': '+s.facts.filter(f=>!['Номинал','Курс в рублях за номинал'].includes(f.label)).map(f=>f.label+' — '+f.value).join('; ')).join('\n'));
+      return finish('answer','VERIFIED_EXTERNAL_FACTS',sourcesAttachment.sources.map(s=>s.title+(s.publishedDate?' · '+s.publishedDate:'')+': '+s.facts.filter(f=>!['Номинал','Курс в рублях за номинал'].includes(f.label)).map(f=>f.label+' — '+f.value).join('; ')+(s.notice?' '+s.notice:'')).join('\n'));
     }
     if(plan.action==='propose_change'&&services.prepareChange){
       proposalAttachment=await services.prepareChange(plan.change!,state.book.nodes.at(-1)?.messageId??null);await guard();

@@ -6,6 +6,7 @@ import {calendarDay} from '../../../packages/finance-core/src/budgets';
 import {parsePersistedMinor} from '../../../packages/finance-core/src/money';
 import {formatMoney} from './demo/overview';
 import {api,ApiError} from './server-client';
+import {OperationDialog} from './OperationDialog';
 import common from './App.module.css';
 import styles from './PaymentPlanScreen.module.css';
 
@@ -57,7 +58,7 @@ export function PaymentPlanScreen({timezone,disabled,onBack,onAccessError}:{
  const [draft,setDraft]=useState<Draft|null>(null),[formError,setFormError]=useState('');
  const [saving,setSaving]=useState(false),[reload,reloadPlan]=useState(0),[notice,setNotice]=useState('');
  const requesting=useRef(false),accessError=useRef(onAccessError);
- const editor=useRef<HTMLFormElement>(null),returnFocus=useRef<HTMLElement|null>(null);
+ const list=useRef<HTMLElement>(null),[reservedHeight,reserveHeight]=useState(0);
  accessError.current=onAccessError;
  const {leading,days}=monthDays(month),from=days[0]!,through=days.at(-1)!;
  const data=loaded?.month===month?loaded.data:null;
@@ -79,14 +80,11 @@ export function PaymentPlanScreen({timezone,disabled,onBack,onAccessError}:{
   return ()=>controller.abort();
  },[from,through,month,reload]);
 
- function open(next:Draft,trigger:HTMLElement){
+ function open(next:Draft,_trigger:HTMLElement){
   setDraft(next);setFormError('');setNotice('');
-  returnFocus.current=trigger;
-  requestAnimationFrame(()=>editor.current?.focus());
  }
  function close(){
   setDraft(null);setFormError('');
-  if(returnFocus.current?.isConnected)returnFocus.current.focus();
  }
  function add(trigger:HTMLElement){
   if(!data)return;
@@ -103,7 +101,7 @@ export function PaymentPlanScreen({timezone,disabled,onBack,onAccessError}:{
  function field<K extends keyof Fields>(key:K,value:Fields[K]){
   setDraft(current=>current&&current.kind!=='delete'?{...current,values:{...current.values,[key]:value}}:current);
  }
- function browse(step:number){setMonth(shiftMonth(month,step));setSelected(null);setNotice('');}
+ function browse(step:number){reserveHeight(list.current?.offsetHeight??0);setMonth(m=>shiftMonth(m,step));setSelected(null);setNotice('');}
 
  const occurrence=draft&&draft.kind!=='create'?draft.entry:null;
  const recurring=!!occurrence&&occurrence.repeat!=='once';
@@ -156,9 +154,8 @@ export function PaymentPlanScreen({timezone,disabled,onBack,onAccessError}:{
    <button type="button" className={common.button} onClick={onBack} disabled={disabled}><ArrowLeft size={17} aria-hidden="true"/>К анализатору</button>
    <button type="button" className={common.primaryButton} onClick={e=>add(e.currentTarget)} disabled={disabled||!data||loading||!!readError||saving}><Plus size={17} aria-hidden="true"/>Добавить</button>
   </div>
-  {notice&&<p role="status">{notice}</p>}
-  {draft&&<form className={`${common.panel} ${styles.editor}`} ref={editor} tabIndex={-1} aria-labelledby="plan-form-title" onSubmit={e=>void save(e)}>
-   <h2 id="plan-form-title">{draft.kind==='create'?'Новая запись':draft.kind==='edit'?'Редактирование записи':'Удаление записи'}</h2>
+  {draft&&<OperationDialog compact title={draft.kind==='create'?'Новая запись':draft.kind==='edit'?'Редактирование записи':'Удаление записи'} onClose={()=>{if(!requesting.current)close();}} footer={null}>
+   <form aria-label="Запись плана платежей" className={styles.editor} onSubmit={e=>void save(e)}>
    {draft.kind==='delete'&&<p>Удалить «{draft.entry.title}» на {dayNames.format(new Date(draft.entry.date))}?</p>}
    <fieldset disabled={disabled||saving||loading}>
     {recurring&&<fieldset className={styles.scope}>
@@ -194,11 +191,8 @@ export function PaymentPlanScreen({timezone,disabled,onBack,onAccessError}:{
      <button type="button" className={common.button} onClick={close}>Отмена</button>
     </div>
    </fieldset>
-  </form>}
-  {readError&&<div className={styles.toolbar}><p role="alert" className={common.error}>{readError}</p>
-   <button type="button" className={common.button} onClick={()=>reloadPlan(n=>n+1)}>Повторить</button>
-  </div>}
-  {loading&&<p role="status">Загружаем план платежей…</p>}
+  </form></OperationDialog>}
+  {loading&&<p className={styles.readStatus} role="status">Загружаем план платежей…</p>}
   <div className={styles.content} aria-busy={loading}>
    <section aria-labelledby="plan-month" className={`${common.panel} ${styles.calendar}`}>
     <div className={styles.month}>
@@ -213,17 +207,22 @@ export function PaymentPlanScreen({timezone,disabled,onBack,onAccessError}:{
       const kinds=[...new Set((byDay.get(date)??[]).map(event=>event.kind))].sort().reverse();
       const label=[dayNames.format(new Date(date)),...kinds.map(kind=>labels[kind])].join(', ');
       return <button type="button" className={styles.day} key={date} aria-label={label} aria-pressed={selected===date} aria-current={date===data?.today?'date':undefined} onClick={()=>{setSelected(date);setNotice('');}}>
-       {Number(date.slice(8))}<span className={styles.marks}>{kinds.map(kind=><Mark key={kind} kind={kind}/>)}</span>
+       <span>{Number(date.slice(8))}</span><span className={styles.marks}>{kinds.map(kind=><Mark key={kind} kind={kind}/>)}</span>
       </button>;
      })}
+     {Array.from({length:42-leading-days.length},(_,i)=><span key={"tail"+i} aria-hidden="true"/>)}
     </div>
     <p className={styles.legend}><Mark kind="outflow"/>Списание <Mark kind="inflow"/>Поступление</p>
    </section>
-   <section aria-labelledby="plan-entries" className={common.panel}>
+   <section ref={list} style={{minHeight:(!data&&!readError)?reservedHeight:undefined}} aria-labelledby="plan-entries" className={common.panel}>
     <div className={styles.listHead}>
      <h2 id="plan-entries">{selected?dayNames.format(new Date(selected)):'Ближайшие записи'}</h2>
      {selected&&<button type="button" className={common.button} onClick={()=>setSelected(null)}>Ближайшие записи</button>}
     </div>
+  {readError&&<div className={styles.toolbar}><p role="alert" className={common.error}>{readError}</p>
+   <button type="button" className={common.button} onClick={()=>reloadPlan(n=>n+1)}>Повторить</button>
+  </div>}
+    {notice&&<p role="status">{notice}</p>}
     {data&&!readError&&(!entries.length?<p className={styles.empty}>{selected?'На этот день ничего не запланировано.':'Пока нет ближайших запланированных записей.'}</p>:
      <ul className={styles.entries}>{entries.map(entry=><li key={entry.id+':'+entry.occurrenceDate}>
       <div>

@@ -8,12 +8,12 @@
 .month h2::first-letter{text-transform:uppercase}
 .grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
 .weekday{text-align:center;color:var(--color-secondary-text);font-size:calc(12px * var(--text-scale,1));padding-bottom:5px}
-.day{min-width:0;min-height:44px;display:grid;align-content:center;justify-items:center;gap:1px;
+.day{min-width:0;min-height:44px;position:relative;display:grid;place-items:center;
  padding:3px 0;border:1px solid transparent;border-radius:8px;background:var(--color-background,var(--color-surface));color:inherit;
  font-variant-numeric:tabular-nums}
 .day:hover,.day[aria-pressed=true]{background:var(--color-soft);border-color:var(--color-primary)}
 .day[aria-current=date]{font-weight:700}
-.marks{display:flex;gap:1px;height:15px;justify-content:center}
+.marks{position:absolute;inset:auto 0 1px;display:flex;gap:1px;height:12px;justify-content:center}.marks svg{height:12px;width:12px}.grid{grid-template-rows:auto repeat(6,minmax(44px,auto))}.readStatus{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
 .marks span,.meta span,.legend span{display:inline-flex}
 .outflow{color:var(--color-danger,#b42339)}
 .inflow{color:var(--color-success,#187344)}

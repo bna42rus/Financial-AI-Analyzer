@@ -2,6 +2,8 @@ import {useState} from 'react';
 import {SelectField} from '../../web/src/SelectField';
 import {useAdminData,useAdminTime} from './admin-view';
 import {parseAnalyzerDiagnostics,diagnosticStatuses,diagnosticRoutes,diagnosticCauses} from './analyzer-diagnostics';
+import {ReferenceStatus} from './ReferenceStatus';
+import layout from './SourceDiagnostics.module.css';
 import shell from './ServerAdmin.module.css';
 import styles from '../../web/src/ServerAccess.module.css';
 
@@ -13,12 +15,13 @@ const ms=(n:number|null|undefined)=>n===null||n===undefined?'Нет замеро
 export function ServerAnalyzerDiagnostics({refresh}:{refresh:number}){
  const [days,setDays]=useState('7'),[errors,setErrors]=useState(false);
  return <section className={styles.card}>
-  <div className={shell.filters}>
+  <div className={layout.filters}>
    <SelectField aria-label="Период журнала Анализатора" value={days} onChange={event=>setDays(event.target.value)}>
     <option value="1">Последние сутки</option><option value="7">Последние 7 дней</option><option value="30">Последние 30 дней</option>
    </SelectField>
-   <label><input type="checkbox" checked={errors} onChange={event=>setErrors(event.target.checked)}/> Только ошибки и ограничения</label>
+   <label className={layout.check}><input type="checkbox" checked={errors} onChange={event=>setErrors(event.target.checked)}/> Только ошибки и ограничения</label>
   </div>
+  <ReferenceStatus refresh={refresh}/>
   <DiagnosticsJournal key={days+':'+errors+':'+refresh} days={days} errors={errors} refresh={refresh}/>
  </section>;
 }
@@ -34,7 +37,7 @@ function DiagnosticsJournal({days,errors,refresh}:{days:string;errors:boolean;re
   setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
  return <>
-  <div className={shell.filters}>
+  <div className={layout.filters}>
    <button className={styles.secondary} disabled={loading} onClick={reload}>Обновить журнал</button>
    <button className={styles.secondary} disabled={!journal} onClick={download}>Скачать журнал JSON</button>
   </div>
@@ -42,7 +45,13 @@ function DiagnosticsJournal({days,errors,refresh}:{days:string;errors:boolean;re
   {(error||invalid)&&<p role="alert" className={styles.error}>Журнал недоступен. {invalid?'Ответ не прошёл проверку формата.':error}</p>}
   {journal&&<>
    <p>Обновлено: {time.format(journal.generatedAt)}. Сводка запросов и расходов не зависит от фильтра ошибок.</p>
+   <dl className={layout.summary} aria-label="Главное за период">
+    <div><dt>Запросов за период</dt><dd>{journal.summary.requests}</dd></div>
+    <div><dt>Ошибок обработки</dt><dd>{journal.summary.errors}</dd></div>
+    <div><dt>Списано по квитанциям</dt><dd>{journal.monetary?rubles(journal.monetary.paid_atoms):'Нет полной сводки'}</dd></div>
+   </dl>
    <h3>Запросы из сохранённых диалогов</h3>
+   {journal.summary.requests===0?<p>За этот период сохранённых запросов нет. Скорость и качество по ним оценить нельзя.</p>:<>
    <dl className={shell.detailList}>
     <div><dt>Запросы</dt><dd>{journal.summary.requests}</dd></div>
     {journal.summary.pending!==undefined&&<div><dt>В обработке</dt><dd>{journal.summary.pending}, отправлено модели: {journal.summary.dispatching??0}</dd></div>}
@@ -56,7 +65,8 @@ function DiagnosticsJournal({days,errors,refresh}:{days:string;errors:boolean;re
     <div><dt>Среднее время обработки до сохранения</dt><dd>{ms(journal.summary.avg_server_ms)} ({journal.summary.timing_samples} замеров)</dd></div>
     {journal.summary.p50_server_ms!==undefined&&<div><dt>Медиана / p95</dt><dd>{ms(journal.summary.p50_server_ms)} / {ms(journal.summary.p95_server_ms)}</dd></div>}
    </dl>
-   {journal.routeCounts&&<><h3>Распределение маршрутов</h3><dl className={shell.detailList}>{Object.entries(journal.routeCounts).map(([route,n])=><div key={route}><dt>{diagnosticRoutes[route]}</dt><dd>{n}</dd></div>)}</dl></>}
+   {journal.routeCounts&&Object.keys(journal.routeCounts).length>0&&<><h3>Распределение маршрутов</h3><dl className={shell.detailList}>{Object.entries(journal.routeCounts).map(([route,n])=><div key={route}><dt>{diagnosticRoutes[route]}</dt><dd>{n}</dd></div>)}</dl></>}
+   </>}
    {journal.sampleLimited&&<p>Статистика запросов рассчитана по последним 5 000 запросам.</p>}
    <h3>Учёт расходов модели</h3>
    {journal.monetary?<><p>Все сохранённые квитанции новой версии Анализатора по дате отправки, включая удалённые диалоги. Не является счётом всего облачного проекта.</p>
@@ -75,7 +85,7 @@ function DiagnosticsJournal({days,errors,refresh}:{days:string;errors:boolean;re
    </>}
    <h3>Записи журнала</h3>
    {journal.omitted>0&&<p>В журнал вошли 250 записей. Ещё {journal.omitted} в выбранной выборке.</p>}
-   {journal.records.length===0&&<p>За выбранный период записей нет.</p>}
+   {journal.records.length===0&&<p>{errors?'За выбранный период нет записей с ошибками и ограничениями.':'За выбранный период записей нет.'}</p>}
    <div className={shell.records}>{journal.records.map((row,index)=><article key={index}>
     <strong>{diagnosticStatuses[row.status]}</strong>
     <p>{time.format(row.bucket)} · {row.calls} выз.{row.server_ms===null?'':' · '+ms(row.server_ms)} · {rubles(row.paid_atoms)}</p>

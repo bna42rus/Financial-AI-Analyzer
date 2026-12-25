@@ -1,6 +1,6 @@
 import {readAnalyzerBudgets} from './analyzer-budget-read.ts';
 import {prepareAssistantBatch} from './assistant-changes.ts';
-import {readFinancialSources} from './financial-sources.ts';
+import {readReference} from './reference-directory.ts';
 import {prepareAssistantChange} from './assistant-changes.ts';
 import { isDeepStrictEqual } from 'node:util';
 import type { Pool, PoolClient } from 'pg';
@@ -152,7 +152,7 @@ export async function executeAssistant(pool: Pool, userId: string, value: unknow
     try {
     await runAssistant(r, model, journal, {
       guard: expected => within(db => guard(db, expected)),
-      external:async(query,calendar)=>{await within(db=>guard(db));const result=await readFinancialSources(query,calendar.currentDate);await within(db=>guard(db));return result;},
+      external:async(query,calendar)=>{await within(db=>guard(db));const result=await readReference(pool,query,calendar.currentDate);await within(db=>guard(db));return result;},
       prepareChange: (change,sourceAnswerId) => within(async db => {await guard(db);return prepareAssistantChange(db,userId,id,change,sourceAnswerId);}),
       resultDependencies:result=>(result as Calculation).dependencyIds,
       budgets:request=>within(async db=>{await guard(db);return readAnalyzerBudgets(db,userId,request,r.now);}),

@@ -52,15 +52,22 @@ class UpdateTests(unittest.TestCase):
                 (['t',rows[0]['expectedFingerprint']+'\n'+'f'*64],False,2),
                 (['f'],False,1)
             ]:
-                sql=Mock(side_effect=response)
+                sql=Mock(side_effect=['t','t']+response)
                 with patch.object(m.m,'BASE',base), patch.object(m,'settings',return_value={'API_BASE_URL':origin}), patch.object(m.m,'run',side_effect=[str(release/'apps/api').encode(),b'{}']), patch.object(m.urllib.request,'urlopen',return_value=io.StringIO(json.dumps(healthy))), patch.object(m.m,'frontend_root',return_value=str(dist)), patch.object(m.m,'docker_database',return_value=('synthetic','postgres',sql)):
                     self.assertEqual(m.inspect_next_release(sha),expected)
-                self.assertEqual(sql.call_count,count)
+                self.assertEqual(sql.call_count,count+2)
                 if count==2:
-                    probe=sql.call_args_list[1].args[0]
+                    probe=sql.call_args_list[3].args[0]
                     self.assertTrue(probe.startswith('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;'))
                     self.assertTrue(probe.endswith('COMMIT;'))
                     for row in rows:self.assertIn('\n'.join(row['fingerprintSql']),probe)
+
+    def test_public_reference_schema_requires_tables_and_read_only_finance(self):
+        for answers,expected in [(['f'],False),(['t','f'],False),(['t','t'],True)]:
+            probe=Mock(side_effect=answers)
+            self.assertEqual(m.reference_schema_ready(probe),expected)
+            if len(answers)==2:
+                self.assertIn("NOT has_table_privilege('finance_api'",probe.call_args.args[0])
 
     def test_missing_source_contract_stops_before_installer_actions(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(m,'settings') as settings, patch.object(m.m,'run') as command:
@@ -262,7 +269,7 @@ class UpdateTests(unittest.TestCase):
             with patch.object(m.m,'BASE',base),patch.object(m,'settings',return_value={'API_BASE_URL':'https://test.cashneuro.ru'}),patch.object(m.m,'run',side_effect=run),patch.object(m.m,'frontend_root',return_value=str(release/'apps/web/dist')),patch.object(m.urllib.request,'urlopen',side_effect=lambda *a,**kw:io.BytesIO(json.dumps(health).encode())):
                 # Previous successful fixture explicitly models the now
                 # mandatory source catalogs too; no actual Docker call.
-                with patch.object(m.m,'docker_database',return_value=('synthetic','postgres',Mock())), patch.object(m.runpy,'run_path',return_value={'require_verified':Mock()}):
+                with patch.object(m.m,'docker_database',return_value=('synthetic','postgres',Mock(return_value='t'))), patch.object(m.runpy,'run_path',return_value={'require_verified':Mock()}):
                     self.assertTrue(m.inspect_next_release(sha))
                 health['analyzerNext']='off';self.assertFalse(m.inspect_next_release(sha))
                 health['analyzerNext']='all-staging'

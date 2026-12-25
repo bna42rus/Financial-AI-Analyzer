@@ -366,6 +366,18 @@ def activate_ai(dropin):
     return value.replace(b'ASSISTANT_ENABLED=0', b'ASSISTANT_ENABLED=1').rstrip() + b'\nEnvironment=ASSISTANT_ENABLED=1\nEnvironment=CLASSIFICATION_ENABLED=1\nEnvironment=AI_ENABLED=0\n'
 
 
+def reference_schema_ready(sql):
+    if sql("SELECT to_regclass('public_reference.snapshot') IS NOT NULL") != 't':
+        return False
+    return sql("""SELECT to_regclass('public_reference.refresh') IS NOT NULL
+              AND to_regclass('public_reference.backfill') IS NOT NULL
+              AND to_regprocedure('public_reference.request_history(text,date)') IS NOT NULL
+              AND has_table_privilege('finance_api','public_reference.snapshot','SELECT')
+              AND NOT has_table_privilege('finance_api','public_reference.snapshot','INSERT,UPDATE,DELETE')
+              AND has_table_privilege('control_api','public_reference.snapshot','INSERT')
+              AND has_table_privilege('control_api','public_reference.refresh','UPDATE')""") == 't'
+
+
 def inspect_next_release(sha):
     """Read-only, complete check before skipping an already installed release."""
     if not re.fullmatch('[a-f0-9]{40}', sha):
@@ -385,6 +397,8 @@ def inspect_next_release(sha):
             return False
         validate_manifest(json.loads((release / 'apps/web/dist/release.json').read_text()), sha, validate_origin(config['API_BASE_URL']))
         _, _, source_sql = m.docker_database()
+        if not reference_schema_ready(source_sql):
+            return False
         runpy.run_path(str(Path(__file__).with_name('statement-source-release.py')))['require_verified'](release, source_sql, m.InstallationError)
         return True
     except (OSError, ValueError, m.InstallationError):
@@ -652,6 +666,10 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
     ):
         if sql(probe) != 't':
             sql('BEGIN;\n' + (source / 'packages/database/migrations' / filename).read_text() + '\nCOMMIT;')
+    if sql("SELECT to_regclass('public_reference.snapshot') IS NOT NULL") != 't':
+        sql('BEGIN;\n' + (source / 'packages/database/migrations/0081_public_reference_directory.sql').read_text() + '\nCOMMIT;')
+    if not reference_schema_ready(sql):
+        raise m.InstallationError('PUBLIC_REFERENCE_SCHEMA_UNVERIFIED')
     ensure_native_execution_fence(source, sql)
     ensure_structured_preview_retirement(source, sql)
     # No issuer, credential, signature or data enrollment is installed here.

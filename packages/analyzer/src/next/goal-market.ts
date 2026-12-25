@@ -3,7 +3,7 @@ import {uniqueSourceFact,sourceEvidenceChronology} from '../financial-sources.ts
 import type {GoalDraft} from './goal-context.ts';
 import {mortgageMarketProduct} from './mortgage-program.ts';
 import {foldSource} from './source-literals.ts';
-import {isMilitary,selectFamilyRule,selectNISContribution,familyRuleUrl,nisContributionUrl,familyTierLabel,familyRuleMissing} from './goal-mortgage.ts';
+import {isMilitary,selectFamilyRule,selectNISContribution,familyRuleSource,nisOfficialSource,familyTierLabel,familyRuleMissing} from './goal-mortgage.ts';
 type MarketRequest=Extract<FinancialSourceRequest,{kind:'market_reference'}>;
 export type MarketRateSelection='mortgage'|'short'|'long'|'family_rule'|'nis';
 export type GoalMarketEvidence={product:MarketRequest['product'];selection:MarketRateSelection;ratePercent:string;label:string;url:string;publishedDate:string;period:string;retrievedAt:string;familyCapRubles?:string};
@@ -43,7 +43,7 @@ export function goalMarketEvidenceFresh(e:GoalMarketEvidence,date:string){
  if(!sourceEvidenceChronology(date,e.retrievedAt,e.publishedDate)||typeof e.publishedDate!=='string'||
     !/^\d{1,3}(?:\.\d{1,2})?$/u.test(e.ratePercent)||Number(e.ratePercent)>100)return false;
  const today=Date.parse(date),publication=Date.parse(e.publishedDate);
- if(e.selection==='family_rule')return e.product==='mortgage_family'&&e.url===familyRuleUrl&&e.publishedDate==='2026-09-24'&&e.period==='2026-10-01'&&date>=e.period&&today-publication<=100*86400000&&Number(e.ratePercent)>0&&Number(e.ratePercent)<=30&&typeof e.familyCapRubles==='string'&&/^[1-9]\d{0,10}\.\d{2}$/u.test(e.familyCapRubles);
+ if(e.selection==='family_rule')return e.product==='mortgage_family'&&familyRuleSource(e.url)&&e.publishedDate==='2026-09-24'&&e.period==='2026-10-01'&&date>=e.period&&today-publication<=100*86400000&&Number(e.ratePercent)>0&&Number(e.ratePercent)<=30&&typeof e.familyCapRubles==='string'&&/^[1-9]\d{0,10}\.\d{2}$/u.test(e.familyCapRubles);
  if(!['mortgage','short','long'].includes(e.selection)||!/^https:\/\/www\.cbr\.ru\/statistics\/bank_sector\/int_rat\/(?:0[1-9]|1[0-2])\d{2}\/$/u.test(e.url)||!/^20\d{2}-(?:0[1-9]|1[0-2])$/u.test(e.period))return false;
  if(e.selection==='mortgage'?e.product!=='mortgage_market':e.product!=='deposit')return false;
  if(e.label!==marketRateLabel(e.selection))return false;
@@ -71,7 +71,7 @@ export function expireGoalMarketEvidence(draft:GoalDraft,date:string){
    else clearGoalMarketSelection(draft,selection);
   }
  }
- if(s.nisSource&&(!isMilitary(s)||s.nisSource.year!==date.slice(0,4)||s.nisSource.url!==nisContributionUrl||s.nisSource.monthlyRubles!==s.nisMonthlyRubles||
+ if(s.nisSource&&(!isMilitary(s)||s.nisSource.year!==date.slice(0,4)||!nisOfficialSource(s.nisSource.url)||s.nisSource.monthlyRubles!==s.nisMonthlyRubles||
   !sourceEvidenceChronology(date,s.nisSource.retrievedAt)||!/^\d{1,9}\.\d{2}$/u.test(s.nisSource.monthlyRubles)||Number(s.nisSource.monthlyRubles)<=0))clearGoalMarketSelection(draft,'nis');
 }
 /** Only the server's dated, exact nominal rate fact may enter a calculation.

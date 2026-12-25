@@ -39,7 +39,8 @@ import {operationsDataset} from './operations.ts';
 import {readStatementCoverage} from './import-statement-coverage.ts';
 import {maxStatementCoverageDays} from '../../../packages/finance-core/src/statement-coverage.ts';
 import type {Query} from '../../../packages/analyzer/src/registry.ts';
-import {FinancialSourceError,readAnalyzerFinancialSources} from './financial-sources.ts';
+import {FinancialSourceError} from './financial-sources.ts';
+import {readReference} from './reference-directory.ts';
 import {PreparationError} from '../../../packages/analyzer/src/next/tasks.ts';
 import {asksToReviewSubscriptions} from '../../../packages/analyzer/src/next/source-intent.ts';
 
@@ -269,7 +270,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     budgets:({view,...request})=>within(db=>readAnalyzerBudgets(db,userId,request,calendar.now,view)),
     inspect:(inspection,sourceAnswerId)=>within(db=>inspectAnalyzerChange(db,userId,inspection,sourceAnswerId,{...calendar,currentDate:env.date},env.global.filter)),
     source:async (request)=>{
-     try{return await readAnalyzerFinancialSources(request,env.date);}
+     try{return await readReference(pool,request,env.date);}
      catch(error){if(error instanceof FinancialSourceError)throw new PreparationError(error.code);throw error;}
     },
     propose:(change,sourceAnswerId)=>within(async db=>{

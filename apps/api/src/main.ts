@@ -48,6 +48,15 @@ const server=applicationSource?await (await import('./analyzer-recognition-appli
 await server.app.listen(Number(process.env.PORT ?? (profile === 'control' ? 3001 : 3000)), '127.0.0.1');
 const classification=classificationEnabled&&(!assistantProvider?.readiness||assistantProvider.readiness.weak==='ready')?await import('./classification-store.ts'):undefined;
 let stopping=false;
+// This loop uses the control DB role, a static registry and no user/model credentials.
+const stopReferences=new AbortController();
+const referenceLoop=environment==='staging'&&profile==='control'?(async()=>{
+ const {refreshReferenceTick}=await import('./reference-directory.ts');
+ while(!stopping){
+  try{await refreshReferenceTick(pool);}catch{console.warn('REFERENCE_REFRESH_NOT_COMPLETED');}
+  if(!stopping)await setTimeout(10000,undefined,{signal:stopReferences.signal}).catch(()=>{});
+ }
+})():Promise.resolve();
 const classificationLoop=classification?(async()=>{while(!stopping){try{await classification!.runClassificationStage(pool,assistantProvider!);}catch{/* No financial or provider text in logs. */}if(!stopping)await setTimeout(1000);}})():Promise.resolve();
 const paymentSeal=accessPayments?envelope(key.bytes):undefined;
 const billingLoop=accessPayments&&paymentSeal?(async()=>{
@@ -64,4 +73,4 @@ const billingLoop=accessPayments&&paymentSeal?(async()=>{
   if(!stopping)await setTimeout(5000);
  }
 })():Promise.resolve();
-for (const signal of ['SIGINT','SIGTERM']) process.once(signal, async () => { try { stopping=true; await server.close(); await Promise.all([classificationLoop,billingLoop]); await pool.end(); await yandexAnalyzer?.pool.end(); } finally { key.destroy(); } });
+for (const signal of ['SIGINT','SIGTERM']) process.once(signal, async () => { try { stopping=true;stopReferences.abort(); await server.close(); await Promise.all([classificationLoop,billingLoop,referenceLoop]); await pool.end(); await yandexAnalyzer?.pool.end(); } finally { key.destroy(); } });

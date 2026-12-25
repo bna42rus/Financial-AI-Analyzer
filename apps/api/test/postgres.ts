@@ -107,6 +107,7 @@ async function initializeFixture(options:FixtureOptions,url:URL|undefined,connec
     await owner.query(await readFile(new URL('../../../packages/database/migrations/'+name+'.sql',import.meta.url),'utf8'));
   if(!options.beforePaymentPlanMigration&&!options.beforeSemanticOuterClaimMigration)await owner.query(await readFile(new URL('../../../packages/database/migrations/0078_analyzer_semantic_outer_claim.sql',import.meta.url),'utf8'));
   if(!options.beforePaymentPlanMigration&&!options.beforeSemanticOuterClaimMigration&&!options.beforeStructuredPreviewRetirementMigration)await owner.query(await readFile(new URL('../../../packages/database/migrations/0079_recognition_structured_preview_retirement.sql',import.meta.url),'utf8'));
+  await owner.query(await readFile(new URL('../../../packages/database/migrations/0081_public_reference_directory.sql',import.meta.url),'utf8'));
   const financePassword = randomBytes(32).toString('hex'), controlPassword = randomBytes(32).toString('hex');
   await owner.query(`ALTER ROLE finance_api LOGIN PASSWORD '${financePassword}'`);
   await owner.query(`ALTER ROLE control_api LOGIN PASSWORD '${controlPassword}'`);

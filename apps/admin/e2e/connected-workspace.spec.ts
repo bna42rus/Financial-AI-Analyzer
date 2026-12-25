@@ -59,7 +59,7 @@ test('Analyzer shows active dispatch and exports only the supplied safe diagnost
   const headers={'Access-Control-Allow-Origin':new URL(base).origin,'Access-Control-Allow-Credentials':'true',
    'Access-Control-Allow-Headers':'content-type','Access-Control-Allow-Methods':'GET,POST,OPTIONS'};
   if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers});
-  const json=path==='/control/analyzer-diagnostics'?projection:path==='/session'?{scope:'admin',name:'Тест'}:{timezone:'device'};
+  const json=path==='/control/analyzer-sources'?{version:'cashneuro-reference-status/1',sources:[]}:path==='/control/analyzer-diagnostics'?projection:path==='/session'?{scope:'admin',name:'Тест'}:{timezone:'device'};
   await route.fulfill({headers,json});
  });
  await page.goto(base+'#analyzer');
@@ -86,7 +86,7 @@ test('Analyzer diagnostics export strips private extra fields and separates reta
   const path=new URL(route.request().url()).pathname;
   const headers={'Access-Control-Allow-Origin':new URL(base).origin,'Access-Control-Allow-Credentials':'true','Access-Control-Allow-Headers':'content-type','Access-Control-Allow-Methods':'GET,POST,OPTIONS'};
   if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers});
-  const json=path==='/control/analyzer-diagnostics'?(malformed?{...projection,summary:{...projection.summary,paid_atoms:'not-an-integer'}}:{...projection,privateMarker,records:projection.records.map(r=>({...r,question:privateMarker,user_id:privateMarker})),monetary:{...projection.monetary,payload:privateMarker}}):path==='/session'?{scope:'admin',name:'Тест'}:{timezone:'device'};
+  const json=path==='/control/analyzer-sources'?{version:'cashneuro-reference-status/1',sources:[]}:path==='/control/analyzer-diagnostics'?(malformed?{...projection,summary:{...projection.summary,paid_atoms:'not-an-integer'}}:{...projection,privateMarker,records:projection.records.map(r=>({...r,question:privateMarker,user_id:privateMarker})),monetary:{...projection.monetary,payload:privateMarker}}):path==='/session'?{scope:'admin',name:'Тест'}:{timezone:'device'};
   await route.fulfill({headers,json});
  });
  await page.goto(base+'#analyzer');
@@ -101,4 +101,30 @@ test('Analyzer diagnostics export strips private extra fields and separates reta
  await expect(page.getByRole('button',{name:'Скачать журнал JSON'})).toBeDisabled();
  malformed=false;await page.getByRole('button',{name:'Обновить журнал'}).click();await expect(page.getByRole('button',{name:'Скачать журнал JSON'})).toBeEnabled();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+});
+
+test('Analyzer sources: grouped incident, readable values and responsive actions',async({page})=>{
+ let clicks=0;
+ const source={id:'mortgage_rural',title:'Сельская ипотека',status:'outage',expected:'values',quality:'values',stale:false,
+  incidentSince:'2026-12-24T11:00:00Z',recoveredAt:null,lastSnapshot:'2026-12-23T12:00:00Z',checkedAt:'2026-12-24T11:00:00Z',
+  attempts:[{role:'primary',url:'https://example.test/1',status:'failed',error:'HTTP_403'},{role:'reserve',url:'https://example.test/2',status:'failed',error:'TIMEOUT_OR_ABORT'}],
+  documents:[{code:null,title:'Официальная справка',url:'https://example.test/1',at:'2026-12-23T12:00:00Z',published:null,facts:[{label:'Диапазон',value:'0,1–3% годовых'}],notice:'Не ставка договора.'}]};
+ const diagnostic={version:'cashneuro-analyzer-diagnostics/1',generatedAt:'2026-12-25T07:00:00Z',sampleLimited:false,omitted:0,
+  summary:{requests:0,completed:0,limited:0,errors:0,calls:0,unknown:0,paid_atoms:'0',held_atoms:'0',timing_samples:0,avg_server_ms:null},records:[]};
+ await page.route(api+'/**',async route=>{
+  const path=new URL(route.request().url()).pathname;
+  const headers={'Access-Control-Allow-Origin':new URL(base).origin,'Access-Control-Allow-Credentials':'true','Access-Control-Allow-Headers':'content-type','Access-Control-Allow-Methods':'GET,POST,OPTIONS'};
+  if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers});
+  if(path==='/control/analyzer-sources/recheck'){expect(route.request().postDataJSON()).toEqual({id:'mortgage_rural'});clicks++;return route.fulfill({status:202,headers,json:{queued:true}});}
+  const json=path==='/control/analyzer-sources'?{version:'cashneuro-reference-status/1',sources:[source]}:path==='/control/analyzer-diagnostics'?diagnostic:path==='/session'?{scope:'admin',name:'Тест'}:{timezone:'device'};
+  return route.fulfill({headers,json});
+ });
+ await page.goto(base+'#analyzer');await expect(page.getByText('Требуют внимания: 1')).toBeVisible();
+ const a=await page.getByRole('button',{name:'Обновить журнал'}).boundingBox(),b=await page.getByRole('button',{name:'Скачать журнал JSON'}).boundingBox();
+ expect(a&&b&&Math.abs(a.height-b.height)<1).toBeTruthy();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+ const check=page.getByRole('checkbox',{name:'Только ошибки и ограничения'});await check.check();await expect(check).toBeChecked();
+ const cb=await check.boundingBox(),lab=await check.locator('..').boundingBox();expect(cb&&lab&&cb.width<30&&Math.abs(cb.y+cb.height/2-lab.y-lab.height/2)<2).toBeTruthy();
+ await page.getByText('Все источники (1)').click();await page.getByText('Сельская ипотека · Нужна проверка',{exact:true}).click();
+ await page.getByText('Данные, доступные анализатору').click();await expect(page.getByText('Диапазон: 0,1–3% годовых')).toBeVisible();
+ await page.getByRole('button',{name:'Проверить повторно'}).click();await expect(page.getByRole('button',{name:'Проверка в очереди'})).toBeDisabled();expect(clicks).toBe(1);
 });

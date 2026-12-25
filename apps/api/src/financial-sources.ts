@@ -1,3 +1,4 @@
+import {approvedReferencePages} from './reference-directory-spec.ts';
 import {X509Certificate} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {request as httpsRequest} from 'node:https';
@@ -15,7 +16,7 @@ const day=(s:string)=>{try{dateFact({precision:'day',date:s});}catch{error('FINA
 const iso=(s:string)=>{const m=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(s);return m?day(`${m[3]}-${m[2]}-${m[1]}`):day(s);};
 const decoded=(s:string)=>s.replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&quot;','"').replaceAll('&amp;','&');
 const visibleHtml=(s:string)=>s.replace(/<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>|<!--[\s\S]*?-->/giu,' ');
-const clean=(s:string)=>decoded(visibleHtml(s).replace(/<[^>]*>/gu,' ')).replace(/&nbsp;|&#160;|&#xA0;|&#8239;/giu,' ').replace(/&#37;|&#x25;/giu,'%').replace(/\s+/gu,' ').trim();
+export const clean=(s:string)=>decoded(visibleHtml(s).replace(/<[^>]*>/gu,' ')).replace(/&nbsp;|&#160;|&#xA0;|&#8239;/giu,' ').replace(/&#37;|&#x25;/giu,'%').replace(/\s+/gu,' ').trim();
 const publicCache=new PublicSourceCache<VerifiedSource|VerifiedSource[]>();
 const guidance={tax_deposits:{title:'ФНС: налогообложение доходов физических лиц',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/'},tax_deductions:{title:'ФНС: налоговые вычеты',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/nalog_vichet/'},deposit_insurance:{title:'АСВ: страхование вкладов',url:'https://www.asv.org.ru/insurance/'},credit_insurance:{title:'Банк России: страхование',url:'https://www.cbr.ru/insurance/'},investment_risks:{title:'Банк России: защита инвесторов',url:'https://www.cbr.ru/protection_rights/'}} as const;
 // Extra trust is never installed globally or forwarded to another origin.
@@ -122,8 +123,8 @@ export function decodePublicDocument(bytes:Uint8Array,contentType:string|null):s
  catch{return error('FINANCIAL_SOURCE_FORMAT_CHANGED');}
 }
 const programGuidanceUrls=new Set(['https://government.ru/news/52278/','https://xn--h1alcedd.xn--d1aqf.xn--p1ai/instructions/selskaya-ipoteka/','https://xn--2030-43dmm7ajlhyqa8bq7n.xn--p1ai/support-measures/programma-dalnevostocnaia-i-arkticeskaia-ipoteka','https://rosvoenipoteka.ru/kontakti_new/tipovie_voprosi_otveti/priobretenie_kvartiri/?fullsite=1']);
-async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={},format:'xml'|'html'='xml',maxBytes=512000){
- const u=new URL(url);if(u.protocol!=='https:'||!['www.cbr.ru','www.nalog.gov.ru','www.asv.org.ru','domrfbank.ru','www.rosvoenipoteka.ru','rosvoenipoteka.ru','xn--90aivcdt6dxbc.xn--p1ai'].includes(u.hostname)&&!bankOfferUrls.has(url)&&!bankTariffUrls.has(url)&&!programGuidanceUrls.has(url)||u.username||u.password)error('FINANCIAL_SOURCE_DENIED');
+export async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={},format:'xml'|'html'='xml',maxBytes=512000){
+ const u=new URL(url);if(u.protocol!=='https:'||!['www.cbr.ru','www.nalog.gov.ru','www.asv.org.ru','domrfbank.ru','www.rosvoenipoteka.ru','rosvoenipoteka.ru','xn--90aivcdt6dxbc.xn--p1ai'].includes(u.hostname)&&!bankOfferUrls.has(url)&&!bankTariffUrls.has(url)&&!programGuidanceUrls.has(url)&&!approvedReferencePages.has(url)||u.username||u.password)error('FINANCIAL_SOURCE_DENIED');
  const response=await fetcher(url,{...init,redirect:'error',signal:AbortSignal.timeout(8000),headers:{Accept:'application/xml,text/xml,text/html',...init.headers}});if(response.status!==200||response.url&&response.url!==url){void response.body?.cancel().catch(()=>{});error();}
  const reader=response.body?.getReader();if(!reader)error();const chunks:Uint8Array[]=[];let size=0;
  try{while(true){const v=await reader.read();if(v.done)break;size+=v.value.length;if(size>maxBytes)error('FINANCIAL_SOURCE_TOO_LARGE');chunks.push(v.value);}}finally{await reader.cancel();}
@@ -192,8 +193,8 @@ async function militaryReferences(product:keyof typeof militaryOffers,fetcher:ty
  }
  return sources;
 }
-async function nisContribution(date:string,fetcher:typeof fetch,retrievedAt:string):Promise<VerifiedSource>{
- const html=await bounded(fetcher,nisContributionUrl,{},'html',officialStatisticsByteLimit);
+export async function nisContribution(date:string,fetcher:typeof fetch,retrievedAt:string,url=nisContributionUrl):Promise<VerifiedSource>{
+ const html=await bounded(fetcher,url,{},'html',officialStatisticsByteLimit);
  const tables=[...html.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/giu)].map(m=>[...m[1]!.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/giu)].map(r=>[...r[1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/giu)].map(c=>clean(c[1]!).replace(/\u00a0|\u202f/gu,' '))));
  const selected=tables.filter(rows=>rows.some(r=>r.length===2&&r[0]==='Год'&&/^Сумма взноса,\s*руб\.?$/iu.test(r[1]!)));
  if(selected.length!==1||!/Размер ежегодного накопительного взноса/iu.test(clean(html)))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
@@ -204,7 +205,7 @@ async function nisContribution(date:string,fetcher:typeof fetch,retrievedAt:stri
  const minor=BigInt(value[1]!.replaceAll(' ',''))*100n+BigInt((value[2]??'').padEnd(2,'0'));
  if(minor<=0n||minor>1000000000n)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
  const monthly=(minor+6n)/12n;
- return {id:'s1',title:'Росвоенипотека: ежегодные накопительные взносы НИС',url:nisContributionUrl,retrievedAt,
+ return {id:'s1',title:'Росвоенипотека: ежегодные накопительные взносы НИС',url,retrievedAt,
  facts:[{label:'Год',value:year,unit:'text'},{label:'Ежегодный накопительный взнос НИС',value:money(minor),unit:'money',minor:minor.toString()},{label:'Условный месячный эквивалент (1/12 годового взноса)',value:money(monthly),unit:'money',minor:monthly.toString()}],
  notice:'Годовая сумма по опубликованной таблице, не остаток именного счёта. Месячный эквивалент рассчитан делением на 12 и не является гарантированным платежом по кредиту. Право на НИС, фактическое перечисление, накопления и условия займа не проверены. Дата обновления страницы не указана.'};
 }
@@ -212,10 +213,10 @@ const familyRuleUrl='https://xn--90aivcdt6dxbc.xn--p1ai/articles/news/v-programm
 const familyDurationUrl='https://www.cbr.ru/press/event/?id=32901';
 /** The dated public announcement is a rule reference, not an issuance-weighted
  * average or an offer. Reject missing rows and ambiguous geography. */
-async function familyReferences(date:string,fetcher:typeof fetch,retrievedAt:string,onPartial:()=>void):Promise<VerifiedSource[]>{
- const html=await bounded(fetcher,familyRuleUrl,{},'html'),text=clean(html).replace(/\u00a0|\u202f/gu,' ');
+export async function familyReferences(date:string,fetcher:typeof fetch,retrievedAt:string,onPartial:()=>void,url=familyRuleUrl):Promise<VerifiedSource[]>{
+ const html=await bounded(fetcher,url,{},'html'),text=clean(html).replace(/\u00a0|\u202f/gu,' ');
  const publication='2026-09-24',effective='2026-10-01';
- if(date<effective||!text.includes('24 сентября 2026')||!/новые договоры,\s*выданные с 1 октября 2026 года/iu.test(text))error('FINANCIAL_SOURCE_DATE_CHANGED');
+ if(date<effective||!/(?:24 сентября 2026|24\.09\.2026)/u.test(text)||!/новые договоры,\s*выданные с 1 октября 2026 года/iu.test(text))error('FINANCIAL_SOURCE_DATE_CHANGED');
  const region=/на всей территории Российской Федерации\s*\(за исключением четырех столичных регионов\)\s*будут действовать следующие условия:\s*([\s\S]*?)Для столичных регионов,\s*включая Москву,\s*Санкт-Петербург,\s*Московскую и Ленинградскую области,\s*устанавливаются такие условия:\s*([\s\S]*?)При этом ставка по льготному кредиту/iu.exec(text);
  if(!region)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
  const facts:VerifiedSource['facts']=[{label:'Дата начала применения к новым договорам',value:effective,unit:'text'},{label:'Условие шкалы ставок',value:'Хотя бы один ребёнок младше 7 лет на дату договора; приобретение жилья, не все специальные случаи.',unit:'text'}];
@@ -232,7 +233,7 @@ async function familyReferences(date:string,fetcher:typeof fetch,retrievedAt:str
  }
  if(!/ставка по льготному кредиту на строительство частного дома[\s\S]{0,250}останется 6%/iu.test(text)||!/максимальный срок субсидирования льготного ипотечного кредита\s*[–—-]\s*до 15 лет/iu.test(text))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
  facts.push({label:'Строительство частного дома по условиям программы',value:'6% годовых',unit:'percent'},{label:'Максимальный срок субсидирования',value:'15 лет',unit:'text'});
- const sources:VerifiedSource[]=[{id:'s1',title:'Объясняем.рф: опубликованные изменения семейной ипотеки',url:familyRuleUrl,retrievedAt,publishedDate:publication,facts,notice:'Датированная публикация о правилах с 01.10.2026, не средневзвешенная ставка, не подтверждение действующих на дату обращения условий или права на льготу. Не охватывает все особые категории, исключения и банковские требования; применимость нужно проверить отдельно.'}];
+ const sources:VerifiedSource[]=[{id:'s1',title:(url===familyRuleUrl?'Объясняем.рф':'Минфин России')+': опубликованные изменения семейной ипотеки',url,retrievedAt,publishedDate:publication,facts,notice:'Датированная публикация о правилах с 01.10.2026, не средневзвешенная ставка, не подтверждение действующих на дату обращения условий или права на льготу. Не охватывает все особые категории, исключения и банковские требования; применимость нужно проверить отдельно.'}];
  // The supplementary announcement did not yet exist on these historical
  // dates. Do not fetch it or mark the dated primary observation as a failure.
  if(date<'2026-10-09'){
@@ -247,7 +248,7 @@ async function familyReferences(date:string,fetcher:typeof fetch,retrievedAt:str
  }catch{onPartial();sources[0]!.notice+=' Дополнительное разъяснение Банка России не удалось подтвердить.';}
  return sources;
 }
-async function marketReference(request:Extract<FinancialSourceRequest,{kind:'market_reference'}>,date:string,fetcher:typeof fetch,retrievedAt:string,onPartial:()=>void):Promise<VerifiedSource|VerifiedSource[]>{
+export async function marketReference(request:Extract<FinancialSourceRequest,{kind:'market_reference'}>,date:string,fetcher:typeof fetch,retrievedAt:string,onPartial:()=>void,forcedPeriod?:{slug:string;year:number;month:number;end:string}):Promise<VerifiedSource|VerifiedSource[]>{
  if(request.product==='nis_contribution')return nisContribution(date,fetcher,retrievedAt);
  if(request.product==='mortgage_family')return familyReferences(date,fetcher,retrievedAt,onPartial);
  if(request.product==='mortgage_military'||request.product==='mortgage_military_family')return militaryReferences(request.product,fetcher,retrievedAt,onPartial);
@@ -267,11 +268,14 @@ async function marketReference(request:Extract<FinancialSourceRequest,{kind:'mar
   if(!title)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
   return {id:'s1',title:program.title,url:program.url,retrievedAt,facts:[{label:'Проверенная страница источника',value:title.slice(0,240),unit:'text'}],notice:'Средневзвешенная номинальная ставка по выбранной программе пока не подтверждена сопоставимыми данными и весами выдачи. Числовой ориентир не подставлен; рыночная ставка не является заменой. Страница источника не подтверждает индивидуальное право, доступность кредита или ставку договора.'};
  }
+ const latest=forcedPeriod??await (async()=>{
  const index=await marketDocument(fetcher,marketIndex);
  // A finite path pattern on an already pinned origin; no arbitrary links.
  const candidates=[...index.matchAll(/href\s*=\s*["'](?:https:\/\/www\.cbr\.ru)?\/statistics\/bank_sector\/int_rat\/((?:0[1-9]|1[0-2])\d{2})\/?["']/giu)].map(m=>m[1]!).map(slug=>({slug,year:2000+Number(slug.slice(2)),month:Number(slug.slice(0,2))})).map(v=>({...v,end:monthEnd(v.year,v.month)})).filter(v=>v.end<=date).sort((a,b)=>b.end.localeCompare(a.end));
  const latest=candidates[0];if(!latest)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
- if(Date.parse(date)-Date.parse(latest.end)>100*86400000)error('FINANCIAL_SOURCE_STALE');
+ return latest;
+ })();
+ if(latest.end>date||Date.parse(date)-Date.parse(latest.end)>100*86400000)error('FINANCIAL_SOURCE_STALE');
  const url=marketIndex+latest.slug+'/',html=await marketDocument(fetcher,url),text=clean(html).replace(/\u00a0|\u202f/gu,' ');
  const dates=[...new Set([...text.matchAll(/Дата последнего обновления:\s*(\d{2}\.\d{2}\.\d{4})/giu)].map(m=>iso(m[1]!)))];
  if(dates.length!==1)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
@@ -415,6 +419,9 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
    return {id:'s1',title:'Ключевая ставка Банка России',url:'https://www.cbr.ru/hd_base/KeyRate/',retrievedAt,publishedDate:row.date,facts:[{label:'Ключевая ставка',value:row.rate.replace('.',',')+'% годовых',unit:'percent' as const}],notice:'Показана последняя опубликованная запись не позднее запрошенной даты. Это не ставка вашего кредитного договора.'};
  });
  let sources:VerifiedSource[];try{const result=structuredClone(await promise);sources=Array.isArray(result)?result:[result];}catch(failure){if(failure instanceof FinancialSourceError)throw failure;throw new FinancialSourceError('FINANCIAL_SOURCE_UNAVAILABLE');}
+ return attachCurrencyAmount(request,sources);
+}
+export function attachCurrencyAmount(request:FinancialSourceRequest,sources:VerifiedSource[]):FinancialSourcesResult{
  if(request.kind==='currency'&&request.amount!==undefined){const source=sources[0]!;const value=source.facts[2]!.value.replace(',','.'),[whole,fraction='']=value.split('.'),scale=10n**BigInt(fraction.length),rate=BigInt(whole!+fraction),nominal=BigInt(source.facts[1]!.value),[a,b='']=request.amount.replace(',','.').split('.'),amount=BigInt(a!)*100n+BigInt(b.padEnd(2,'0')),den=scale*nominal,minor=(amount*rate+den/2n)/den;source.facts.push({label:request.amount+' '+request.currency+' по официальному курсу',value:money(minor),unit:'money',minor:minor.toString()});}
  return {version:'cashneuro-financial-sources/1',request,sources};
 }

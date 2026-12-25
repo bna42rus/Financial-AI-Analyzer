@@ -8,6 +8,10 @@ import {uniqueSourceFact,sourceEvidenceChronology} from '../financial-sources.ts
 import {foldSource} from './source-literals.ts';
 export const familyRuleUrl='https://xn--90aivcdt6dxbc.xn--p1ai/articles/news/v-programmu-semeynaya-ipoteka-vneseny-izmeneniya/';
 export const nisContributionUrl='https://rosvoenipoteka.ru/rp/lichnaya_informaciya/ejegodnie_vznosi';
+export const familyRuleReserve='https://minfin.gov.ru/ru/press-center/?id_4=40636-utverzhdeny_izmeneniya_v_programmu_semeinaya_ipoteka';
+export const nisReserve='https://www.rosvoenipoteka.ru/rp/lichnaya_informaciya/ejegodnie_vznosi';
+export const familyRuleSource=(url:string)=>url===familyRuleUrl||url===familyRuleReserve;
+export const nisOfficialSource=(url:string)=>url===nisContributionUrl||url===nisReserve;
 export type FamilyProfile={children?:number;youngAtContract?:boolean;region?:'capital'|'other';housing?:'primary'|'construction'|'other';ordinary?:true};
 export type NISEvidence={year:string;monthlyRubles:string;url:string;retrievedAt:string};
 const minor=(value:string)=>BigInt(calculatorRublesMinor(value));
@@ -59,7 +63,7 @@ export function familyTierLabel(p:FamilyProfile|undefined){
 }
 export function selectFamilyRule(draft:GoalDraft,result:FinancialSourcesResult,date:string){
  if(familyRuleMissing(draft)||result.request.kind!=='market_reference'||result.request.product!=='mortgage_family'||result.version!=='cashneuro-financial-sources/1')return null;
- const matches=result.sources.filter(s=>s.url===familyRuleUrl);
+ const matches=result.sources.filter(s=>familyRuleSource(s.url));
  if(matches.length!==1||matches[0]!.publishedDate!=='2026-09-24')return null;
  const source=matches[0]!,effective='2026-10-01',age=Date.parse(date)-Date.parse(source.publishedDate!);
  if(!sourceEvidenceChronology(date,source.retrievedAt,source.publishedDate)||date<effective||age>100*86400000)return null;
@@ -75,7 +79,7 @@ export function selectFamilyRule(draft:GoalDraft,result:FinancialSourcesResult,d
 export function selectNISContribution(result:FinancialSourcesResult,date:string):NISEvidence|null{
  if(result.version!=='cashneuro-financial-sources/1'||result.request.kind!=='market_reference'||result.request.product!=='nis_contribution'||result.sources.length!==1)return null;
  const s=result.sources[0]!,year=date.slice(0,4);
- if(s.url!==nisContributionUrl||!sourceEvidenceChronology(date,s.retrievedAt,s.publishedDate))return null;
+ if(!nisOfficialSource(s.url)||!sourceEvidenceChronology(date,s.retrievedAt,s.publishedDate))return null;
  const match=(label:string,unit:'text'|'money')=>uniqueSourceFact(s,label,unit);
  if(match('Год','text')?.value!==year)return null;
  const annual=match('Ежегодный накопительный взнос НИС','money')?.minor,monthly=match('Условный месячный эквивалент (1/12 годового взноса)','money')?.minor;
