@@ -7,6 +7,19 @@ s=importlib.util.spec_from_file_location('diagnostic',Path(__file__).with_name('
 m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
 
 class DiagnosticTests(unittest.TestCase):
+    def test_explicit_run_is_exactly_one_case_with_owner_ceiling(self):
+        quote=2225201920
+        self.assertEqual(m.command_cap('2.23',m.SCENARIO,quote),2230000000)
+        self.assertEqual(m.command_cap('2,22520192',m.SCENARIO,quote),quote)
+        for amt,case in [(None,m.SCENARIO),('2.23',None),('2.23','all'),('2.22',m.SCENARIO),('11',m.SCENARIO),('NaN',m.SCENARIO),('2e1',m.SCENARIO)]:
+            with self.assertRaises(ValueError):m.command_cap(amt,case,quote)
+    def test_installed_or_root_owned_compatible_path_only(self):
+        release=m.ROOT/'fd562c45c8b79b442a037a597459ac73507e982a'
+        with patch.object(m,'safe'):
+            m.verify_operator_location(release/'scripts/staging-ledger-diagnostic.py',release)
+            for name in ['/tmp/runner.py','/run/unrelated/runner.py','/run/cashneuro-smoke.aabbccdd/other.py']:
+                with self.assertRaises(ValueError):m.verify_operator_location(Path(name),release)
+            with self.assertRaises(ValueError):m.verify_operator_location(Path('/run/cashneuro-smoke.aabbccdd/runner.py'),m.ROOT/('a'*40))
     def test_isolated_upper_bound_not_monthly_limit(self):
         params={'realm':'staging/finance','monthly':{'version':'cashneuro-staging-monthly/3','limitRub':None},
                 'cost':{'price':{'currency':'RUB','inputRubPerMillion':'15.86','outputRubPerMillion':'61'}}}

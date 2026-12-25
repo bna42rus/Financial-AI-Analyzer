@@ -149,14 +149,40 @@ def assertions(sess,response,labels,summary):
     return checks
 
 
+def command_cap(max_rub, confirmation, quote):
+    # No unbounded/default opt-in; explicit scenario plus amount, or the interactive path.
+    require(confirmation==SCENARIO and isinstance(max_rub,str),'EXPLICIT_CASE_AND_BUDGET_REQUIRED')
+    amount=max_rub.strip().replace(',','.')
+    require(re.fullmatch(r'(?:0|[1-9]\d?)(?:\.\d{1,9})?',amount),'OWNER_BUDGET_REQUIRED')
+    cap=int(Decimal(amount)*10**9)
+    require(quote<=cap<=10*10**9,'OWNER_BUDGET_INSUFFICIENT_OR_OVER_10')
+    return cap
+
+
+def verify_operator_location(file,release):
+    installed=release/'scripts/staging-ledger-diagnostic.py'
+    safe(file)
+    if file==installed:return
+    # Script-only delivery for the deployed, unmodified fd562c4 server. The
+    # operator command verifies the new runner bytes inside a fresh root-only /run dir.
+    require(release.name=='fd562c45c8b79b442a037a597459ac73507e982a' and
+            file.name=='runner.py' and file.parent.parent==Path('/run') and
+            re.fullmatch(r'cashneuro-smoke\.[A-Za-z0-9]{8}',file.parent.name),'INSTALLED_SCRIPT_REQUIRED')
+    safe(file.parent,True,True)
+    safe(installed)
+    require(hashlib.sha256(installed.read_bytes()).hexdigest()=='ce256659f6850058ceb1e27821fa8935a4800327cde13542fdc6370d130ff7e0','DEPLOYED_RUNNER_CHANGED')
+
+
 def execute():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('sha')
     g=parser.add_mutually_exclusive_group(required=True);g.add_argument('--run',action='store_true');g.add_argument('--quote',action='store_true');g.add_argument('--report',action='store_true')
+    parser.add_argument('--max-rub');parser.add_argument('--confirm-run',choices=[SCENARIO])
     arg=parser.parse_args();sha=arg.sha
+    by_command=arg.max_rub is not None or arg.confirm_run is not None
+    require(not by_command or arg.run and arg.max_rub is not None and arg.confirm_run==SCENARIO,'EXPLICIT_CASE_AND_BUDGET_REQUIRED')
     require(os.geteuid()==0 and re.fullmatch('[a-f0-9]{40}',sha),'ROOT_AND_SHA_REQUIRED')
     release=ROOT/sha
-    require(Path(__file__).absolute()==release/'scripts/staging-ledger-diagnostic.py','INSTALLED_SCRIPT_REQUIRED')
-    safe(Path(__file__));active(sha);os.umask(0o077)
+    verify_operator_location(Path(__file__).absolute(),release);active(sha);os.umask(0o077)
     conf=Path('/etc/cashneuro/ai/assistant-staging.json');safe(conf,private=True)
     require(conf.stat().st_size<=65536,'INVALID_CONFIGURATION')
     settings=json.loads(conf.read_bytes());quote=rate_quote(settings);quoteRub=str(Decimal(quote)/10**9)
@@ -178,10 +204,12 @@ def execute():
         require(not arg.report,'NO_PRIOR_DIAGNOSTIC_RUN')
         require(sys.stdin.isatty(),'INTERACTIVE_OWNER_REQUIRED')
         print('Один диагностический запрос на синтетических данных. Платная отправка возможна только после подтверждения. Код не меняет обычную политику. Для нового релиза при необходимости продлевается только ранее проверенный синтетический снимок, без создания данных.',flush=True)
-        amount=input('Введите свой максимальный расход в рублях для этого ОДНОГО запроса (пусто — отменить): ').strip().replace(',','.')
-        require(re.fullmatch(r'(?:0|[1-9]\d?)(?:\.\d{1,9})?',amount),'OWNER_BUDGET_REQUIRED')
-        cap=int(Decimal(amount)*10**9);require(quote<=cap<=10*10**9,'OWNER_BUDGET_INSUFFICIENT_OR_OVER_10')
-        require(input('Подтвердите 1 запрос с серверным потолком '+quoteRub+' ₽: введите ЗАПУСК: ').strip()=='ЗАПУСК','NOT_APPROVED')
+        if by_command:
+            cap=command_cap(arg.max_rub,arg.confirm_run,quote)
+        else:
+            amount=input('Введите свой максимальный расход в рублях для этого ОДНОГО запроса (пусто — отменить): ')
+            cap=command_cap(amount,SCENARIO,quote)
+            require(input('Подтвердите 1 запрос с серверным потолком '+quoteRub+' ₽: введите ЗАПУСК: ').strip()=='ЗАПУСК','NOT_APPROVED')
         # Never seed, reseal a changed dataset or use a legacy pending seed.
         provision=release/'scripts/provision-analyzer-standard-staging.py';safe(provision)
         cmd=['/usr/bin/python3','-I',str(provision),'--sha',sha,'--dataset','standard_ledger','--account-stdin']
