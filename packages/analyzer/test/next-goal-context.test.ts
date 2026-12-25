@@ -79,3 +79,13 @@ test('explicit saving deadline correction with a preposition retains all other b
  }
  assert.throws(()=>mergeGoal({purpose:null,edits:[]},'Исправь срок накопления на 36 месяцев или 48',short),/TASK_GOAL_ROLE_EVIDENCE/);
 });
+
+test('short source-grounded goals bind price, duration or contribution, never hypothetical income',async()=>{
+ const {simpleGoalOpening,goalPlan,goalLocalEdits,mergeGoal}=await import('../src/next/goal-context.ts');
+ const q='Хочу накопить на образование стоимостью 300 тысяч';const opening=simpleGoalOpening(q);assert.ok(opening);
+ let draft=mergeGoal(opening,q);
+ const respond=(s:string)=>{const p=goalPlan(draft);assert.ok('missing'in p);draft.questionFields=p.missing;const edits=goalLocalEdits(s,draft);assert.ok(edits);draft=mergeGoal(edits,s,draft);};
+ respond('20 тысяч в месяц');respond('уже накоплено 100 тыс');
+ const p=goalPlan(draft);assert.ok('execution'in p);assert.deepEqual(p.execution.input,{kind:'goal_term',targetRubles:'300000.00',initialRubles:'100000.00',annualRatePercent:'0',monthlyAdditionRubles:'20000.00'});assert.equal(p.execution.monthlyAvailableMinor,null);assert.equal(draft.values.monthlyIncomeRubles,undefined);
+ for(const q of ['Как накопить на квартиру или дом за 3 месяца','Как накопить на квартиру без кредита за 3 месяца','Как накопить на квартиру за 3 месяца и взять кредит на 20 лет','Как накопить на квартиру за 0 месяцев','Как накопить на квартиру под 10%'])assert.equal(simpleGoalOpening(q),null);
+});

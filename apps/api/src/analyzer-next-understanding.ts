@@ -320,7 +320,8 @@ export function weakUnderstandingCall(input:ProviderInput,stored:CallReceipt|und
   prior=compact?compactUnderstandingCall(expanded):expanded;
  }else prior=priorWeakUnderstandingCall(input,undefined,compact);
  const next=composePrompt(prior,input,locked,resume,candidates);
- return !stored||nextCallFingerprint(next)===stored.fingerprint?next:priorWeakUnderstandingCall(input,stored,compact,entityRoles);
+ if(!stored||nextCallFingerprint(next)===stored.fingerprint)return next;
+ const old=composePrompt(prior,input,locked,resume,candidates,true);return nextCallFingerprint(old)===stored.fingerprint?old:priorWeakUnderstandingCall(input,stored,compact,entityRoles);
 }
 
 /** R11 prior contract, retained verbatim for historical fingerprints. */

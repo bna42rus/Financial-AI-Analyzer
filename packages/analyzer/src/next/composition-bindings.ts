@@ -170,7 +170,8 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
   }
   report={index,label:d.label,answer:{registryVersion,mode:'deterministic',text:'',query,result:result.result}};
  }else if(section.kind==='goal'&&result.kind==='goal'){
-  if(binding.fact==='goal_monthly_capacity')return {ref:prefix+binding.fact,label:d.label,unit:'money',value:result.execution.monthlyAvailableMinor,display:factDisplay(result.execution.monthlyAvailableMinor,'money'),flow:true,flowRole:'monthly_rate',periodMonths:1};
+  if(binding.fact==='goal_monthly_capacity'&&result.execution.monthlyAvailableMinor===null)return unavailable();
+  if(binding.fact==='goal_monthly_capacity'&&result.execution.monthlyAvailableMinor!==null)return {ref:prefix+binding.fact,label:d.label,unit:'money',value:result.execution.monthlyAvailableMinor,display:factDisplay(result.execution.monthlyAvailableMinor,'money'),flow:true,flowRole:'monthly_rate',periodMonths:1};
   report={index,label:d.label,calculation:result.result};
   evidence=result.facts.flatMap(fact=>fact.monthlyFlowEvidence??[]);
  }else if(result.kind==='public_bank_scenario'){

@@ -506,6 +506,18 @@ function explicitMetric(phrase:string){
  return metric?{metric,tail:subject.slice(form.length).trim(),statistic}:null;
 }
 
+/** Correct ONLY a presentation noun after the surrounding report grammar
+ * is established. One repeated letter, omission (except the initial г), or
+ * adjacent transposition; no fuzzy dates, metrics, entities or negatives. */
+function chartWord(word:string,target:string){
+ if(word===target)return true;
+ if(word[0]!==target[0]||word.length<target.length-1||word.length>target.length+1)return false;
+ for(let i=1;i<target.length;i++){
+  if(word===target.slice(0,i)+target.slice(i+1)||word===target.slice(0,i)+target[i]+target.slice(i))return true;
+  if(i+1<target.length&&word===target.slice(0,i)+target[i+1]+target[i]+target.slice(i+2))return true;
+ }
+ return false;
+}
 function grouping(phrase:string|undefined):Pick<Parameters,'grouping'|'options'>{
  const resolved=phrase?resolveLexeme('grouping',phrase):null;
  const unit=phrase?granularity[phrase as keyof typeof granularity]:undefined;
@@ -560,17 +572,22 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
   return read({...empty,metric:followUp?null:matched[1]==='доходы'?'income':'expenses',grouping:followUp?null:'none',comparison:'custom',
    conditions:[setPeriod(matched[2]!)],options:{comparisonPeriod:matchedMonthPeriods(env.date).base}},followUp?continuation:newReport);
  }
- const chart=/^(?:покажи|построй) (?:(линейный|столбчатый) график (расходов|доходов) (.+)|(расходы|доходы) (.+?) (линейным|столбчатым) графиком)$/u.exec(phrase);
+ // The chart *family* is presentation; it is not a missing financial operand.
+ // Validate the complete metric + grouping + period exactly as for an explicit chart.
+ const front=/^(?:(?:покажи|построй|выведи|нарисуй) )?(?:(линейный|столбчатый) )?([а-я]+) (расходов|доходов|трат) (.+)$/u.exec(phrase);
+ const back=/^(?:покажи|выведи|построй) (расходы|доходы|траты) (.+?) (?:(линейным|столбчатым) )?([а-я]+)$/u.exec(phrase);
+ const chart=front&&chartWord(front[2]!,'график')?{shape:front[1],metric:front[3]!,clause:front[4]!}:
+  back&&chartWord(back[4]!,'графиком')?{shape:back[3],metric:back[1]!,clause:back[2]!}:null;
  if(chart){
-  const clause=chart[3]??chart[5]!;
-  const groupFirst=new RegExp('^('+groupingPhrase+') (.+)$','u').exec(clause);
+  const clause=chart.clause;
+  const groupFirst=new RegExp('^('+groupingPhrase+'),? (.+)$','u').exec(clause);
   const groupLast=groupingTail.exec(clause);
   const display=grouping(groupFirst?.[1]??groupLast?.[1]);
-  const period=groupFirst?.[2]??(groupLast?clause.slice(0,groupLast.index):clause);
+  const period=groupFirst?.[2]??(groupLast?clause.slice(0,groupLast.index).replace(/,$/u,''):clause);
   if(display.grouping&&isExactPeriodLiteral(period,env.date)){
-   const family=(chart[1]??chart[6]!).startsWith('линей')?'line':'bar';
+   const family=chart.shape?(chart.shape.startsWith('линей')?'line':'bar'):(display.grouping==='time'?'line':'bar');
    if(family!=='line'||display.grouping==='time'){
-    const intent=baseRead((chart[2]??chart[4]!).startsWith('доход')?'income':'expenses',[setPeriod(period)],{...display.options,chart:family},display.grouping);
+    const intent=baseRead(chart.metric.startsWith('доход')?'income':'expenses',[setPeriod(period)],{...display.options,chart:family},display.grouping);
     return {...intent,presentation:{format:'chart',detail:'normal'}};
    }
   }

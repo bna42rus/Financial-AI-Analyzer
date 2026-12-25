@@ -73,3 +73,15 @@ test('local certificate compares all source operands and candidate hints never d
  const other=mentionedLedgerNames({...e,question:'Сравни продукты по Т-Банку с прошлым месяцем и посчитай 15 процентов.'},x);
  assert.ok(other.some(r=>r.field==='bank'&&r.label==='Т-Банк'));assert.ok(!JSON.stringify(other).includes('Лавка'));assert.ok(!JSON.stringify(other).includes(catalog.categories[0]!.id));
 });
+test('future goal, payment term and historical period mean different things; old saved clarification can accept a duration',async()=>{
+ const {gapText}=await import('../src/analyzer-prompt-policy.ts');
+ const q='как мне накопить на квартиру стоимость 2млн?',g={field:'period' as const,quote:null,known:[]};
+ assert.match(gapText(g,q),/сроку хотите накопить/);assert.doesNotMatch(gapText({...g,field:'amount'},q),/границ|знак/);
+ assert.equal(resolveGap(g,q,'3 месяца',env.date),'как мне накопить на квартиру стоимость 2млн за 3 месяца');
+ assert.equal(resolveGap(g,q,'октябрь 2026',env.date),null);
+ assert.equal(resolveGap(g,'Покажи расходы за тот период.','октябрь 2026',env.date),'Покажи расходы за октябрь 2026.');
+ assert.equal(resolveGap({...g,field:'amount'},'как мне накопить на квартиру за 3 месяца','900 тысяч',env.date),'как мне накопить на квартиру за 3 месяца целевая сумма: 900 тысяч');
+ assert.match(gapText(g,'Рассчитай кредит под 10%'),/срок берёте кредит/);
+ assert.match(gapText(g,'Хочу положить деньги на вклад'),/срок планируете вклад/);
+ assert.match(gapText({...g,field:'amount'},'Посчитай покупки дороже какого-то порога'),/суммы покупок/);
+});

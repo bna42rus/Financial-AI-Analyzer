@@ -1,3 +1,4 @@
+import {requiredFinancialMetric} from '../../../packages/analyzer/src/financial-metrics.ts';
 import {reserveCost} from '../src/analyzer-cost.ts';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -495,6 +496,7 @@ test('program next-period budget is distinguishable from current actual and repo
 });
 
 test('single diagnostic: genuine staging HTTP and PostgreSQL charge, exact owner/question/cap, no formal credential or unbounded fallback',async t=>{
+ let lifecycleGrant:Record<string,unknown>|null=null;
  const {default:fs}=await import('node:fs/promises'),{syncBuiltinESMExports}=await import('node:module');
  const {prepareStandardAcceptance}=await import('../src/analyzer-acceptance-provision.ts');
  const {inspectAcceptanceSeal,acceptanceSealPathFor}=await import('../src/analyzer-acceptance-seal.ts');
@@ -519,7 +521,7 @@ test('single diagnostic: genuine staging HTTP and PostgreSQL charge, exact owner
   const realOpen=fs.open.bind(fs),realStat=fs.lstat.bind(fs);
   t.mock.method(fs,'open',async(p:any,...args:any[])=>{
    if(typeof p==='string'&&(p.startsWith('/etc/cashneuro-analyzer-acceptance/')||p.startsWith(diagnosticDirectory+'/'))){
-    const value=p===path?grant:p===sealPath?seal:null;
+    const value=p===path?(lifecycleGrant??grant):p===sealPath?seal:null;
     if(!value)throw Object.assign(Error('no test file'),{code:'ENOENT'});const raw=Buffer.from(JSON.stringify(value));
     return {readFile:async(enc?:string)=>enc?raw.toString():raw,close:async()=>{},stat:async()=>({uid:0,nlink:1,mode:0o100644,size:raw.length,isFile:()=>true})};
    }return (realOpen as any)(p,...args);
@@ -636,6 +638,68 @@ test('single diagnostic: genuine staging HTTP and PostgreSQL charge, exact owner
   const notSelected=await diagnostic('да',undefined,typo.ch);assert.equal(notSelected.used,0);assert.equal(notSelected.v.answer.notice?.code,'TASK_ENTITY_CHOICE_REQUIRED');assert.equal(notSelected.v.answer.query,undefined);
   const picked=await diagnostic(offered.reply,undefined,typo.ch);assert.equal(picked.used,0);assert.equal(picked.v.result.status,'completed',JSON.stringify(picked.v));assert.equal(picked.v.answer.query.filter.categoryIds.length,1);assert.equal(picked.v.answer.query.filter.from,'2026-10-01');
   const replay=await diagnostic(offered.reply,undefined,typo.ch);assert.equal(replay.used,0);assert.equal(replay.v.answer.notice?.code,'TASK_ENTITY_CHOICE_STALE');
+  for(const [text,shape] of [
+   ['Покажи график расходов по неделям за октябрь 2026','line'],
+   ['График расходов за октябрь 2026, по неделям.','line'],
+   ['Построй графки трат по неделям, за октябрь 2026!','line'],
+   ['Покажи расходы по неделям за октябрь 2026 столбчатым графиком','bar'],
+   ['Покажи линейный график расходов по неделям за октябрь 2026','line'],
+   ['Покажи график расходов по категориям за октябрь 2026','bar'],
+  ] as const){
+   await pg.owner.query('TRUNCATE identity.rate_limit'); // independent synthetic scenario
+   const x=await diagnostic(text);assert.equal(x.used,0,text);assert.equal(x.v.result.status,'completed',JSON.stringify(x.v));
+   assert.equal(x.v.answer.presentation.format,'chart');assert.equal(x.v.answer.result.chart,shape);assert.equal(x.v.answer.analysis.value,'610000');
+   assert.equal(x.v.answer.query.filter.from,'2026-10-01');assert.equal(x.v.answer.query.filter.through,'2026-10-31');
+   if(!text.includes('категориям')){assert.equal(x.v.answer.query.options.granularity,'week');assert.deepEqual(x.v.answer.result.points.map((p:any)=>p.values.expenses),['240000','320000','0','50000','0']);}
+  }
+  // Ordinary goal inputs are not historical periods or purchase-price cutoffs.
+  const goal1=await diagnostic('как мне накопить на квартиру за 3 месяца');
+  assert.equal(goal1.used,0);assert.equal(goal1.v.result.status,'waiting',JSON.stringify(goal1.v));assert.match(goal1.v.answer.text,/всю стоимость жилья или только первоначальный взнос/);assert.match(goal1.v.answer.text,/3 мес/);
+  const target1=await diagnostic('900 000 рублей',undefined,goal1.ch);assert.equal(target1.used,0);assert.match(target1.v.answer.text,/Сколько уже отложено/);
+  const ready1=await diagnostic('с нуля',undefined,goal1.ch);assert.equal(ready1.used,0);assert.equal(ready1.v.result.status,'completed',JSON.stringify(ready1.v));
+  assert.equal(ready1.v.answer.calculation.input.months,3);assert.equal(requiredFinancialMetric(ready1.v.answer.calculation,'monthly_addition'),'30000000');
+  const goal2=await diagnostic('как мне накопить на квартиру стоимость 2млн?');
+  assert.equal(goal2.used,0);assert.equal(goal2.v.result.status,'waiting',JSON.stringify(goal2.v));assert.match(goal2.v.answer.text,/2\s000\s000 ₽/);assert.match(goal2.v.answer.text,/готовы откладывать в месяц/);
+  const term2=await diagnostic('3 месяца',undefined,goal2.ch);assert.equal(term2.used,0);assert.match(term2.v.answer.text,/Сколько уже отложено/);assert.match(term2.v.answer.text,/2\s000\s000 ₽/);assert.doesNotMatch(term2.v.answer.text,/За какой период/);
+  const ready2=await diagnostic('500 тыс',undefined,goal2.ch);assert.equal(ready2.used,0);assert.equal(ready2.v.result.status,'completed',JSON.stringify(ready2.v));assert.equal(ready2.v.answer.calculation.input.months,3);assert.equal(requiredFinancialMetric(ready2.v.answer.calculation,'monthly_addition'),'50000000');
+  await pg.owner.query('TRUNCATE identity.rate_limit');
+  // New root-permitted, disposable chats only; real API/database and simulated provider.
+  for(const [text,model,pin] of [[real.paidLedgerQuestion,false,false],[partQ,true,false],[real.paidLedgerQuestion,false,true]] as const){
+   run=randomUUID();path=diagnosticDirectory+'/'+run+'.json';hdr['x-cashneuro-diagnostic-run']=run;
+   const ch=randomUUID(),id=randomUUID(),url2='/finance/analyzer-diagnostic-chat',lh={'x-cashneuro-diagnostic-chat':run,host:'127.0.0.1:3000'};
+   const g:Record<string,unknown>={version:'cashneuro-diagnostic-chat/1',phase:'open',run,request:id,user,chat:ch,epoch:null,sha,source,seal:sealed.sealSha256,plan:'b'.repeat(64),generation:seal.generation,revision:seal.revision,
+    start:new Date(Date.now()-1000).toISOString(),end:new Date(Date.now()+220000).toISOString(),capAtoms:'2225201920',spentAtoms:null,archive:null,snapshot:null,receipt:null};
+   const open={phase:'open',chat:ch,request:id},close={...open,phase:'retire'};lifecycleGrant=g;
+   await pg.owner.query('TRUNCATE identity.rate_limit'); // independent synthetic scenario, no runtime rate change
+   assert.equal((await post(url2,open,lh,cookie)).statusCode,403);
+   assert.equal((await post(url2,open,{...lh,host:'test.cashneuro.ru'})).statusCode,403);assert.equal((await post(url2,open,{...lh,'x-forwarded-for':'203.0.113.1'})).statusCode,403);
+   assert.equal((await post('/finance/analyzer-chat',open,lh)).statusCode,403);assert.equal((await post(url2,open,{})).statusCode,403);
+   const started=await post(url2,open,lh);assert.equal(started.statusCode,200,started.body);const epoch=started.json().chatEpoch;
+   assert.equal((await post(url2,open,lh)).statusCode,403);
+   const b={...req,id,chatId:ch,chatEpoch:epoch,text};Object.assign(grant,{run,request:id,bodyHash:hashBody(b)});lifecycleGrant=null;
+   outputs=model?[{relevance:'clarify',known:[],missing:{field:'period',quote:'за тот период'}}]:[];
+   const full=await post(url,b,hdr);assert.equal(full.statusCode,200,full.body);
+   const script=await fs.readFile(new URL('../src/diagnostic-chat-snapshot.sql',import.meta.url),'utf8');
+   const snap=async()=>(await pg.owner.query(script,[user,ch,epoch,id])).rows[0].evidence as string;
+   const raw=await snap(),evidence=JSON.parse(raw);
+   assert.equal(evidence.task?.project,'staging/diagnostic/'+run);
+   assert.equal(evidence.taskCount,1);assert.equal(evidence.messageCount,1);assert.equal(evidence.sameFinalTransaction,true,JSON.stringify(evidence.chat));
+   assert.equal(evidence.commercial.cost.length,model?1:0);assert.equal(evidence.receipt.calls.length,model?1:0);
+   Object.assign(g,{phase:'retire',epoch,snapshot:createHash('sha256').update(raw).digest('hex'),receipt:evidence.receiptHash,archive:'c'.repeat(64),spentAtoms:model?evidence.commercial.cost[0].spent:'0'});lifecycleGrant=g;
+   for(const [key,val] of [['epoch',randomUUID()],['snapshot','f'.repeat(64)],['archive',null],['spentAtoms','2225201921'],['seal','e'.repeat(64)],['end','2020-01-01T00:00:00.000Z']] as const){
+    const was=g[key];g[key]=val;assert.equal((await post(url2,close,lh)).statusCode,403,key);g[key]=was;
+   }
+   assert.equal((await post(url2,{...close,chat:chat.id},lh)).statusCode,403);
+   if(pin){
+    await post('/finance/analyzer-chat',{id:ch,pinned:true});assert.equal((await post(url2,close,lh)).statusCode,403);
+    await post('/finance/analyzer-chat',{id:ch,pinned:false});g.snapshot=createHash('sha256').update(await snap()).digest('hex');assert.equal((await post(url2,close,lh)).statusCode,403);
+    assert.ok(JSON.parse(await snap()).chat);continue;
+   }
+   const removed=await post(url2,close,lh);assert.equal(removed.statusCode,200,JSON.stringify({error:removed.json(),chat:evidence.chat,request:evidence.task.body,dispatch:evidence.commercial.dispatch,cost:evidence.commercial.cost}));
+   assert.equal(removed.json().deleted,true);assert.equal((await post(url2,close,lh)).statusCode,403);const after=JSON.parse(await snap());
+   assert.equal(after.chat,null);assert.equal(after.task,null);assert.equal(after.receipt,null);assert.deepEqual(after.commercial,evidence.commercial);
+  }
+  lifecycleGrant=null;
   // Cutover from full private catalogue to candidate lookup, using a real large
   // owner catalogue. The old protected path still refuses that size.
   const cli=await pg.owner.connect();

@@ -74,3 +74,11 @@ test('public aliases do not merge two owned issuers, and ambiguous typing does n
  const p=planLedgerEntities({...env,question:q},{banks:['named:ао учебный банк','named:ооо учебный банк'],merchants:[],overflow:false});
  assert.ok(p?.status==='ask');assert.equal(p.options.length,2);
 });
+test('a visual default never interprets missing/contradictory financial operands or guesses a bank/date',async()=>{
+ const {localReportIntent}=await import('../../../packages/analyzer/src/next/local-report.ts');
+ for(const question of ['Покажи не график расходов по неделям за октябрь 2026','Покажи трафик расходов по неделям за октябрь 2026','Покажи график расходв по неделям за октябрь 2026',
+  'Покажи график расходов по неделям без Сбера за октябрь 2026','Покажи график расходов по неделям за октябрь 2026 и верни деньги',
+  'Покажи линейный график расходов по категориям за октябрь 2026','Покажи график расходов по неделям за неясный период']){
+  assert.notEqual(localReportIntent({...env,question},state)?.presentation.format,'chart',question);
+ }
+});

@@ -185,7 +185,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
      if(!isDeepStrictEqual(resolved.execution,result.execution)||!isDeepStrictEqual(resolved.draft,result.draft)||!isDeepStrictEqual(resolved.facts,result.facts)||
       !isDeepStrictEqual(result.result.input,resolved.execution.input))throw new TypeError('NEXT_RESULT_INVALID');
      const value=result.execution.monthlyAvailableMinor,ref='s'+displayIndexes[i]+'.goal_monthly_capacity';
-     specialFacts.push({ref,label:'Расчётная сумма для накоплений в месяц',value,unit:'money',display:factDisplay(value,'money'),flow:true,flowRole:'monthly_rate',periodMonths:1});
+     if(value!==null)specialFacts.push({ref,label:'Расчётная сумма для накоплений в месяц',value,unit:'money',display:factDisplay(value,'money'),flow:true,flowRole:'monthly_rate',periodMonths:1});
      for(const fact of result.facts){
       const sourceIndex=Number(/^s(\d+)\./u.exec(fact.ref)?.[1])-1;
       if(!displayIndexes[sourceIndex])throw new TypeError('NEXT_RESULT_INVALID');

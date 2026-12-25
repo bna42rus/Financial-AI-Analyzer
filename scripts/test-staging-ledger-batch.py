@@ -33,7 +33,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(m.cap_atoms('6.68',2225201920,3),6680000000)
         for amt in ['6.67',None,'11','Infinity','2.3E9']:
             with self.assertRaises(ValueError):m.cap_atoms(amt,2225201920,3)
-        for ids in ['one,one','a,b,c,d','../private','a/manifest']:
+        for ids in ['one,one',','.join('x'+str(i) for i in range(21)),'../private','a/manifest']:
             with self.assertRaises(ValueError):m.choose(ids)
         with self.assertRaises(ValueError):oracle({'op':'plan','ids':['not-a-public-safe-case']})
     def gold(self,index,model=False,wrong=False):
@@ -117,5 +117,69 @@ class Tests(unittest.TestCase):
                     stack.enter_context(patch.object(obj,key,value))
                 self.assertEqual(m.execute(),1);self.assertEqual(len(asked),2)
                 self.assertEqual(outputs[-1]['notRun'],[m.FIRST[2]]);self.assertEqual(outputs[-1]['totals']['finalConfiguredCostRub'],'0')
-                self.assertEqual(m.execute(),0);self.assertEqual(len(asked),2);self.assertEqual(outputs[-1]['status'],'PREVIOUS_BATCH_NO_RESEND')
+                self.assertEqual(m.execute(),1);self.assertEqual(len(asked),2);self.assertEqual(outputs[-1]['status'],'PREVIOUS_BATCH_NO_RESEND')
+    def test_collection_exact_remaining_and_shared_rolling_reserve(self):
+        manifest=m.choose(m.REMAINING,oracle({'op':'list'}));self.assertEqual(len(manifest),347);self.assertEqual(len(set(manifest)),347);self.assertFalse(m.TESTED&set(manifest))
+        self.assertEqual(len(oracle({'op':'plan','ids':manifest})),347)
+        self.assertEqual(m.cap_atoms('10',2225201920,347,True),10000000000)
+        with self.assertRaises(ValueError):m.cap_atoms('2.20',2225201920,347,True)
+        with self.assertRaises(ValueError):m.cap_atoms('10.01',2225201920,347,True)
+        cases=[{'id':i} for i in 'abcdef'];asked=[];quote=2225201920
+        def row(id,amt='1.50',status='PASS'):
+            spent=str(amt);return {'case':id,'status':status,'datasetUnchanged':True,'noProposal':True,'freshReply':True,
+               'observedRoute':'weak_one','diagnosticRouteMatches':True,'checks':[{'check':'fresh','ok':True},{'check':'no-write','expected':'absent','actual':'absent','ok':True}],
+               'totals':{'receiptVerified':True,'providerExercised':True,'modelCalls':1,'inputTokens':500,'outputTokens':50,'settledRub':spent,'heldRub':'0','finalConfiguredCostRub':spent}}
+        def one(c):asked.append(c['id']);return row(c['id'],status='FAIL' if c['id']=='b' else 'PASS')
+        rs,code=m.run_collection(cases,one,[],6_680_000_000,quote,True);self.assertEqual(asked,list('abc'))
+        self.assertEqual(code,'NEXT_FULL_RESERVE_EXCEEDS_CAP');self.assertEqual(m.batch_summary(list('abcdef'),rs,code)['failed'],1)
+        asked.clear();same,reason=m.run_collection(cases,one,rs,6_680_000_000,quote,True)
+        self.assertEqual(asked,[]);self.assertEqual(same,rs);self.assertEqual(reason,code)
+        # A settled functional mismatch is not terminal in collect mode. Unknown charge or unsafe scopes are.
+        for change in [{'datasetUnchanged':False},{'freshReply':False},{'observedRoute':'unclassified'},{'noProposal':False},{'totals':{**row('x')['totals'],'heldRub':'1','finalConfiguredCostRub':None}}]:
+            rs,reason=m.run_collection(cases,lambda c:{**row(c['id'],status='FAIL'),**change},[],10**10,quote,True)
+            self.assertEqual(len(rs),1);self.assertIsNotNone(reason)
+        rs,reason=m.run_collection(cases,lambda c:row(c['id'],status='FAIL'),[],10**10,quote,False);self.assertEqual(len(rs),1);self.assertEqual(reason,'FIRST_FAILURE')
+        rs,reason=m.run_collection(cases,lambda c:(_ for _ in ()).throw(RuntimeError('IO_AFTER_SEND')),[],10**10,quote,True)
+        self.assertEqual(rs[0]['status'],'STOP_NO_RETRY');self.assertIsNone(m.totals(rs)['finalConfiguredCostRub'])
+        self.assertNotIn('a',m.batch_summary(list('abcdef'),rs,reason)['notRun'])
+    def test_collection_all_347_product_failures_reported_zero_calls(self):
+        manifest=m.choose(m.REMAINING,oracle({'op':'list'}));cases=[{'id':i} for i in manifest]
+        def one(c):
+            fail=c['id'] in (manifest[2],manifest[198]);return {'case':c['id'],'status':'FAIL' if fail else 'PASS','datasetUnchanged':True,'noProposal':True,'freshReply':True,
+               'observedRoute':'server','diagnosticRouteMatches':True,'checks':[{'check':'fresh','ok':True},{'check':'no-write','expected':'absent','actual':'absent','ok':True},{'check':'sum','ok':not fail}],
+               'totals':{'receiptVerified':True,'providerExercised':False,'modelCalls':0,'inputTokens':0,'outputTokens':0,'settledRub':'0','heldRub':'0','finalConfiguredCostRub':'0'}}
+        rows,why=m.run_collection(cases,one,[],10000000000,2225201920,True);final=m.batch_summary(manifest,rows,why)
+        self.assertEqual((len(rows),why,final['batchStatus'],final['passed'],final['failed'],final['checksFailed'],final['notRun']),
+                         (347,None,'COMPLETE_WITH_FAILURES',345,2,2,[]))
+        repeated,why=m.run_collection(cases,lambda _:self.fail('replayed'),rows,10000000000,2225201920,True);self.assertEqual(rows,repeated)
+
+    def test_archive_survives_lost_retirement_ack_and_detects_corruption_or_changed_bill(self):
+        import json,tempfile,types,hashlib
+        from unittest.mock import patch
+        p=repo/'scripts/staging-ledger-diagnostic.py';sp=importlib.util.spec_from_file_location('deployed',p);core=importlib.util.module_from_spec(sp);sp.loader.exec_module(core)
+        with tempfile.TemporaryDirectory() as d:
+            work=Path(d);permits=work/'permit';permits.mkdir()
+            fake=types.SimpleNamespace(WORK=work,PERMITS=permits,safe=lambda *a,**kw:None,write=core.write,ISO=core.ISO)
+            quote=2225201920; bill={'receiptVerified':True,'providerExercised':True,'modelCalls':1,'inputTokens':3608,'outputTokens':440,'settledRub':'0.08406288','heldRub':'0','finalConfiguredCostRub':'0.08406288'}
+            j={'case':'example','sha':m.LIVE,'plan':'e'*64,'request':str(m.uuid.uuid4()),'chat':str(m.uuid.uuid4()),'chatEpoch':str(m.uuid.uuid4()),'run':str(m.uuid.uuid4()),'user':'synthetic','quote':str(quote),'result':{'status':'PASS','question':'synthetic','totals':bill}}
+            jp=lambda id:work/(id+'.json')
+            live={'chat':{'epoch':j['chatEpoch']},'receipt':{'calls':[{}]},'receiptHash':'f'*64,'task':{'id':j['request']},'message':{'question':'synthetic'},'taskCount':1,'messageCount':1,'commercial':{'cost':[{'spent':'84062880'}]}}
+            sent=[]
+            class FakeSession:
+                def request(self,path,body,lifecycle):
+                    sent.append(body);permit=json.loads((permits/(j['run']+'.json')).read_bytes())
+                    assert permit['phase']=='retire' and hashlib.sha256(m.archive_path(fake,j).read_bytes()).hexdigest()==permit['archive']
+                    live.update(chat=None,task=None,receipt=None,taskCount=0,messageCount=0)
+                    raise RuntimeError('LOST_RESPONSE')
+            seal={'sealSha256':'1'*64,'generation':'g','revision':'1'};settings={'sourceSha256':'2'*64}
+            with patch.object(m,'snapshot',lambda *a:json.dumps(live,separators=(',',':'))):
+                a=m.save_evidence(fake,None,j,jp);self.assertEqual(a,m.save_evidence(fake,None,j,jp))
+                with self.assertRaisesRegex(RuntimeError,'LOST_RESPONSE'):m.retire_archived(fake,None,FakeSession(),a,jp,seal,settings)
+                self.assertEqual(len(sent),1);self.assertFalse(any(permits.iterdir()))
+                m.retire_archived(fake,None,FakeSession(),a,jp,seal,settings);self.assertEqual(len(sent),1)
+                recovered=json.loads(jp(j['case']).read_bytes());self.assertTrue(recovered['retired']);self.assertEqual(m.archived_billing(fake,None,recovered),(bill,True))
+                live['commercial']['cost'][0]['spent']='0'
+                with self.assertRaisesRegex(ValueError,'COMMERCIAL_EVIDENCE_CHANGED'):m.archived_billing(fake,None,recovered)
+                m.archive_path(fake,j).write_text('tampered')
+                with self.assertRaisesRegex(ValueError,'ARCHIVE_DIGEST_CHANGED'):m.archived(fake,recovered)
 if __name__=='__main__':unittest.main()

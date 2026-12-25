@@ -65,7 +65,7 @@ import type {SavingsFollowup,SavingsReviewResult,SavingsReviewPrior} from '../..
 import {localContextInformation,localResultExplanation,needsDailyDepositTerms,nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
 import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
-import {goalLocalEdits,goalRequestSignal} from '../../../packages/analyzer/src/next/goal-context.ts';
+import {simpleGoalOpening,goalLocalEdits,goalRequestSignal} from '../../../packages/analyzer/src/next/goal-context.ts';
 import type {State} from '../../../packages/analyzer/src/next/tasks.ts';
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import type {TurnResult,PrototypeSession,Provider,Services} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -133,7 +133,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     if(pendingGap.until<Date.now()||pendingGap.revision!==env.dataRevision||pendingGap.access!==env.accessRevision||pendingGap.global!==env.global.revision||pendingGap.date!==env.date||freshCheckpoint.pending||freshCheckpoint.running){
      session.clearSemanticGap();return ask('TASK_CLARIFICATION_STALE','Изменилась область запроса или истёк срок уточнения. Повторите исходный вопрос.');
     }
-    if(!resolved){const out=ask('TASK_CLARIFICATION_REQUIRED',gapText(pendingGap)+' Дополните исходный текст, если короткого ответа недостаточно.');out.answer.clarificationDraft={question:pendingGap.question,quote:pendingGap.quote};return out;}
+    if(!resolved){const out=ask('TASK_CLARIFICATION_REQUIRED',gapText(pendingGap,pendingGap.question)+' Дополните исходный текст, если короткого ответа недостаточно.');out.answer.clarificationDraft={question:pendingGap.question,quote:pendingGap.quote};return out;}
     resumed={field:pendingGap.field,known:pendingGap.known};env={...env,question:resolved};
    }
    session.clearSemanticGap();
@@ -428,7 +428,8 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const activeGoal=state&&!state.pending&&!explicitNewCompositionTask(localText)?state.history.find(task=>task.handle===state.active):undefined;
   const goalEdits=pendingGoal?.draft.kind==='goal'?goalLocalEdits(localText,pendingGoal.draft):
    activeGoal&&'goal' in activeGoal&&activeGoal.goal?goalLocalEdits(localText,activeGoal.goal):null;
-  const goalLocal:Intent|null=goalEdits?{version:intentVersion,action:'goal',binding:pendingGoal?{mode:'answer',clarification:pendingGoal.handle,option:null}:{mode:'continue',conditions:'pin'},parameters:goalEdits,presentation:{format:'auto',detail:'normal'}}:null;
+  const opening=state&&!hasRoute&&!state.pending&&!state.failure&&!state.running&&!dependent&&!explicitGraph?simpleGoalOpening(localText):null;
+  const goalLocal:Intent|null=opening?{version:intentVersion,action:'goal',binding:{mode:'new'},parameters:opening,presentation:{format:'auto',detail:'normal'}}:goalEdits?{version:intentVersion,action:'goal',binding:pendingGoal?{mode:'answer',clarification:pendingGoal.handle,option:null}:{mode:'continue',conditions:'pin'},parameters:goalEdits,presentation:{format:'auto',detail:'normal'}}:null;
   const pendingComposition=!!pendingGoal||state?.pending?.draft.kind==='composed_report'&&!explicitNewCompositionTask(localText);
   const clarification=state&&!dependent?(localCalculatorClarification(localText,state)??localComposedLoanClarification(localText,state)??localComposedReadClarification(localText,state)):null;
   const scopedLocal=state&&!fresh&&!scenarioLocal&&!revisionTask&&!registryTask&&!pendingComposition&&!dependent&&!explicitGraph&&!state.pending&&!state.running&&!state.failure?localScopedSelectionIntent(localText):null;
@@ -738,7 +739,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    await authorize();
    const known=[...(scoped?.locked??[]).map(({field,quote})=>({field,quote})),...savedGap.known];
    session.rememberSemanticGap({...savedGap,known,question:env.question,revision:env.dataRevision,access:env.accessRevision,global:env.global.revision,date:env.date,until:Date.now()+900000});
-   return {result,localClarification:false,dependencyIds:[],answer:{registryVersion,mode:'clarification' as const,text:gapText(savedGap),clarificationDraft:{question:env.question,quote:savedGap.quote},notice:{kind:'clarification' as const,code:'TASK_CLARIFICATION_REQUIRED'}}};
+   return {result,localClarification:false,dependencyIds:[],answer:{registryVersion,mode:'clarification' as const,text:gapText(savedGap,env.question),clarificationDraft:{question:env.question,quote:savedGap.quote},notice:{kind:'clarification' as const,code:'TASK_CLARIFICATION_REQUIRED'}}};
   }
   if(result.status==='explanation'&&result.preparation.status==='explanation'){
    const subject=result.preparation.subject;

@@ -75,12 +75,14 @@ def active(sha):
 
 class Session:
     def __init__(self): self.cookies={}
-    def request(self,path,body=None,grant=None):
-        require(path in ['/health','/session','/auth/sign-in/email','/auth/sign-out','/finance/operations-page','/finance/operations-selection','/finance/summary','/finance/analyzer-state','/finance/analyzer-context','/finance/analyzer-chat','/finance/analyzer-diagnostic'],'DIAGNOSTIC_ROUTE_DENIED')
+    def request(self,path,body=None,grant=None,lifecycle=None):
+        require(path in ['/health','/session','/auth/sign-in/email','/auth/sign-out','/finance/operations-page','/finance/operations-selection','/finance/summary','/finance/analyzer-state','/finance/analyzer-context','/finance/analyzer-chat','/finance/analyzer-diagnostic','/finance/analyzer-diagnostic-chat'],'DIAGNOSTIC_ROUTE_DENIED')
         require((grant is not None)==(path=='/finance/analyzer-diagnostic'),'DIAGNOSTIC_HEADER_REQUIRED')
+        require((lifecycle is not None)==(path=='/finance/analyzer-diagnostic-chat') and not (grant and lifecycle),'DIAGNOSTIC_CHAT_ROUTE_DENIED')
         conn=http.client.HTTPConnection('127.0.0.1',3000,timeout=140 if grant else 15)
         try:
             headers={'Origin':ORIGIN,'Content-Type':'application/json','Cookie':'; '.join(f'{k}={v}' for k,v in self.cookies.items())}
+            if lifecycle:headers['x-cashneuro-diagnostic-chat']=lifecycle
             if grant: headers['x-cashneuro-diagnostic-run']=grant
             conn.request('POST' if body is not None else 'GET',path,body=json.dumps(body,ensure_ascii=False,separators=(',',':')).encode() if body is not None else None,headers=headers)
             r=conn.getresponse();data=r.read(1_048_577)

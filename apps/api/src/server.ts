@@ -137,7 +137,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
   const financeWrites=new Set(['/finance/ai-topup','/finance/analyzer-context','/finance/analyzer-task','/finance/analyzer-task-cancel','/finance/analyzer-chat','/finance/analyzer-query','/finance/analyzer-propose','/finance/preview','/finance/commit','/finance/edit','/finance/import-context','/finance/import-validation','/finance/import-accept','/finance/review-command','/finance/obligations-change','/finance/payment-plan-change']);
   async function rate(request: FastifyRequest) {
     if (request.method !== 'POST') return;
-    const route = request.url.split('?')[0]!.replace(/^\/access\/profile\//,'/account/').replace(/^\/finance\/analyzer-diagnostic$/u,'/finance/analyzer-task');
+    const route = request.url.split('?')[0]!.replace(/^\/access\/profile\//,'/account/').replace(/^\/finance\/analyzer-diagnostic$/u,'/finance/analyzer-task').replace(/^\/finance\/analyzer-diagnostic-chat$/u,'/finance/analyzer-chat');
     const address = typeof (request.body as Record<string, unknown> | undefined)?.email === 'string' ? String((request.body as Record<string, unknown>).email).trim().toLowerCase() : '';
     // Interactive finance snapshots and field edits must not consume authentication budgets.
     // Snapshots and writes have separate IP budgets so two devices and widget reads do not exhaust edits.
@@ -167,13 +167,14 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
     }
     if (request.method === 'POST' && (origin !== config.origin || request.headers['content-type']?.split(';')[0] !== 'application/json')) return reply.code(403).send({ code: 'ORIGIN_DENIED' });
     const rawPath=request.url.split('?')[0]!.replace(/^\/access\/profile\//,'/account/');
-    const diagnostic=rawPath==='/finance/analyzer-diagnostic';
+    const diagnostic=rawPath==='/finance/analyzer-diagnostic',diagnosticChat=rawPath==='/finance/analyzer-diagnostic-chat';
     // Dedicated path: a previous deployment that ignores an unknown header
     // returns 404; it can never dispatch the unsafeguarded ordinary request.
-    if(diagnostic&&(config.environment!=='staging'||!config.assistantProvider?.forDiagnosticRequest||
+    if(diagnosticChat&&(!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(request.ip)||request.headers.host!=='127.0.0.1:3000'||
+       ['forwarded','x-forwarded-for','x-forwarded-host','x-forwarded-proto','x-real-ip'].some(k=>request.headers[k]!==undefined)||config.profile!=='finance'||config.environment!=='staging'||config.analyzerNextAll!==true||!config.assistantProvider?.forDiagnosticRequest||typeof request.headers['x-cashneuro-diagnostic-chat']!=='string'||request.headers['x-cashneuro-acceptance-run']!==undefined)||!diagnosticChat&&request.headers['x-cashneuro-diagnostic-chat']!==undefined||diagnostic&&(config.environment!=='staging'||!config.assistantProvider?.forDiagnosticRequest||
        typeof request.headers['x-cashneuro-diagnostic-run']!=='string')||
        !diagnostic&&request.headers['x-cashneuro-diagnostic-run']!==undefined)return reply.code(403).send({code:'STAGING_DIAGNOSTIC_DENIED'});
-    const path=diagnostic?'/finance/analyzer-task':rawPath;
+    const path=diagnostic?'/finance/analyzer-task':diagnosticChat?'/finance/analyzer-chat':rawPath;
     if (path === '/health' && request.method === 'GET') return { status: 'ok', profile: config.profile, ...(config.assistantProvider?{assistant:assistantWorkflowVersion,models:config.assistantProvider.readiness}:{}),...(config.analyzerNextAll?{analyzerNext:'all-staging'}:{}) };
     let db: PoolClient | undefined;
     try {
@@ -468,6 +469,11 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
           result={...(assistantProfileStore?{assistantProtocol:assistantWorkflowVersion,assistantProfile:await assistantProfileStore.assistantProfile(db,s.user.id,{}),modelAvailability:config.assistantProvider?.readiness,
           ...(config.assistantProvider?.environment==='staging'&&config.assistantProvider.acceptanceWorkspace?
             await syntheticAcceptanceState(config.assistantProvider,db,s.user.id):{})}:{}),customerBudget:await customerBudget!.customerAiBudget(db,s.user.id),taskProtocol:tasks?'analyzer-task-protocol/2':undefined,...(tasks?{pendingTasks:await tasks.pendingAnalyzerTasks(db,s.user.id)}:{}),...safeTranscript};
+        }
+        else if(diagnosticChat){
+          if(stagingRuntime||candidateSurface||!config.assistantProvider)throw new HttpError(403,'STAGING_DIAGNOSTIC_CHAT_DENIED');
+          try{result=await (await import('./analyzer-diagnostic-chat.ts')).diagnosticChat(db,s.user.id,config.assistantProvider,request.headers['x-cashneuro-diagnostic-chat'] as string,request.body);}
+          catch{throw new HttpError(403,'STAGING_DIAGNOSTIC_CHAT_DENIED');}
         }
         else if(path==='/finance/analyzer-chat')result=await analyzer!.analyzerChat(db,s.user.id,request.body);
         else if(path==='/finance/analyzer-query')result=await analyzer!.analyzerQuery(db,s.user.id,request.body,config.analyzerAdapter,config.yandexAnalyzer,s.user.email);
