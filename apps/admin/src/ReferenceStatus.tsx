@@ -2,11 +2,11 @@ import {useEffect,useState} from 'react';
 import {api} from '../../web/src/server-client';
 import {useAdminData,useAdminTime} from './admin-view';
 import styles from './SourceDiagnostics.module.css';
-type Item={id:string;title:string;status:'pending'|'outage'|'ok'|'stale';expected:'guidance'|'values';quality:'guidance'|'values'|null;stale:boolean;incidentSince:string|null;recoveredAt:string|null;lastSnapshot:string|null;checkedAt:string|null;
+type Item={id:string;title:string;status:'pending'|'outage'|'ok'|'stale'|'withdrawn'|'confirmation_required';expected:'guidance'|'values';quality:'guidance'|'values'|null;stale:boolean;incidentSince:string|null;recoveredAt:string|null;lastSnapshot:string|null;checkedAt:string|null;
  attempts:{role:'primary'|'reserve';url:string;status:'verified'|'guidance'|'failed'|'not_needed'|'pending';error?:string}[];
  documents:{code:string|null;title:string;url:string;at:string;published:string|null;facts:{label:string;value:string}[];notice:string|null}[]};
 type Report={version:'cashneuro-reference-status/1';sources:Item[]};
-const titles={pending:'Первая проверка ещё не завершена',outage:'Нужна проверка',ok:'Данные доступны',stale:'Снимок устарел'};
+const titles={withdrawn:'Программа приостановлена; условия не используются',confirmation_required:'Требуется новое подтверждение программы',pending:'Первая проверка ещё не завершена',outage:'Нужна проверка',ok:'Данные доступны',stale:'Снимок устарел'};
 const stateLabel={verified:'значения проверены',guidance:'только справка',failed:'не удалось получить данные',not_needed:'не запрашивали: основной дал данные',pending:'ещё не проверен'};
 export function ReferenceStatus({refresh}:{refresh:number}){
  const {data,error,loading,reload}=useAdminData<Report>('/control/analyzer-sources',refresh);
@@ -25,12 +25,12 @@ export function ReferenceStatus({refresh}:{refresh:number}){
   catch{setFailure('Не удалось поставить проверку в очередь. Если её уже запускали, подождите минуту.');}
   finally{setSending('');}
  }
- const active=sources?.filter(s=>s.status==='outage'||s.stale)??[];
+ const active=sources?.filter(s=>s.status==='outage'||s.status==='withdrawn'||s.status==='confirmation_required'||s.stale)??[];
  return <div className={styles.source}>
   <h3>Источники данных</h3>
   {loading&&!sources&&<p role="status">Загружаем состояние источников…</p>}
   {(error||!loading&&!sources)&&<p role="alert">Состояние справочника неизвестно. <button onClick={reload}>Обновить</button></p>}
-  {active.length>0&&<div role="status" className={styles.incident}><strong>Требуют внимания: {active.length}</strong><ul>{active.map(s=><li key={s.id}>{s.title}: {s.stale?'последняя версия устарела и не используется':s.expected==='values'?'ни один проверенный канал не подтвердил нужные значения':'подтверждённая справка недоступна'}. {s.lastSnapshot?'Последний снимок: '+time.format(s.lastSnapshot)+'.':'Сохранённых данных нет.'}</li>)}</ul></div>}
+  {active.length>0&&<div role="status" className={styles.incident}><strong>Требуют внимания: {active.length}</strong><ul>{active.map(s=><li key={s.id}>{s.title}: {s.status==='withdrawn'?'официальный источник сообщил о приостановке; сохранённые ставки не используются':s.status==='confirmation_required'?'нет подтверждения действующих условий после обновления справочника':s.stale?'последняя версия устарела и не используется':s.expected==='values'?'ни один проверенный канал не подтвердил нужные значения':'подтверждённая справка недоступна'}. {s.lastSnapshot?'Последний снимок: '+time.format(s.lastSnapshot)+'.':'Сохранённых данных нет.'}</li>)}</ul></div>}
   {sources&&<details><summary>Все источники ({sources.length})</summary>{sources.map(s=><details key={s.id} className={styles.source}>
    <summary>{s.title} · {titles[s.status]}{s.quality==='guidance'?' · справка без ставки':''}</summary>
    <p>Проверено: {time.format(s.checkedAt)}. Последний сохранённый снимок: {time.format(s.lastSnapshot)}.</p>

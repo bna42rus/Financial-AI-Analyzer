@@ -1,3 +1,5 @@
+import {spawnSync} from 'node:child_process';
+import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {collectReference} from '../src/reference-collect.ts';
@@ -45,4 +47,48 @@ test('public directory: real PG persistence, no user network, deduplicated outag
   const historical=await readReference(pg.finance,hist,today);assert.equal(historical.sources[0]!.facts.at(-1)?.minor,'49663');
   await assert.rejects(readReference(pg.finance,{kind:'currency',currency:'USD'},today),/UNAVAILABLE/);
  }finally{await app?.close();await pg.close();}
+});
+test('program withdrawal survives publisher outage and process restart; only fresh confirmed terms can reopen it',async()=>{
+ const pg=await postgresFixture({beforeProgramGuardMigration:true});
+ const ok=(v:string,explicit:boolean)=>new Response('<title>Сельская ипотека</title><article><h1>Сельская ипотека</h1><p>Описание государственной программы для сельских населённых пунктов. '+(explicit?'Статус программы: действует.':'')+'</p><h4>Процентная ставка</h4><p>до '+v+' % годовых</p><h4>Срок кредита</h4></article>');
+ const withdrawn=()=>new Response('<title>Сельская ипотека</title><article><h1>Сельская ипотека</h1><p>Описание государственной программы для сельских населённых пунктов. Статус программы: приостановлена.</p></article>');
+ const down=()=>new Response(null,{status:503});
+ try{
+  await pg.owner.query("INSERT INTO public_reference.refresh(id,due_at) SELECT unnest($1::text[]),now()+interval '1 day'",[directory.map(s=>s.id)]);
+  // Upgrade from 0081: do not infer continued availability from erased attempt history.
+  const it=directory.find(s=>s.id==='mortgage_it')!;
+  await pg.owner.query('UPDATE public_reference.refresh SET checked_at=now(),attempts=$2 WHERE id=$1',[it.id,JSON.stringify([{role:'reserve',url:it.reserve,status:'failed',error:'FINANCIAL_SOURCE_PROGRAM_INACTIVE'}])]);
+  await pg.owner.query("UPDATE public_reference.refresh SET checked_at=now(),attempts='[]' WHERE id='mortgage_military'");
+  await pg.owner.query(await readFile(new URL('../../../packages/database/migrations/0082_public_program_withdrawal.sql',import.meta.url),'utf8'));
+  const migration=(await referenceReport(pg.control)).sources;
+  assert.equal(migration.find(s=>s.id===it.id)?.status,'withdrawn');
+  assert.equal(migration.find(s=>s.id==='mortgage_military')?.status,'confirmation_required');
+  await pg.owner.query("UPDATE public_reference.refresh SET due_at=now()+interval '1 day'");
+  const go=async(primary:()=>Response,reserve:()=>Response)=>{
+   const calls:string[]=[]; await pg.owner.query('UPDATE public_reference.refresh SET due_at=now() WHERE id=$1',[spec.id]);
+   await refreshReferenceTick(pg.control,async u=>{calls.push(String(u));if(String(u)===spec.primary)return primary();assert.equal(String(u),spec.reserve);return reserve();});
+   assert.deepEqual(calls,[spec.primary,spec.reserve]);return (await referenceReport(pg.control)).sources.find(s=>s.id===spec.id)!;
+  };
+  await go(()=>ok('3',false),down);
+  const values=async()=>(await readReference(pg.finance,spec.request,today)).sources[0]!.facts.filter(f=>f.unit==='percent').map(f=>f.value);
+  assert.deepEqual(await values(),['до 3% годовых']);
+  const deny=async()=>assert.rejects(readReference(pg.finance,spec.request,today),/FINANCIAL_SOURCE_PROGRAM_INACTIVE/);
+  const closed=await go(()=>ok('3',true),withdrawn);assert.equal(closed.status,'withdrawn');assert.equal(closed.incidentSince,null);await deny();
+  const noNetwork=await go(down,down);assert.equal(noNetwork.status,'withdrawn');assert.equal(noNetwork.holdSince,closed.holdSince);
+  assert.ok(noNetwork.incidentSince);assert.deepEqual(noNetwork.attempts.map(a=>a.error),['HTTP_503','HTTP_503']);await deny();
+  // Fresh process, clean module state and new finance DB session. Local disposable fixture credentials only.
+  const {host,port,user,password,database}=pg.finance.options;
+  const cold=spawnSync(process.execPath,['--import','tsx','--input-type=module','-e',`
+   import fs from 'node:fs'; import {Pool} from 'pg'; import {readReference} from './src/reference-directory.ts';
+   const {config,req,date}=JSON.parse(fs.readFileSync(0,'utf8'));const db=new Pool(config);
+   try{await readReference(db,req,date);process.exitCode=2;}catch(e){if(e.code!=='FINANCIAL_SOURCE_PROGRAM_INACTIVE')process.exitCode=3;}finally{await db.end();}
+  `],{cwd:new URL('../',import.meta.url),timeout:20000,input:JSON.stringify({config:{host,port,user,password,database},req:spec.request,date:today})});assert.equal(cold.status,0);
+  // A contradictory publisher or the withdrawing site's unqualified old rate cannot release the hold.
+  assert.equal((await go(()=>ok('3',true),down)).status,'withdrawn');await deny();
+  assert.equal((await go(down,()=>ok('4',false))).status,'withdrawn');await deny();
+  const restored=await go(()=>ok('3',true),()=>ok('4',true));assert.equal(restored.status,'ok');assert.equal(restored.holdSince,null);
+  assert.deepEqual(await values(),['до 4% годовых']);
+  assert.equal((await go(down,down)).status,'outage');assert.deepEqual(await values(),['до 4% годовых']);
+  assert.equal((await pg.owner.query('SELECT count(*)::int n FROM public_reference.snapshot WHERE source_id=$1',[spec.id])).rows[0].n,2);
+ }finally{await pg.close();}
 });

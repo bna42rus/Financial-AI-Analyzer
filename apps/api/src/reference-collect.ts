@@ -2,7 +2,7 @@ import {bounded,clean,FinancialSourceError,marketReference,nisContribution,famil
 import {programs,type Program,type SourceSpec} from './reference-directory-spec.ts';
 import {validSourceDay,type VerifiedSource} from '../../../packages/analyzer/src/financial-sources.ts';
 export type ReferenceValues=Record<string,VerifiedSource[]>;
-export type Attempt={role:'primary'|'reserve';url:string;status:'verified'|'guidance'|'failed'|'not_needed';error?:string};
+export type Attempt={role:'primary'|'reserve';url:string;status:'verified'|'guidance'|'failed'|'not_needed';error?:string;activeProgram?:true};
 export type Collected={observed:ReferenceValues|null;quality:'values'|'guidance'|null;healthy:boolean;attempts:Attempt[]};
 const invalid=():never=>{throw new FinancialSourceError('FINANCIAL_SOURCE_FORMAT_CHANGED');};
 const numeric=(s:string)=>/^\d{1,5}(?:[.,]\d{1,8})?$/u.test(s)&&Number(s.replace(',','.'))>0;
@@ -56,6 +56,9 @@ async function program(id:Program,url:string,at:string,fetcher:typeof fetch){
  if(end)facts.push({label:'Окончание действия программы',value:end,unit:'text'});
  if((start&&at.slice(0,10)<start)||(end&&at.slice(0,10)>end))throw new FinancialSourceError('FINANCIAL_SOURCE_PROGRAM_INACTIVE');
  if(/статус программы\s*[:–—-]\s*(?:закрыта|завершена|приостановлена|не действует)/iu.test(text))throw new FinancialSourceError('FINANCIAL_SOURCE_PROGRAM_INACTIVE');
+ // Resuming a previously withdrawn program needs positive, scoped evidence, not merely a page/rate.
+ if(/статус программы\s*[:–—-]\s*(?:действует|активна|возобновлена)(?=[.;!]|$|\s+(?:Процентная ставка|Срок|Программа действует))/iu.test(text))
+  facts.push({label:'Подтверждённый статус программы',value:'действует',unit:'text'});
  let notice='Справка не подтверждает право на программу, наличие финансирования или индивидуальную ставку. Укажите условия банка для расчёта.';
  if(id==='mortgage_military_family')notice+=' Общий материал НИС не подтверждает условия семейной военной ипотеки.';
  // An old news release is never a current numeric rule. Use only a present-tense scoped
@@ -100,11 +103,11 @@ async function candidate(spec:SourceSpec,reserve:boolean,day:string,at:string,fe
  if(reserve)return invalid();
  return {default:(await readAnalyzerFinancialSources(spec.request,day,fetcher,()=>new Date(at))).sources};
 }
-export async function collectReference(spec:SourceSpec,at:string,fetcher:typeof fetch=fetch,day=at.slice(0,10)):Promise<Collected>{
+export async function collectReference(spec:SourceSpec,at:string,fetcher:typeof fetch=fetch,day=at.slice(0,10),requiredActiveUrls:readonly string[]|null=null):Promise<Collected>{
  const attempts:Attempt[]=[];let observed:ReferenceValues|null=null,quality:Collected['quality']=null;
  for(const role of ['primary','reserve'] as const){
   const url=role==='primary'?spec.primary:spec.reserve;if(!url||day!==at.slice(0,10)&&role==='reserve'&&spec.id==='key_rate')continue;
-  if(observed&&quality===spec.wanted){attempts.push({role,url,status:'not_needed'});continue;}
+  if(observed&&quality===spec.wanted&&!Object.hasOwn(programs,spec.id)){attempts.push({role,url,status:'not_needed'});continue;}
   let network:string|undefined;
   const observedFetch:typeof fetch=async (u,init)=>{try{const res=await fetcher(u,init);if(!res.ok)network='HTTP_'+res.status;return res;}catch(e){network=e instanceof Error&&['TimeoutError','AbortError'].includes(e.name)?'TIMEOUT_OR_ABORT':'NETWORK_ERROR';throw e;}};
   try{
@@ -114,13 +117,19 @@ export async function collectReference(spec:SourceSpec,at:string,fetcher:typeof 
    }
    const numeric=spec.id==='currency'||Object.values(result).flat().some(s=>s.facts.some(f=>f.unit==='percent'||f.unit==='money'));
    const q=numeric?'values':'guidance';
-   if(!observed||q==='values'){observed=result;quality=q;}
-   attempts.push({role,url,status:numeric?'verified':'guidance',...(q!==spec.wanted?{error:'NUMERIC_TERMS_NOT_VERIFIED'}:{})});
-  }catch(e){const code=e instanceof FinancialSourceError?e.code:'SOURCE_UNAVAILABLE';attempts.push({role,url,status:'failed',error:network??code});
+   const active=result.default?.some(s=>s.facts.some(f=>f.label==='Подтверждённый статус программы'&&f.value==='действует'))===true;
+   // During a hold, do not mix another publisher's old numeric terms into a resumption.
+   const eligible=requiredActiveUrls===null||(active&&q===spec.wanted&&(!requiredActiveUrls.length||requiredActiveUrls.includes(url)));
+   if(eligible&&(!observed||quality==='guidance'&&q==='values')){observed=result;quality=q;}
+   attempts.push({role,url,status:numeric?'verified':'guidance',...(active?{activeProgram:true as const}:{}),...(q!==spec.wanted?{error:'NUMERIC_TERMS_NOT_VERIFIED'}:{})});
+  }catch(e){const code=e instanceof FinancialSourceError?e.code:'SOURCE_UNAVAILABLE';attempts.push({role,url,status:'failed',error:code==='FINANCIAL_SOURCE_PROGRAM_INACTIVE'?code:network??code});
    // A dated withdrawal is not a network outage. Do not revive a superseded
    // cap from an alternate page or an earlier snapshot.
-   if(code==='FINANCIAL_SOURCE_PROGRAM_INACTIVE')return {observed:null,quality:null,healthy:false,attempts};
+   // Finish both program checks so every contradicting publisher is remembered.
   }
  }
+ if(attempts.some(a=>a.error==='FINANCIAL_SOURCE_PROGRAM_INACTIVE')||
+   requiredActiveUrls?.some(url=>!attempts.some(a=>a.url===url&&a.activeProgram&&!a.error)))
+  return {observed:null,quality:null,healthy:false,attempts};
  return {observed,quality,healthy:quality===spec.wanted,attempts};
 }

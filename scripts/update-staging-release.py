@@ -371,6 +371,9 @@ def reference_schema_ready(sql):
         return False
     return sql("""SELECT to_regclass('public_reference.refresh') IS NOT NULL
               AND to_regclass('public_reference.backfill') IS NOT NULL
+              AND (SELECT count(*)=3 FROM pg_attribute WHERE attrelid='public_reference.refresh'::regclass AND NOT attisdropped AND
+               ((attname='program_blocked_urls' AND atttypid='text[]'::regtype) OR (attname IN ('program_usable_since','program_blocked_at') AND atttypid='timestamptz'::regtype)))
+              AND EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='public_reference.refresh'::regclass AND conname='program_guard_shape' AND convalidated)
               AND to_regprocedure('public_reference.request_history(text,date)') IS NOT NULL
               AND has_table_privilege('finance_api','public_reference.snapshot','SELECT')
               AND NOT has_table_privilege('finance_api','public_reference.snapshot','INSERT,UPDATE,DELETE')
@@ -668,6 +671,9 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
             sql('BEGIN;\n' + (source / 'packages/database/migrations' / filename).read_text() + '\nCOMMIT;')
     if sql("SELECT to_regclass('public_reference.snapshot') IS NOT NULL") != 't':
         sql('BEGIN;\n' + (source / 'packages/database/migrations/0081_public_reference_directory.sql').read_text() + '\nCOMMIT;')
+    if sql("""SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public_reference.refresh'::regclass
+              AND attname IN ('program_blocked_urls','program_blocked_at','program_usable_since') AND NOT attisdropped)""") != 't':
+        sql('BEGIN;\n' + (source / 'packages/database/migrations/0082_public_program_withdrawal.sql').read_text() + '\nCOMMIT;')
     if not reference_schema_ready(sql):
         raise m.InstallationError('PUBLIC_REFERENCE_SCHEMA_UNVERIFIED')
     ensure_native_execution_fence(source, sql)
