@@ -164,10 +164,11 @@ test('flat request is used by the transport and exact legacy fingerprints still 
   const schema=JSON.parse(body).messages[0].content.split('\nJSON Schema:\n')[1]!;
   return {http:Buffer.byteLength(body),prompt:Buffer.byteLength(call.prompt),schema:Buffer.byteLength(schema)};
  };
- const before=wireSize(legacy),after=wireSize(current);
+ const before=wireSize(legacy),after=wireSize(current),legacyFlat=wireSize(compactUnderstandingCall(legacy));
+ assert.ok(legacyFlat.http<before.http,'the old technical compaction invariant');
  const response={legacy:Buffer.byteLength(JSON.stringify(old)),compact:Buffer.byteLength(JSON.stringify(compact))};
  t.diagnostic(JSON.stringify({family:'read',legacy:{...before,response:response.legacy},compact:{...after,response:response.compact}}));
- assert.ok(after.http<before.http,JSON.stringify({before,after}));
+ assert.ok(after.http<=before.http+8192&&after.http<=98304,JSON.stringify({before,after}));
  const exampleReplies={
   deposit:{action:'calculate',calculator:'deposit',edits:[
    {op:'set',field:'principalRubles',value:'75000',quote:'75000 рублей'},
@@ -193,7 +194,8 @@ test('flat request is used by the transport and exact legacy fingerprints still 
   const normalized=normalizeUnderstandingWire(reply,{...env,question});
   assert.equal(normalized.issue,undefined);
   t.diagnostic(JSON.stringify({family,legacy:{...full,response:Buffer.byteLength(JSON.stringify(normalized.value))},compact:{...flat,response:Buffer.byteLength(JSON.stringify(reply))}}));
-  assert.ok(flat.http<full.http,JSON.stringify({family,full,flat}));
+  assert.ok(wireSize(compactUnderstandingCall(nextUnderstandingCall(request))).http<full.http,'legacy compact invariant '+family);
+  assert.ok(flat.http<=full.http+8192&&flat.http<=98304,JSON.stringify({family,full,flat}));
  }
  assert.ok(Buffer.byteLength(JSON.stringify(compact))<Buffer.byteLength(JSON.stringify(old)));
 });

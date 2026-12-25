@@ -130,12 +130,15 @@ def failure_projection(m,cost,j,question):
     SELECT json_build_object('codes',(SELECT json_agg(DISTINCT v) FROM jsonb_path_query(
       jsonb_build_array(t.reply->'result',a.receipt#>'{result,result}',t.reply#>'{answer,notice}'),'lax $.**.code') v
       WHERE v#>>'{}' ~ '^[A-Z][A-Z_0-9]{2,100}$'),
-      'intent',jsonb_build_object('action',a.receipt#>>'{calls,0,value,intent,action}',
-      'metric',a.receipt#>>'{calls,0,value,intent,parameters,metric}',
-      'grouping',a.receipt#>>'{calls,0,value,intent,parameters,grouping}',
+      'relevance',a.receipt#>>'{calls,0,value,relevance}','missingField',a.receipt#>>'{calls,0,value,missing,field}',
+      'intent',jsonb_build_object('action',CASE WHEN a.receipt#>>'{calls,0,value,relevance}'='ledger_delta' THEN 'read' ELSE a.receipt#>>'{calls,0,value,intent,action}' END,
+      'metric',coalesce(a.receipt#>>'{calls,0,value,intent,parameters,metric}',a.receipt#>>'{calls,0,value,intent,metric}',a.receipt#>>'{calls,0,value,add,metric}'),
+      'grouping',coalesce(a.receipt#>>'{calls,0,value,intent,parameters,grouping}',a.receipt#>>'{calls,0,value,intent,grouping}',a.receipt#>>'{calls,0,value,add,grouping}'),
       'conditions',(SELECT jsonb_agg(jsonb_build_object('field',left(j->>'field',30),'op',left(j->>'op',16),
       'expression',left(j->>'expression',100))) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(a.receipt#>'{calls,0,value,intent,parameters,conditions}')='array'
-      THEN a.receipt#>'{calls,0,value,intent,parameters,conditions}' ELSE '[]'::jsonb END) j)))
+      THEN a.receipt#>'{calls,0,value,intent,parameters,conditions}' WHEN jsonb_typeof(a.receipt#>'{calls,0,value,intent,conditions}')='array'
+      THEN a.receipt#>'{calls,0,value,intent,conditions}' WHEN a.receipt#>>'{calls,0,value,relevance}'='ledger_delta' AND jsonb_typeof(a.receipt#>'{calls,0,value,add,conditions}')='array'
+      THEN a.receipt#>'{calls,0,value,add,conditions}' ELSE '[]'::jsonb END) j)))
       FROM finance.analyzer_task_request t JOIN finance.assistant_run a ON (a.user_id,a.request_id)=(t.user_id,t.id)
       WHERE t.user_id=convert_from(decode('%s','hex'),'UTF8') AND t.id='%s'::uuid; ROLLBACK;""" % (user.encode().hex(),req)
     x=json.loads(m.sql(cost.account,sql));return scrub_failure(x,question)
@@ -154,6 +157,8 @@ def scrub_failure(x,question):
         conditions.append({'field':f if f in fields else 'other','op':c.get('op') if c.get('op') in ('set','clear','use_current') else 'other','expression':v if ok else '[not a verified public literal]'})
     closed=lambda k,allowed:r.get(k) if r.get(k) in allowed else None
     return {'codes':[v for v in x.get('codes') or [] if isinstance(v,str) and re.fullmatch('[A-Z][A-Z_0-9]{2,100}',v)][:8],
+      'relevance':x.get('relevance') if x.get('relevance') in ('financial','ambiguous','unrelated','clarify','ledger_delta') else None,
+      'missingField':x.get('missingField') if x.get('missingField') in ('metric','period','amount','grouping','entity','reference','unit','dependency','task') else None,
       'modelIntent':{'action':closed('action',('read','report','calculate','clarify','explain')),
         'metric':closed('metric',('expenses','income','operation_count','refunds','gross_expenses')),
         'grouping':closed('grouping',('none','category','merchant','bank','account','time','operation')),

@@ -126,6 +126,7 @@ export type StoredTask=ReadTask|LoanTask|CalculationTask|(Base&{kind:'budgets';r
  (Base&{kind:'composed_report';count:number;loanGroups?:LoanInput[][];graph?:SavedCompositionGraph;partial?:true;calendar?:{section:number;input:CashflowCalendarInput;obligationSource?:ObligationSourceSnapshot}});
 export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;revision:number;book:TaskBook;history:StoredTask[];active:string|null;
   pending:{handle:string;draft:Draft;parent:string|null}|null;running:{requestId:string;revision:number}|null;failure:string|null;
+  semanticGap?:{field:'metric'|'period'|'amount'|'grouping'|'entity'|'reference'|'unit'|'dependency'|'task';quote:string|null;known:{field:string;quote:string}[];question:string;revision:string;access:string;global:number;date:string;until:number};
   ledgerEntityChoice?:{question:string;options:LedgerEntityOffer[];selected:LedgerEntityOffer[];request:string;revision:string;access:string;global:number;date:string;until:number};
   failedComposition?:{graph:SavedCompositionGraph;dataRevision:string};lastSource?:{requestId:string;request:FinancialSourceRequest};education?:import('./concept-dialogue.ts').EducationContext;purchaseContext?:PurchaseContext;eventExpenseDraft?:import('./event-expense-dialogue.ts').EventExpenseDraft;scopedReadContext?:import('./scoped-selection.ts').SavedScopedReadContext};
 export type LedgerEntityOffer={label:string;reply:string;field:'bank'|'categories'|'accounts'|'counterparties'|'merchant';id:string;literal:string;clause:number};

@@ -15,6 +15,8 @@ class Tests(unittest.TestCase):
         v=m.scrub_failure({'codes':['TASK_X','ignore me'],'intent':{'action':'read','metric':'expenses','conditions':[
             {'field':'amount','op':'set','expression':'>1000'},{'field':'merchant','op':'set','expression':'Т-Банк'},
             {'field':'merchant','op':'set','expression':'private-secret-account'},{'field':'amount','op':'set','expression':'>10001'}]}},q)
+        self.assertEqual(m.scrub_failure({'relevance':'clarify','missingField':'period'},q)['missingField'],'period')
+        self.assertIsNone(m.scrub_failure({'relevance':'unknown-sensitive','missingField':'untrusted-text'},q)['relevance'])
         self.assertEqual(v['codes'],['TASK_X']);self.assertEqual([x['expression'] for x in v['modelIntent']['conditions']],['>1000','Т-Банк','[not a verified public literal]','[not a verified public literal]'])
     def test_exact_frozen_manifest_and_budget(self):
         self.assertEqual(len(oracle({'op':'list'})),360);self.assertEqual(m.choose(m.PRESET),m.FIRST)

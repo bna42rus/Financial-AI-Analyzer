@@ -92,6 +92,16 @@ async function setup(page:Page,beforeOpen?:()=>Promise<void>,customerBudget?:{li
 const log=(page:Page)=>page.getByRole('log',{name:'Сообщения диалога'});
 async function send(page:Page,text:string){const input=page.getByLabel('Ваш финансовый вопрос',{exact:true});await input.fill(text);await expect(input).toHaveValue(text);await page.getByRole('button',{name:'Отправить вопрос',exact:true}).click();}
 async function history(page:Page){if(page.viewportSize()!.width<700){const button=page.getByRole('button',{name:'Диалоги',exact:true});await expect(button).toBeVisible();await button.click();}}
+test('semantic clarification restores the exact question for editing without submitting or overriding a draft',async({page})=>{
+ const q='Покажи расходы в категории «Продукты» за тот период.',quote='за тот период',issued:string[]=[];
+ await setup(page,undefined,undefined,(t,state,quota)=>{
+  issued.push(t.text);return {id:t.id,quota,answer:{mode:'clarification',registryVersion,text:'За какой период считать?',notice:{kind:'clarification',code:'TASK_CLARIFICATION_REQUIRED'},clarificationDraft:{question:q,quote},generation:state.generation,revision:state.revision,computedAt:'2026-09-10T12:00:00.000Z'},result:{status:'ambiguous'}};
+ });
+ await send(page,q);
+ const edit=log(page).getByRole('button',{name:'Дополнить исходный вопрос'}),composer=page.getByLabel('Ваш финансовый вопрос',{exact:true});
+ await expect(edit).toBeEnabled();await composer.fill('Мой черновик');await expect(edit).toBeDisabled();await composer.fill('');await edit.click();
+ await expect(composer).toHaveValue(q);await expect.poll(()=>composer.evaluate((el:HTMLTextAreaElement)=>el.value.slice(el.selectionStart,el.selectionEnd))).toBe(quote);expect(issued).toEqual([q]);
+});
 test('ledger clarification offers are explicit buttons; only a click submits the selected answer',async({page})=>{
  const q='Посчитай мою категорию «Продуктв»',chosen='Выбираю вариант 1 · '+('c'.repeat(32)),issued:string[]=[];
  await setup(page,undefined,undefined,(t,state,quota)=>{

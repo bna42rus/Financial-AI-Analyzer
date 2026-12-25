@@ -27,6 +27,12 @@ const families={
   guide:'Ключевая ставка — key_rate, курс — currency, официальный справочник — official_guidance. URL и значения выбирает сервер. Дату передавай только если она дана в формате YYYY-MM-DD.'},
 } as const;
 type Family=keyof typeof families;
+/** Guides add context, never authorize execution or truncate the underlying action schema. */
+export function relevantGuides(text:string){
+ const q=foldSource(text.replace(/«[^»]*»|"[^"]*"|“[^”]*”/gu,' '));
+ return (Object.keys(families) as Family[]).filter(f=>families[f].signal.test(q));
+}
+export function familyGuide(f:Family){return families[f].guide;}
 const common=[
  'Интерпретируй финансовый вопрос CashNeuro и выдай только JSON по схеме. Не вычисляй ответ. Передай все существенные действия, ограничения, отрицания и запрошенный формат. Не угадывай недостающие данные.',
  'Новая задача — new; продолжение — continue/merge_ui или continue/pin при сохранении прежней выборки; ссылка — reference с handle из context; ответ на открытое уточнение — answer с его handle и option=null. Меняй только явно заданные поля. Цитаты quote и expression дословно из текущей реплики, включая строгие границы и исключения. Деньги и ставки — десятичные строки, срок в месяцах — целое число.',

@@ -585,9 +585,13 @@ test('single diagnostic: genuine staging HTTP and PostgreSQL charge, exact owner
     {field:'period',op:'set',expression:'октябрь 2026'},{field:'amount',op:'set',expression},
     ...(text.includes('покупки')?[{field:'kind',op:'set',expression:'покупки'}]:[])];
    outputs=[{relevance:'financial',intent:intent('read',{metric:'expenses',comparison:'none',grouping:'none',conditions,options:{}})}];
-   const before:number=calls;const resp=await post(url,body2,hdr);assert.equal(calls,before+1,resp.body);
+   const before:number=calls;const resp=await post(url,body2,hdr);assert.equal(calls,before,resp.body);
    const v=resp.json();
-   if(want===null){assert.notEqual(v.result?.status,'completed');assert.match(resp.body,/TASK_AMOUNT_LITERAL_REQUIRED/);continue;}
+   if(want===null){
+    // Contradictory mock outputs were not consumed. Only the original exact source is executed.
+    assert.equal(v.result.status,'completed',resp.body);assert.equal(v.answer.query.filter[text.includes('не выше')?'amountThrough':'amountFrom'],text.includes('не выше')?'100000':'100001');
+    assert.equal(v.answer.query.filter.bankId,'tbank');assert.equal(v.answer.query.filter.categoryIds.length,1);continue;
+   }
    assert.equal(v.result.status,'completed',resp.body);assert.equal(v.answer.analysis.value,want);
    assert.equal(v.answer.query.filter.bankId,'tbank');assert.equal(v.answer.query.filter[key!],value);
    const selected=await post('/finance/operations-selection',{generation:seal.generation,revision:seal.revision,query:{filter:{...v.answer.query.filter,metric:'expenses'}}});
@@ -604,14 +608,25 @@ test('single diagnostic: genuine staging HTTP and PostgreSQL charge, exact owner
    const response=await post(url,body2,hdr);assert.equal(response.statusCode,200,response.body);
    return {v:response.json(),ch,used:calls-count};
   };
-  for(const raw of real.paidLedgerReplies){
-   const {v,used}=await diagnostic(real.paidLedgerQuestion,raw);assert.equal(used,1);assert.equal(v.result.status,'completed',JSON.stringify(v));
+  for(const raw of [...real.paidLedgerReplies,{relevance:'ambiguous',intent:null}]){
+   const {v,used}=await diagnostic(real.paidLedgerQuestion,raw);assert.equal(used,0);assert.equal(v.result.status,'completed',JSON.stringify(v));
    assert.equal(v.answer.analysis.value,'240000');assert.equal(v.answer.query.filter.bankId,'tbank');assert.equal(v.answer.query.filter.amountFrom,'100001');assert.equal(v.answer.query.filter.categoryIds.length,1);assert.equal(v.answer.query.filter.merchant,undefined);
    const pick=await post('/finance/operations-selection',{generation:seal.generation,revision:seal.revision,query:{filter:{...v.answer.query.filter,metric:'expenses'}}});
    assert.deepEqual(pick.json().operationIds.map((id:string)=>sealed.labels.indexOf(id)+1),[1]);
-   const hints=outgoing.at(-1)?.entityRoles;assert.ok(hints,JSON.stringify(outgoing.at(-1)));assert.deepEqual(hints.matched,[{field:'categories',quote:'продукты'},{field:'bank',quote:'Т-Банку'}]);
-   assert.ok(!JSON.stringify(hints).includes(sealed.labels[0]!));
+   assert.equal(v.result.understandingCalls,0);assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM commerce.ai_cost_reservation WHERE request_id=$1',[grant.request])).rows[0].n,0);
   }
+  // Real partial read: only a repository-owned category and explicit expenses metric are fixed.
+  // The actual HTTP/mock-wire response describes a missing period, does not repeat either known field.
+  const partQ='Покажи расходы в категории «Продукты» за тот период.';
+  const clarify=await diagnostic(partQ,{relevance:'clarify',known:[],missing:{field:'period',quote:'за тот период'}});
+  assert.equal(clarify.used,1,JSON.stringify(clarify.v));assert.equal(clarify.v.result.status,'ambiguous');assert.equal(clarify.v.answer.notice.code,'TASK_CLARIFICATION_REQUIRED');assert.match(clarify.v.answer.text,/За какой период/);assert.equal(clarify.v.answer.query,undefined);
+  const scope=outgoing.at(-1)?.interpretation;assert.ok(scope,JSON.stringify(outgoing.at(-1)));
+  assert.deepEqual(scope.locked.map((f:any)=>f.field).sort(),['categories','metric']);assert.ok(!JSON.stringify(scope).includes(sealed.labels[0]!));
+  const resumed=await diagnostic('октябрь 2026',undefined,clarify.ch);assert.equal(resumed.used,0,JSON.stringify(resumed.v));assert.equal(resumed.v.result.status,'completed');assert.equal(resumed.v.answer.query.filter.from,'2026-10-01');assert.equal(resumed.v.answer.query.filter.through,'2026-10-31');assert.equal(resumed.v.answer.query.filter.categoryIds.length,1);
+  const invalidDelta=await diagnostic(partQ,{relevance:'financial',intent:intent('read',{metric:'income',grouping:'none',comparison:'none',conditions:[],options:{}})});
+  assert.equal(invalidDelta.used,1);assert.notEqual(invalidDelta.v.result.status,'completed');assert.equal(invalidDelta.v.answer.query,undefined);
+  const abstain=await diagnostic(partQ,{relevance:'ambiguous',intent:null});
+  assert.equal(abstain.used,1);assert.equal(abstain.v.result.status,'ambiguous');assert.equal(abstain.v.answer.query,undefined);
   const typo=await diagnostic('Покажи расходы в категории «Продуктв» за октябрь 2026.');assert.equal(typo.used,0);assert.equal(typo.v.answer.notice?.code,'TASK_ENTITY_CHOICE_REQUIRED');assert.ok(!typo.v.answer.query);
   const offered=typo.v.answer.entityChoices.find((o:any)=>o.label==='категория «Продукты»');assert.ok(offered);
   const reject=await diagnostic(offered.reply,undefined);assert.equal(reject.used,0);assert.equal(reject.v.answer.notice?.code,'TASK_ENTITY_CHOICE_STALE');

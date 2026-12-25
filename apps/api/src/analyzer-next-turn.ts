@@ -1,3 +1,5 @@
+import {mentionedLedgerNames,ledgerContextSignal,proveCompleteLedger} from './analyzer-ledger-entities.ts';
+import {gapText,hasPromptPolicy,normalizeDelta,readGap,resolveGap,type Gap} from './analyzer-prompt-policy.ts';
 import {compactUnderstandingProtocol,normalizeUnderstandingWire,weakRepairInstruction} from './analyzer-next-compact.ts';
 import type {WireIssue,WireNormalization} from './analyzer-next-compact.ts';
 import type {InterpretationDetail} from './analyzer-next-routing.ts';
@@ -109,7 +111,7 @@ function keepCompositionRead(entry:ReadExecution):boolean{
 type GraphRun=Parameters<import('../../../packages/analyzer/src/next/tasks.ts').GraphReadSnapshot>[0];
 export type NextDiagnosticCode=WireNormalization|WireIssue|InterpretationDetail|'bare_intent_v1'|'invalid_wire'|'missing_evidence'|'confirmed_truncation'|'semantic_contradiction'|'review_invalid'|'review_reject';
 export type NextReviewDecision='not_reached'|'local_grammar'|'server_proof'|'model_review';
-export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{entityNames?:(question:string)=>Promise<ExtraEntities>;refreshEvidence?:(previous:ReadTask,currentDependencyIds:string[])=>Promise<string>;classification?:(request:ClassificationDialogRequest)=>Promise<{text:string;dependencyIds:string[]}>;strong?:()=>AssistantModel;weakReady?:boolean;weakRecovery?:boolean;diagnose?:(code:NextDiagnosticCode,stage?:'retry')=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[];scopedContextAccepted?:true}>;savingsFollowup?:(request:SavingsFollowup,prior:SavingsReviewPrior|null)=>Promise<SavingsReviewResult>;monthlyReport?:(request:Extract<MonthlyFinancialReport,{kind:'month'}>,global:Environment['global'])=>Promise<{answer:Answer;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget:boolean|undefined,parentBound:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void,onEvidence:(ids:readonly string[])=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest,freshBankTerms?:true)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>;obligations?:(request:NonNullable<ReturnType<typeof obligationDialogRequest>>)=>Promise<ObligationDialogResult>;registryRead?:(request:RegistryReadRequest)=>Promise<ObligationDialogResult>}){
+export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{ordinaryAbstention?:true;entityNames?:(question:string)=>Promise<ExtraEntities>;refreshEvidence?:(previous:ReadTask,currentDependencyIds:string[])=>Promise<string>;classification?:(request:ClassificationDialogRequest)=>Promise<{text:string;dependencyIds:string[]}>;strong?:()=>AssistantModel;weakReady?:boolean;weakRecovery?:boolean;diagnose?:(code:NextDiagnosticCode,stage?:'retry')=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[];scopedContextAccepted?:true}>;savingsFollowup?:(request:SavingsFollowup,prior:SavingsReviewPrior|null)=>Promise<SavingsReviewResult>;monthlyReport?:(request:Extract<MonthlyFinancialReport,{kind:'month'}>,global:Environment['global'])=>Promise<{answer:Answer;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget:boolean|undefined,parentBound:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void,onEvidence:(ids:readonly string[])=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest,freshBankTerms?:true)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>;obligations?:(request:NonNullable<ReturnType<typeof obligationDialogRequest>>)=>Promise<ObligationDialogResult>;registryRead?:(request:RegistryReadRequest)=>Promise<ObligationDialogResult>}){
   env={...env,marketSourcesOnly:true};
   const routeStarted=performance.now();
   const deadline=additional?.deadline??routeStarted+nextModelDeadlineMs;
@@ -120,6 +122,22 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const result:TurnResult={status:'ambiguous',code,replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
    return {result,localClarification:true,dependencyIds:[],answer:{registryVersion,mode:'clarification' as const,text,notice:{kind:'clarification' as const,code},...(options.length?{entityChoices:options.map(({label,reply})=>({label,reply}))}:{})}};
   };
+  const pendingGap=freshCheckpoint.semanticGap;
+  let resumed:{field:string;known:{field:string;quote:string}[]}|undefined;
+  if(pendingGap){
+   const resolved=resolveGap(pendingGap,pendingGap.question,env.question,env.date);
+   const startsNew=/^(?:новый|новая|отмена|забудь|покажи|выведи|посчитай|рассчитай|сравни|объясни|поясни|создай|удали|добавь|исправь|сделай|почему|сколько|что такое|как|доходы|расходы)(?:[ :]|$)/iu.test(env.question.trim())||env.question===pendingGap.question;
+   const isReply=resolved!==null||!startsNew||/^уточнение\s*:/iu.test(env.question)||/^(?:да|нет|не знаю|не понял)$/iu.test(env.question.trim());
+   if(isReply){
+    await authorize();
+    if(pendingGap.until<Date.now()||pendingGap.revision!==env.dataRevision||pendingGap.access!==env.accessRevision||pendingGap.global!==env.global.revision||pendingGap.date!==env.date||freshCheckpoint.pending||freshCheckpoint.running){
+     session.clearSemanticGap();return ask('TASK_CLARIFICATION_STALE','Изменилась область запроса или истёк срок уточнения. Повторите исходный вопрос.');
+    }
+    if(!resolved){const out=ask('TASK_CLARIFICATION_REQUIRED',gapText(pendingGap)+' Дополните исходный текст, если короткого ответа недостаточно.');out.answer.clarificationDraft={question:pendingGap.question,quote:pendingGap.quote};return out;}
+    resumed={field:pendingGap.field,known:pendingGap.known};env={...env,question:resolved};
+   }
+   session.clearSemanticGap();
+  }
   const typedOption=saved&&/^(?:вариант )?[1-3]$/iu.test(env.question.trim())?saved.options[Number(env.question.trim().slice(-1))-1]:saved?.options.find(o=>foldSource(o.label)===foldSource(env.question));
   if(typedOption||/^Выбираю вариант [1-3] · [a-p]{32}$/iu.test(env.question)){
    await authorize();
@@ -140,8 +158,10 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const initialState=hasRoute?null:session.snapshot();
   // Only an ordinary fresh single-ledger read is eligible. No proposal, loan, implicit edit, or
   // signed recognition/statement route is converted into a different task.
+  let extra:ExtraEntities|undefined;
+  const names=async()=>extra??=await additional!.entityNames!(localText);
   const roleScope=additional?.entityNames&&!freshCheckpoint.pending&&!freshCheckpoint.running&&!freshCheckpoint.failure&&(maybeEntityRead(localText)||ledgerNamedEvidenceSignal(localText))&&
-   localText===env.question?planLedgerEntities(env,await additional.entityNames(localText),affirmed):null;
+   localText===env.question?planLedgerEntities(env,await names(),affirmed):null;
   if(roleScope?.status==='ask'){
    await authorize();recordRoutingTime();
    if(roleScope.options.length)session.rememberLedgerEntityChoice({question:env.question,request:env.requestId,revision:env.dataRevision,access:env.accessRevision,global:env.global.revision,date:env.date,until:Date.now()+900000,selected:affirmed,options:roleScope.options});
@@ -434,8 +454,11 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const localProof=state&&!fresh&&!revisionTask&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
   const priorLocal=correction&&'intent'in correction?correction.intent:refreshLocal??explicitCalculatorLocal??(fresh?freshLocal??undefined:scenarioLocal??(switchRequest?switchLocal??undefined:revisionTask?revisionLocal??undefined:savedObligations?.kind==='calculation'?savedObligations.intent:registryTask?undefined:(!pendingGoal&&!goalRequestSignal(localText)||goalLocal||budgetLocal||scopedLocal)?directLocal??localProof?.intent:undefined));
   // Never run an unverified local read that might have ignored explicitly identified names.
-  const local=scoped?.complete&&(affirmed.length||priorLocal?.action==='read')?scoped.intent:
-   scoped&&!scoped.complete&&priorLocal?.action==='read'?undefined:priorLocal;
+  const preferComplete=scoped?.complete&&!hasRoute&&(!priorLocal||priorLocal.action==='read')&&
+    (affirmed.length||priorLocal?.action==='read'||!freshCheckpoint.active&&!freshCheckpoint.history.length||!freshCheckpoint.pending&&/^(?:покажи|посчитай|выведи|расходы|доходы|траты)\s/iu.test(localText));
+  const complete=preferComplete&&scoped?proveCompleteLedger(scoped,env,session.snapshot()):null;
+  if(preferComplete&&!complete){await authorize();return ask('TASK_READ_SCOPE_CONFLICT','Не удалось подтвердить все условия запроса одновременно. Проверьте период, область и границы суммы; более широкую выборку не считал.');}
+  const local=complete&&scoped?scoped.intent:scoped&&!scoped.complete&&priorLocal?.action==='read'?undefined:priorLocal;
   recordRoutingTime();
   if(localOnly!==null&&!local){
    await authorize();
@@ -447,7 +470,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   let model:AssistantModel|undefined;
   const weakModel=()=>model??=getModel();
   let selectedPreparation:{intent:Intent;compiled:CompiledTask}|undefined=
-   composed?{intent:composed.intent,compiled:composed.compiled}:localProof?{intent:localProof.intent,compiled:localProof.compiled}:undefined;
+   complete&&scoped?{intent:scoped.intent,compiled:complete}:composed?{intent:composed.intent,compiled:composed.compiled}:localProof?{intent:localProof.intent,compiled:localProof.compiled}:undefined;
   let proof:ReturnType<typeof proveLocalTask>|undefined=state?localProof:undefined;
   const serverProof=()=>{if(proof===undefined)proof=proveLocalTask(session.snapshot(),env);return proof?.proof??null;};
   const normalize=(raw:unknown)=>{
@@ -458,17 +481,18 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    additional?.diagnose?.('bare_intent_v1');
    return normalized.reply;
   };
+  let policyReply=false,abstained=false,gap:Gap|null=null;
   let compactInterpretation=false,amountProof:Prepared|null=null;
   const checkedAmount=(v:unknown)=>{
    if(scoped){
     let verified;
-    try{verified=bindLedgerRead(v,scoped,env,session.snapshot());}catch(e){throw new PreparationError(e instanceof Error&&e.message==='TASK_AMOUNT_LITERAL_REQUIRED'?e.message:'TASK_READ_SCOPE_CONFLICT');}
+    try{verified=bindLedgerRead(v,scoped,env,session.snapshot(),policyReply);}catch(e){throw new PreparationError(e instanceof Error&&e.message==='TASK_AMOUNT_LITERAL_REQUIRED'?e.message:'TASK_READ_SCOPE_CONFLICT');}
     if(verified&&!scoped.complete)v=verified;
     else if(verified){const c=compileTask(session.snapshot(),env,scoped.intent);if(c.preparation.status!=='ready'||c.preparation.task.kind!=='read')throw new PreparationError('TASK_READ_SCOPE_CONFLICT');
      amountProof=c.preparation.task;selectedPreparation={intent:scoped.intent,compiled:c};return verified;}
     // For this independently proved read an unrelated/malformed model never acquires
     // permission for a different action. Let non-financial/ambiguous replies abstain.
-    if(scoped.complete&&v&&typeof v==='object'&&'relevance' in v&&v.relevance==='financial')throw new PreparationError('TASK_READ_SCOPE_CONFLICT');
+    if((scoped.complete||policyReply&&!verified)&&v&&typeof v==='object'&&'relevance' in v&&v.relevance==='financial')throw new PreparationError('TASK_READ_SCOPE_CONFLICT');
    }
    const attested=certifyStandaloneAmountRead(v,session.snapshot(),env);
    if(attested==='conflict')throw new PreparationError('TASK_AMOUNT_LITERAL_REQUIRED');
@@ -477,6 +501,23 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    return attested?.value??v;
   };
   const normalizeReply=(raw:unknown,call:CompletionInput):{value:unknown;issue?:WireIssue}=>{
+   policyReply=hasPromptPolicy(call);
+   if(policyReply){
+    try{
+     if(raw&&typeof raw==='object'&&'relevance' in raw&&raw.relevance==='ledger_delta'){
+      const branches=(call.schema as {anyOf?:{properties?:{relevance?:{enum?:string[]}}}[]}).anyOf;
+      if(!branches?.some(b=>b.properties?.relevance?.enum?.includes('ledger_delta')))throw Error('TASK_READ_SCOPE_CONFLICT');
+      raw=normalizeDelta(raw,scoped?.locked??[],env.question);
+     }
+    }catch{throw new PreparationError('TASK_READ_SCOPE_CONFLICT');}
+    try{gap=readGap(raw,env.question,scoped?.locked??[]);}catch{throw new PreparationError('TASK_CLARIFICATION_EVIDENCE_INVALID');}
+    // The historical connected pilot explicitly verifies ambiguous/null with a
+    // reviewer. Only the ordinary account runtime opts into the newer terminal
+    // policy for this *unstructured* legacy envelope. A typed gap is disjoint.
+    abstained=!!gap||additional?.ordinaryAbstention===true&&isDeepStrictEqual(raw,{relevance:'ambiguous',intent:null});
+    if(abstained&&!gap)gap={field:'task',quote:null,known:[]};
+    if(abstained)return {value:{relevance:'ambiguous',intent:null}};
+   }
    compactInterpretation=call.protocol===compactUnderstandingProtocol;
    if(!compactInterpretation)return {value:checkedAmount(normalize(raw))};
    const result=normalizeUnderstandingWire(raw,env);
@@ -500,6 +541,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const strong=additional?.strong;
    const weakReady=additional?.weakReady!==false;
     const repair=!strong&&weakReady&&additional?.weakRecovery===true;
+   const candidates=additional?.entityNames&&ledgerContextSignal(env.question)?mentionedLedgerNames(env,await names()).filter(c=>!scoped?.locked.some(f=>f.field===c.field&&f.value===c.label)):[];
    const currentState=session.snapshot();
    const evidence=currentState.pending||currentState.running||currentState.failure?null:sharedReportEvidence(env.question,env.date);
    const proofOnly=!!evidence||!weakReady&&(!!serverProof()||!!proveIndependentReadComposition(currentState,env)||!!proveLocalComposition(currentState,env));
@@ -509,7 +551,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    if(strong&&(weakReady||proofOnly)&&(!input.context.pending||freshBoundary)&&!hasRoute&&dispatch==='allow'&&(!weakReady&&proofOnly||independentReport||!proofOnly&&requiresIndependentStrongInterpretation(input.question)))await recordRoute('complex_scope');
    if(!journal.receipt.route||journal.receipt.route.reason==='invalid_review'){
     const replayingReviewRecovery=journal.receipt.route?.reason==='invalid_review';
-    const call=weakUnderstandingCall(input,journal.receipt.calls[0],repair,scoped?.hints);
+    const call=weakUnderstandingCall(input,journal.receipt.calls[0],repair,scoped?.hints,scoped?.locked,resumed,candidates);
     let weak;
     try{
      const chosen=weakModel();
@@ -528,6 +570,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     }
     if(weak){
      const {value:normalized,issue}=normalizeReply(weak.value,call);
+     if(abstained&&!journal.receipt.route&&journal.receipt.calls.length===1)return normalized;
      const snapshot=session.snapshot();
      const assessed=assessInterpretation(normalized,snapshot,env);
      const diagnostic=issue??assessed.detail??assessed.failure;
@@ -545,7 +588,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
      if(!repair)throw new AssistantError('ASSISTANT_MODEL_CHANGED');
      const snapshot=session.snapshot(),first=journal.receipt.calls[0],reason=journal.receipt.route?.reason;
      if(!first||!mayRecoverInterpretation(snapshot,env))throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
-     const original=weakUnderstandingCall(input,first,true,scoped?.hints);
+     const original=weakUnderstandingCall(input,first,true,scoped?.hints,scoped?.locked,resumed,candidates);
      if(first.fingerprint!==nextCallFingerprint(original))throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
      if(reason==='weak_truncation'&&!confirmedTruncation(first))throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
      const firstReply=normalizeReply(first.value,original);
@@ -597,6 +640,11 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
      current.question===env.question&&isDeepStrictEqual(intent,selectedPreparation?.intent)?selectedPreparation?.compiled:undefined,
    observe:additional?.observe,
    review:async(input,reply,compiled)=>{
+    // An authenticated, non-executing abstention needs no paid opinion. An
+    // old/unknown receipt with a review already sent must finish that exact path.
+    if(abstained&&reply.relevance==='ambiguous'&&reply.intent===null&&compiled===null&&!journal.receipt.route&&journal.receipt.calls.length===1){
+     additional?.reviewDecision?.('server_proof');return true;
+    }
     const verifyStarted=performance.now();
     const snapshot=session.snapshot();
     // A recovered interpretation must not switch into mutation or interface
@@ -685,6 +733,13 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    if(composed&&!isDeepStrictEqual(compiled,composed.compiled))return false;
    additional?.reviewDecision?.('local_grammar');return true;
   }}):await session.run(env,provider,services);
+  const savedGap=gap as Gap|null;
+  if(result.status==='ambiguous'&&abstained&&savedGap&&!session.snapshot().pending&&!session.snapshot().running){
+   await authorize();
+   const known=[...(scoped?.locked??[]).map(({field,quote})=>({field,quote})),...savedGap.known];
+   session.rememberSemanticGap({...savedGap,known,question:env.question,revision:env.dataRevision,access:env.accessRevision,global:env.global.revision,date:env.date,until:Date.now()+900000});
+   return {result,localClarification:false,dependencyIds:[],answer:{registryVersion,mode:'clarification' as const,text:gapText(savedGap),clarificationDraft:{question:env.question,quote:savedGap.quote},notice:{kind:'clarification' as const,code:'TASK_CLARIFICATION_REQUIRED'}}};
+  }
   if(result.status==='explanation'&&result.preparation.status==='explanation'){
    const subject=result.preparation.subject;
    if(subject.kind==='purchase_analysis'){

@@ -1,3 +1,5 @@
+import {hasAdditionalAction} from './analyzer-next-clause.ts';
+import {runtimeDependencySignal,independentActionClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
 /** Source-grounded, positive single-read scopes. The local catalogue never leaves the server.
  * A fuzzy name can produce a question, never a filter. Unconsumed prose is not proof. */
 import type {PoolClient} from 'pg';
@@ -9,7 +11,7 @@ import {intentVersion,parseIntent,type ConditionEdit,type SimpleIntent} from '..
 import {compileTask,type Environment,type State} from '../../../packages/analyzer/src/next/tasks.ts';
 import {literalReadFilter} from '../../../packages/analyzer/src/next/read-filters.ts';
 import {foldSource,sourceNameIndex} from '../../../packages/analyzer/src/next/source-literals.ts';
-import {isExactPeriodLiteral} from '../../../packages/analyzer/src/next/period.ts';
+import {isExactPeriodLiteral,periodExpression,periodFacts} from '../../../packages/analyzer/src/next/period.ts';
 import {amountMeaning,equivalentAmountBound} from '../../../packages/analyzer/src/next/amount-bound-evidence.ts';
 import {isDeepStrictEqual} from 'node:util';
 export type ExtraEntities={banks:string[];merchants:string[];overflow:boolean};
@@ -89,6 +91,20 @@ function directory(env:Environment,x:ExtraEntities):Directory{
  for(const name of x.merchants)add('merchant',name,name,name,{merchant:name,merchantExact:true});
  return {rows,extras:x};
 }
+/** Hints are not bindings. Only bounded literal mentions from the current owner's
+ * directory; in particular a compound OR does not turn these labels into AND filters. */
+export function ledgerContextSignal(q:string){return q.length<=2000&&/(?:расход|доход|трат|покупк|операци|истори[ию] платеж|категори)/iu.test(q);}
+export function mentionedLedgerNames(env:Environment,x:ExtraEntities){
+ const q=' '+foldSource(env.question).replace(/[^\p{L}\p{N}-]+/gu,' ')+' ',rows=directory(env,x).rows,out:{field:Role;label:string}[]=[];
+ const includes=(v:string)=>q.includes(' '+clean(v).replace(/[^\p{L}\p{N}-]+/gu,' ').trim()+' ');
+ for(const r of rows){
+  if(out.length>=16||out.filter(v=>v.field===r.field).length>=4)continue;
+  const bankAlias=r.field==='bank'&&(q.match(/[\p{L}]+(?:[-–][\p{L}]+)?/gu)??[]).some(w=>literalReadFilter('bank',w)?.bankId===r.id);
+  if(!bankAlias&&!r.aliases.some(a=>a.length>=2&&includes(a)))continue;
+  if(!out.some(o=>o.field===r.field&&o.label===r.label))out.push({field:r.field,label:r.label});
+ }
+ return out;
+}
 type NameCache=Map<string,string|null>;
 function exact(r:Ref,s:string,env:Environment,cache:NameCache){
  if(r.aliases.includes(clean(s)))return true;
@@ -149,7 +165,7 @@ function segment(q:string,env:Environment,d:Directory){
 // existing specialised protocol, rather than flattening them into an intersection.
 const rolesPrefix=/(?:^|[\s,])((?:по|в)\s+(?:подкатегории|категории|банку|банке|магазину|магазине|контрагенту|сч[её]ту)|на\s+(?:сч[её]те|карте)|(?:со|с)\s+(?:сч[её]та|карты)|у\s+(?:продавца|контрагента))(?=\s)/giu;
 export function ledgerNamedEvidenceSignal(q:string){
- return q.length<=720&&/(?:сколько|покаж|найди|выведи|потрат|расход|доход|покупк|посчитай)/iu.test(q)&&
+ return q.length<=720&&!hasAdditionalAction(foldSource(q))&&!independentActionClauses(q)&&!runtimeDependencySignal(q)&&/(?:сколько|покаж|найди|выведи|потрат|расход|доход|покупк|посчитай)/iu.test(q)&&
   !/(?:^|[^\p{L}])(?:или|вместо|исключи|кроме|без|не|добавь|перенеси|исправь|создай|переименуй|удали|назначь|передай|переведи|перечисли деньги|отправь деньги|сравни|сопоставь)(?=$|[^\p{L}])/iu.test(q)&&
   new RegExp(rolesPrefix.source,'iu').test(q);
 }
@@ -170,12 +186,35 @@ function distance(a:string,b:string){ // bounded edit distance is only a suggest
  for(let i=0;i<a.length;i++){const next=[i+1];for(let j=0;j<b.length;j++)next.push(Math.min(row[j+1]!+1,next[j]!+1,row[j]!+Number(a[i]!==b[j])));row=next;}
  return row[b.length]!;
 }
-export type ScopePlan={status:'ready';complete:boolean;intent:Read;entries:Entry[];directory:Directory;hints:Record<string,unknown>;bindings:NonNullable<Environment['readEntityBindings']>};
+export type LedgerFact={field:string;quote:string;value?:unknown};
+/** Only terminal positive period/amount operands on an explicitly labelled isolated ledger read.
+ * No windows inferred inside a quoted label, or inside OR/negative/comparison clauses. */
+function partialLiterals(q:string,date:string):Clause[]{
+ if(!ledgerNamedEvidenceSignal(q)||/[;\n]/u.test(q))return [];
+ const source=q.trim().replace(/[.!?]+$/u,''),masked=source.replace(/«[^»]*»|"[^"]*"|“[^”]*”/gu,v=>' '.repeat(v.length));
+ // A date of posting or one side of a comparison is not the global operation period.
+ if(/проводк|зачислен|прошл.*нынеш|нынеш.*прошл|кажд\p{L}* (?:период|месяц)|разниц|динамик|сравн|сопостав/iu.test(masked))return [];
+ const facts:Clause[]=[];
+ const prefix=/^((?:За|В) [^,;]+?)\s+(?=(?:покажи|посчитай|выведи|найди|расходы|доходы)\s)/iu.exec(masked)?.[1];
+ const suffix=/(?:^|\s)(за [^,;]+)$/iu.exec(masked)?.[1];
+ const periods=[...new Set([prefix,suffix].filter((v):v is string=>!!v&&isExactPeriodLiteral(v,date)))];
+ if(periods.length===1){try{const proven=periodFacts(masked,date);if(proven.length===1)facts.push({field:'period',expression:periods[0]!});}catch{/* Multiple incompatible spans are not proof. */}}
+ // The price of a single purchase is not a threshold on the sum of a group.
+ // Only bind a terminal, explicitly per-operation operand in this partial grammar.
+ const operation=/(?:^|[,;]\s*|\sтолько\s+)(покупки|операции|сумма (?:покупки|операции))\s+([^,;]+)$/iu.exec(masked);
+ if(operation&&amountMeaning(operation[2]!,true)){
+  facts.push({field:'amount',expression:operation[2]!});
+  if(/^покупки$/iu.test(operation[1]!))facts.push({field:'kind',expression:operation[1]!});
+ }
+ return facts;
+}
+export type ScopePlan={status:'ready';complete:boolean;intent:Read;entries:Entry[];directory:Directory;locked:LedgerFact[];hints:Record<string,unknown>;bindings:NonNullable<Environment['readEntityBindings']>};
 export type ScopeQuestion={status:'ask';text:string;options:EntityOffer[]};
 export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:EntityOffer[]=[]):ScopePlan|ScopeQuestion|null{
  if(!maybeEntityRead(env.question)&&!ledgerNamedEvidenceSignal(env.question))return null;
  const d=directory(env,x),full=maybeEntityRead(env.question)?segment(env.question,env,d):null,complete=!!full;
- const s=full??{metric:'expenses' as const,clauses:declaredEntities(env.question)};
+ const declared=full?[]:declaredEntities(env.question);
+ const s=full??{metric:(/доход|заработ/iu.test(head.exec(env.question)?.[0]??'')?'income':'expenses') as 'income'|'expenses',clauses:declared.length?[...declared,...partialLiterals(env.question,env.date)]:[]};
  if(!s.clauses.length)return null;
  const cache:NameCache=new Map(),entries:Entry[]=[],conditions:ConditionEdit[]=[];
  for(const [index,c] of s.clauses.entries()){
@@ -209,27 +248,68 @@ export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:Enti
  // Optional small dictionaries; private parties and merchants are never bulk exported.
  for(const field of ['categories','bank','accounts'] as const){const xs=d.rows.filter(r=>r.field===field);
   if(xs.length&&xs.length<=8&&!env.ledgerPartialRoles?.some(r=>r===field)&&xs.every(r=>r.label.length<=40&&!/\d/u.test(r.label)))hints[field]=xs.map(r=>r.label);}
- return {status:'ready',complete,intent:{version:intentVersion,action:'read',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},parameters:{metric:verifiedMetric,grouping:'none',comparison:'none',conditions,options:{}}},
+ const locked:LedgerFact[]=entries.map(e=>({field:e.ref.field,quote:e.clause.expression,value:e.ref.label}));
+ for(const c of s.clauses)if(c.field==='amount'||c.field==='period'||c.field==='kind'){
+  const value=c.field==='amount'?amountMeaning(c.expression,true):c.field==='period'?periodExpression(c.expression,env.question,env.date):'purchase';
+  locked.push({field:c.field,quote:c.expression,value});
+ }
+ const metricQuote=(full?.bare?entries[0]?.clause.expression:head.exec(env.question)?.[0]?.trim())??'';
+ if(metricQuote&&(complete||/^(?:(?:покажи|посчитай|выведи|найди) )?(?:расходы|траты|доходы)$/iu.test(metricQuote))&&
+   (complete||!/(?:количеств|сколько раз|число|средн|максим|миним|возврат|поступлен|доход.*расход|расход.*доход)/iu.test(env.question)))locked.push({field:'metric',quote:metricQuote,value:verifiedMetric});
+ return {status:'ready',complete,locked,intent:{version:intentVersion,action:'read',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},parameters:{metric:verifiedMetric,grouping:'none',comparison:'none',conditions,options:{}}},
   entries,directory:d,hints,bindings};
+}
+/** No inference, no financial read. Compare the entire locally prepared plan with every
+ * independent material source operand before selecting the free execution lane. */
+export function proveCompleteLedger(plan:ScopePlan,env:Environment,state:State){
+ if(!plan.complete||state.pending||state.running||state.failure)return null;
+ try{
+  const c=compileTask(state,env,plan.intent),p=c.preparation;
+  if(p.status!=='ready'||p.task.kind!=='read')return null;
+  const q=p.task.node.query,f=q.filter as Record<string,unknown>;
+  if(q.metric!==plan.intent.parameters.metric||q.grouping!=='none'||q.comparison!=='none')return null;
+  for(const entry of plan.entries)if(!Object.entries(entry.ref.value).every(([k,v])=>isDeepStrictEqual(f[k],v)))return null;
+  for(const fact of plan.locked){
+   if(fact.field==='period'&&!Object.entries(fact.value as Record<string,string>).every(([k,v])=>f[k]===v))return null;
+   if(fact.field==='kind'&&f.kind!==fact.value)return null;
+   if(fact.field==='amount'){
+    const a=amountMeaning(fact.quote,true);if(!a||f.amountBasis!=='absolute_operation')return null;
+    const min=a.kind==='gt'?String(BigInt(a.low)+1n):['gte','eq','range'].includes(a.kind)?a.low:null;
+    const max=a.kind==='lt'?String(BigInt(a.low)-1n):['lte','eq'].includes(a.kind)?a.low:a.kind==='range'?a.high:null;
+    if(min!=null&&f.amountFrom!==min||max!=null&&f.amountThrough!==max)return null;
+   }
+  }
+  return c;
+ }catch{return null;}
 }
 /** A received model can use another grammatical case / role, or omit a constraint.
  * Every positive model claim must agree with one and only one *proven* source slot;
  * execution always uses the complete source plan, never the incomplete model plan. */
-export function bindLedgerRead(raw:unknown,plan:ScopePlan,env:Environment,state:State){
+export function bindLedgerRead(raw:unknown,plan:ScopePlan,env:Environment,state:State,delta=false){
  if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).length!==2||!('relevance'in raw)||raw.relevance!=='financial'||!('intent'in raw))return null;
  let m;try{m=parseIntent(raw.intent);}catch{return null;}
  if(m.action!=='read')return null;
  if(!plan.complete){
-  if(m.binding.mode!=='new')return null;
+  if(m.binding.mode!=='new')throw Error('TASK_READ_SCOPE_CONFLICT');
   if(m.parameters.rowSelection||m.parameters.groupFilter)throw Error('TASK_READ_SCOPE_CONFLICT');
+  const lockedMetric=delta?plan.locked.find(f=>f.field==='metric'):null;
+  if(lockedMetric&&m.parameters.metric!==null&&m.parameters.metric!==lockedMetric.value)throw Error('TASK_READ_SCOPE_CONFLICT');
   const conditions=m.parameters.conditions.map(c=>({...c})),cache:NameCache=new Map();
   for(const entry of plan.entries){
    const matched=conditions.filter(c=>c.field===entry.ref.field&&c.op==='set'&&(clean(c.expression)===clean(entry.clause.expression)||exact(entry.ref,c.expression,env,cache)));
-   if(matched.length!==1||matched[0]!.op!=='set')throw Error('TASK_READ_SCOPE_CONFLICT');
+   if(delta&&matched.length===0&&!conditions.some(c=>c.field===entry.ref.field||c.op==='set'&&clean(c.expression)===clean(entry.clause.expression))){conditions.push({field:entry.ref.field,op:'set',expression:entry.clause.expression});continue;}
+   if(matched.length!==1||conditions.filter(c=>c.field===entry.ref.field).length!==1||matched[0]!.op!=='set')throw Error('TASK_READ_SCOPE_CONFLICT');
    matched[0]!.expression=entry.clause.expression;
   }
+  if(delta)for(const fact of plan.locked){
+   if(fact.field!=='period'&&fact.field!=='amount'&&fact.field!=='kind')continue;
+   const supplied=conditions.filter(c=>c.field===fact.field);
+   if(supplied.length&&(supplied.length!==1||supplied[0]!.op!=='set'||!(supplied[0]!.expression===fact.quote||fact.field==='amount'&&equivalentAmountBound(supplied[0]!.expression,fact.quote))))throw Error('TASK_READ_SCOPE_CONFLICT');
+   if(supplied.length&&supplied[0]!.op==='set')supplied[0]!.expression=fact.quote;
+   else conditions.push({field:fact.field,op:'set',expression:fact.quote});
+  }
   // The ordinary engine still owns period, numeric, logical and presentation checks.
-  return {relevance:'financial' as const,intent:{...m,parameters:{...m.parameters,conditions}}};
+  return {relevance:'financial' as const,intent:{...m,parameters:{...m.parameters,...(lockedMetric?{metric:plan.intent.parameters.metric}:{}),conditions}}};
  }
  if(m.binding.mode!=='new'||m.parameters.rowSelection||m.parameters.groupFilter||Object.keys(m.parameters.options).length||
    m.parameters.metric!==plan.intent.parameters.metric||m.parameters.comparison!==null&&m.parameters.comparison!=='none'||m.parameters.grouping!==null&&m.parameters.grouping!=='none'||

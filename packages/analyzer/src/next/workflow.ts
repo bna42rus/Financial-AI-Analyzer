@@ -102,6 +102,8 @@ export class PrototypeSession {
  snapshot():State{return clone(this.state);}
  /** Commit only after the actual guarded financial read. The prior ordinary
   * task stays in history but is no longer the implicit continuation target. */
+ rememberSemanticGap(gap:NonNullable<State['semanticGap']>){if(this.state.pending||this.state.running)fail('TASK_CONTEXT_INCOMPATIBLE');this.state.semanticGap=clone(gap);this.state.revision++;}
+ clearSemanticGap(){if(this.state.semanticGap){delete this.state.semanticGap;this.state.revision++;}}
  rememberLedgerEntityChoice(choice:NonNullable<State['ledgerEntityChoice']>){
   if(this.state.pending||this.state.running)fail('TASK_CONTEXT_INCOMPATIBLE');
   this.state.ledgerEntityChoice=clone(choice);this.state.revision++;
