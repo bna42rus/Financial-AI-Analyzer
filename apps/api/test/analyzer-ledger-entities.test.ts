@@ -57,3 +57,20 @@ test('a registered alias binds only to a merchant actually seen by the owner; ch
  const e={...env,question:'Покажи расходы в подкатегории «Продукты» за октябрь 2026',catalog:{...catalog,categories:[...catalog.categories,{id:id(70),name:'Продукты',parentId:catalog.categories[1]!.id,role:'expense',hidden:false}]}};
  const p=planLedgerEntities(e,x);assert.ok(p?.status==='ready');assert.deepEqual(p.bindings.items[0]?.value,{categoryIds:[catalog.categories[1]!.id],subcategoryIds:[id(70)]});
 });
+
+test('arbitrary owner bank with exact label or alias never means merchant, unknown, or other',()=>{
+ const banks=['named:северный учебный банк','named:втб','named:альфа-банк','named:райффайзенбанк','other'];
+ for(const [alias,id] of [['Северному учебному банку',banks[0]],['VTB',banks[1]],['Альфа-Банку',banks[2]],['Raiffeisen',banks[3]]]){
+  const question='Покажи расходы по банку «'+alias+'» за октябрь 2026',e={...env,question};
+  const p=planLedgerEntities(e,{banks,merchants:['ВТБ'],overflow:false});assert.ok(p?.status==='ready'&&p.complete,alias);
+  const c=compileTask(state,{...e,readEntityBindings:p.bindings},p.intent).preparation;assert.ok(c.status==='ready'&&c.task.kind==='read');assert.equal(c.task.node.query.filter.bankId,id);
+ }
+ for(const v of ['Чужой банк','Банк не определён'])assert.equal(planLedgerEntities({...env,question:'Покажи расходы по банку «'+v+'» за октябрь 2026'},{banks,merchants:[],overflow:false})?.status,'ask');
+ const conflict=planLedgerEntities({...env,question:'Покажи расходы по ВТБ за октябрь 2026'},{banks,merchants:['ВТБ'],overflow:false});assert.equal(conflict?.status,'ask');
+});
+
+test('public aliases do not merge two owned issuers, and ambiguous typing does not select a filter',()=>{
+ const q='Покажи расходы по банку «Учебный банк» за октябрь 2026';
+ const p=planLedgerEntities({...env,question:q},{banks:['named:ао учебный банк','named:ооо учебный банк'],merchants:[],overflow:false});
+ assert.ok(p?.status==='ask');assert.equal(p.options.length,2);
+});

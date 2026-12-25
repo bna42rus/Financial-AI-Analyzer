@@ -128,3 +128,15 @@ test('ambiguous, reversed, impossible and absent statement periods cannot be inf
  ])assert.equal(declaredStatementPeriod(header),undefined);
  assert.deepEqual(declaredStatementPeriod(['Период выписки: с 01.09.2026 по 30.09.2026']),{version:statementPeriodVersion,from:'2026-09-01',through:'2026-09-30',basis:'unspecified',declaredRows:null});
 });
+
+test('generic text PDF requires all pages/columns and an explicit issuer; an OCR/merchant or ambiguous page cannot confer identity',()=>{
+ const row=(v:string[],y:number)=>v.flatMap((s,i)=>s?[{text:s,x:30+130*i,width:s.length*4,y}]:[]);
+ const head=['Дата','Расход','Приход','Валюта','Описание'];
+ const p1=[...row(['Банк: Учебный банк'],803),...row(['Номер счета: 00000000000000000001'],785),...row(head,700),...row(['04.10.2026','123,45','','RUB','Учебный магазин'],650)];
+ const p2=[...row(head,700),...row(['05.10.2026','','10,50','RUB','Возврат'],650)];
+ const parse=(pages:typeof p1[],allow=true)=>parseBankPdf(randomUUID(),new Uint8Array([0]),pages,allow);
+ const f=parse([p1,p2]);assert.equal(f.bank,'named:учебный банк');assert.deepEqual(f.rows.map(r=>r.amountMinor),['-12345','1050']);assert.ok(f.rows.every(r=>r.parser==='generic-pdf/1'));
+ for(const pages of [[p1,p2.slice(head.length)],[p1.slice(1)],[p1,[...p2,{text:'Итого за другой счет',x:30,y:600,width:95}]],[[...p1,{text:'Неоднозначная строка',x:30,y:650,width:175}]]])assert.throws(()=>parse(pages));
+ assert.throws(()=>parse([p1],false)); // this is the gate used for OCR/mixed pages; there is no generic OCR authority.
+ const spoof=syntheticLayout('tbank');spoof[0]![0]!.text='Справка о движении средств';spoof[0]!.push({text:'Платеж tbank.ru',x:390,y:550,width:65});assert.throws(()=>parse(spoof,false));
+});

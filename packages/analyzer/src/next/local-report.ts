@@ -599,7 +599,7 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
  const extra=qualifiedRead(env,active)??scopedComparison(phrase,env)??additionalLocalReport(phrase,env.date)??quotedRead(phrase,env);
  if(extra)return extra;
  const excludeBank=/^(?:посчитай|покажи)(?: расходы)? по всем банкам,? (кроме [\p{L} -]+?)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
- if(excludeBank&&literalReadFilter('bank',excludeBank[1]!)&&(!excludeBank[2]||isExactPeriodLiteral(excludeBank[2],env.date)))
+ if(excludeBank&&literalReadFilter('bank',excludeBank[1]!,env.ownedBankIds)&&(!excludeBank[2]||isExactPeriodLiteral(excludeBank[2],env.date)))
   return baseRead('expenses',[{field:'accounts',op:'clear'},{field:'bank',op:'set',expression:excludeBank[1]!},...(excludeBank[2]?[setPeriod(excludeBank[2])]:[])]);
  const collective=/^(?:покажи|посчитай) (доходы|расходы) и (доходы|расходы)(?: (.*))?$/u.exec(phrase);
  if(collective&&collective[1]!==collective[2]){

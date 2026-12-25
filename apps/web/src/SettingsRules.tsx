@@ -1,3 +1,4 @@
+import {bankLabel} from '../../../packages/finance-core/src/bank-directory';
 import {SelectField} from './SelectField';
 import {api} from './server-client';
 import {foldSearch,SearchField} from './SearchFilter';
@@ -7,7 +8,7 @@ import type {Operation} from '../../../packages/finance-core/src/model';
 import {ruleMatches,validateRule} from '../../../packages/finance-core/src/rules';
 import type {Rule} from '../../../packages/finance-core/src/rules';
 import {safeText,sanitizeText} from '../../../packages/privacy/src/text';
-import {kindNames,roleNames,bankNames,rublesToMinor,minorToRubles,displayBankDate} from './finance-client';
+import {kindNames,roleNames,rublesToMinor,minorToRubles,displayBankDate} from './finance-client';
 import type {FinanceState} from './finance-client';
 import {formatMoney} from './demo/overview';
 import {DraftFrame,useSettingsDraft,operationName} from './settings-draft';
@@ -65,7 +66,7 @@ export function RuleEditor(props:EditorProps&{id:string|null;seed?:Rule;commandS
  }
  function control(k:string,action=false){const group=action?'assignments':'conditions',label=(action?actionNames:conditionNames)[k]!,v=values[group][k]??'';
   let options:Record<string,string>|null=null;
-  if(k==='accountId')options=Object.fromEntries(s.accounts.map(a=>[a.id,a.name]));else if(k==='bankId')options={...bankNames,...Object.fromEntries(s.accounts.map(a=>[a.bankId,bankNames[a.bankId]??a.bankId]))};else if(k==='counterpartyId')options=Object.fromEntries(s.counterparties.filter(p=>p.state==='registered'||p.id===v).map(p=>[p.id,p.name]));else if(k==='counterpartyBankIdentity')options={true:'Совпадает с подтверждённым идентификатором'};else if(k==='kind')options=kindNames;else if(k==='role')options=Object.fromEntries(Object.entries(roleNames).filter(([k])=>k!=='mixed'));else if(k==='direction')options={in:'Поступление',out:'Списание'};else if(k==='analyticsOverride')options={default:'По настройкам',include:'Включить',exclude:'Исключить'};else if(k==='categoryId')options=Object.fromEntries(s.categories.filter(c=>c.parentId===null).map(c=>[c.id,c.name+(c.hidden?' · Скрыта':'')]));else if(k==='subcategoryId')options=Object.fromEntries(s.categories.filter(c=>c.parentId!==null&&c.parentId===assignments.categoryId).map(c=>[c.id,c.name+(c.hidden?' · Скрыта':'')]));
+  if(k==='accountId')options=Object.fromEntries(s.accounts.map(a=>[a.id,a.name]));else if(k==='bankId')options=Object.fromEntries([...new Set([...s.accounts.map(a=>a.bankId),...(typeof v==='string'&&v?[v]:[])])].map(id=>[id,bankLabel(id)]));else if(k==='counterpartyId')options=Object.fromEntries(s.counterparties.filter(p=>p.state==='registered'||p.id===v).map(p=>[p.id,p.name]));else if(k==='counterpartyBankIdentity')options={true:'Совпадает с подтверждённым идентификатором'};else if(k==='kind')options=kindNames;else if(k==='role')options=Object.fromEntries(Object.entries(roleNames).filter(([k])=>k!=='mixed'));else if(k==='direction')options={in:'Поступление',out:'Списание'};else if(k==='analyticsOverride')options={default:'По настройкам',include:'Включить',exclude:'Исключить'};else if(k==='categoryId')options=Object.fromEntries(s.categories.filter(c=>c.parentId===null).map(c=>[c.id,c.name+(c.hidden?' · Скрыта':'')]));else if(k==='subcategoryId')options=Object.fromEntries(s.categories.filter(c=>c.parentId!==null&&c.parentId===assignments.categoryId).map(c=>[c.id,c.name+(c.hidden?' · Скрыта':'')]));
   const update=(value:string)=>setValues(previous=>({...previous,[group]:{...previous[group],[k]:value,...(action&&k==='categoryId'?{subcategoryId:''}:{})}}));
   return <OperationField key={k} label={label} error={errors[(action?'a.':'c.')+k]}>{options?<SelectField disabled={!!linked&&action&&k==='counterpartyId'} value={v} onChange={e=>update(e.target.value)}><option value="">{action?'Не изменять':'Любое значение'}</option>{action&&['categoryId','subcategoryId','counterpartyId'].includes(k)&&<option value="clear">Снять назначение</option>}{Object.entries(options).map(([key,label])=><option key={key} value={key}>{label}</option>)}</SelectField>:<input value={v} maxLength={k.startsWith('amount')?24:160} inputMode={k.startsWith('amount')?'decimal':undefined} onChange={e=>update(e.target.value)}/>}</OperationField>;
  }

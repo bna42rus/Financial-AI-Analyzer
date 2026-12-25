@@ -1,3 +1,5 @@
+import {generalStatement,tableHeader} from './general-table.ts';
+import {declaredBank,namedBank} from '../../finance-core/src/bank-directory.ts';
 import {counterpartyEvidenceKinds} from './counterparty-evidence.ts';
 import {BankPdfError,pdfMoney} from './bank-pdf.ts';
 import {explicitTableNativeMoney} from './native-money.ts';
@@ -9,9 +11,9 @@ import type {Bank} from './contract.ts';
 import {declaredStatementPeriod} from './statement-period.ts';
 import {declaredStatementTotals} from './statement-totals.ts';
 export const localBankAdapter='bank-local/1' as const;
-export const localParserVersions=['sber-card-pdf/4','tbank-movement-pdf/3','ozon-movement-pdf/3','sber-card-pdf/3','tbank-movement-pdf/2','ozon-movement-pdf/2','sber-card-pdf/2','tbank-table/1','ozon-table/1','sber-table/1','tbank-ocr/1','ozon-ocr/1','sber-ocr/1'] as const;
+export const localParserVersions=['generic-table/1','generic-pdf/1','sber-card-pdf/4','tbank-movement-pdf/3','ozon-movement-pdf/3','sber-card-pdf/3','tbank-movement-pdf/2','ozon-movement-pdf/2','sber-card-pdf/2','tbank-table/1','ozon-table/1','sber-table/1','tbank-ocr/1','ozon-ocr/1','sber-ocr/1'] as const;
 const norm=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ').trim();
-const bankName=(s:string):Bank|null=>({'т-банк':'tbank','тбанк':'tbank','тинькофф':'tbank','tbank':'tbank','ozon банк':'ozon','озон банк':'ozon','сбербанк':'sber','сбер':'sber'} as Record<string,Bank>)[norm(s)]??null;
+const bankName=(s:string):Bank|null=>{const b=declaredBank(s);return b&&!namedBank(b)?b:null;};
 export const MAX_TABLE_TEXT=2_000_000,MAX_TABLE_CELLS=40_000;
 /** Exact RFC-style quoting; no delimiter guessing from transaction descriptions. */
 export function csvTable(text:string):string[][]{
@@ -33,7 +35,7 @@ export function csvTable(text:string):string[][]{
  const candidates:string[][][]=[];let limited=false;
  // A wrong delimiter can combine several bounded cells into one oversized
  // cell. Its candidate failure must not prevent trying the actual delimiter.
- for(const delimiter of [';',',','\t'])try{const table=parse(delimiter);if(table.some(r=>r.map(norm).includes('дата операции')&&r.length>=4))candidates.push(table);}catch(error){if(error instanceof BankPdfError&&error.code==='LOCAL_LIMIT')limited=true;}
+ for(const delimiter of [';',',','\t'])try{const table=parse(delimiter);if(table.some(r=>tableHeader(r)&&r.length>=3))candidates.push(table);}catch(error){if(error instanceof BankPdfError&&error.code==='LOCAL_LIMIT')limited=true;}
  if(candidates.length!==1)throw new BankPdfError(candidates.length?'AMBIGUOUS_FORMAT':limited?'LOCAL_LIMIT':'UNSUPPORTED_LAYOUT');return candidates[0]!;
 }
 /** Only explicit textual calendar facts and timezone-marked instants. */
@@ -54,6 +56,10 @@ export function tableDate(value:string){
 /** Self-identifying tables, not an arbitrary mapping wizard or an inferred account. */
 export function parseBankTable(fileId:string,bytes:Uint8Array,table:string[][]):ExtractedFile{
  if(table.length>1100||table.reduce((n,r)=>n+r.length,0)>MAX_TABLE_CELLS)throw new BankPdfError('LOCAL_LIMIT');
+ const hs=table.flatMap((r,i)=>tableHeader(r)?[i]:[]);if(hs.length!==1)throw new BankPdfError('UNSUPPORTED_LAYOUT');
+ const h0=hs[0]!,head=table[h0]!.map(norm),bi=head.indexOf('банк');
+ const issuer=bi>=0?table.slice(h0+1).find(r=>r.some(v=>v.trim()))?.[bi]:table.slice(0,h0).find(r=>norm(r[0]??'')==='банк')?.[1];
+ if(!head.includes('дата операции')||!issuer||!bankName(issuer)||!head.some(k=>['сумма в рублях','сумма операции'].includes(k)))return generalStatement(fileId,bytes,table);
  const headers=table.flatMap((r,i)=>r.map(norm).includes('дата операции')?[i]:[]);if(headers.length!==1)throw new BankPdfError('UNSUPPORTED_LAYOUT');
  const h=headers[0]!,header=table[h]!.map(norm);if(new Set(header).size!==header.length)throw new BankPdfError('AMBIGUOUS_FORMAT');
  const idx=(names:string[])=>header.findIndex(v=>names.includes(v));

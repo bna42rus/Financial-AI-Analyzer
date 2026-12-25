@@ -17,8 +17,10 @@ export const versions=Object.freeze({pipeline:'local-prepare/1',normalizer:'stri
 export const adapterVersions=['source-adapter/1','bank-pdf/1','bank-pdf/2',localBankAdapter] as const;
 export const normalizerVersions=['strict-source/1','strict-source/2','strict-source/3'] as const;
 export type ProcessingVersions=Omit<typeof versions,'adapter'|'sanitizer'|'normalizer'>&{normalizer:typeof normalizerVersions[number]}&{adapter:typeof adapterVersions[number];sanitizer:typeof versions.sanitizer|typeof sourceProfiles[number]};
-export const banks=['tbank','ozon','sber','other'] as const;
-export type Bank=typeof banks[number];
+export {legacyBankIds as banks} from '../../finance-core/src/bank-directory.ts';
+import {legacyBankIds,namedBank,validImportBank} from '../../finance-core/src/bank-directory.ts';
+export type {ImportBank as Bank} from '../../finance-core/src/bank-directory.ts';
+import type {ImportBank as Bank} from '../../finance-core/src/bank-directory.ts';
 export const aliasKinds=['bank_account','card','loan_contract','bank_contract'] as const;
 export type AliasKind=typeof aliasKinds[number];
 export const issueCodes=['INVALID_DATE','INVALID_AMOUNT','INVALID_CURRENCY','INVALID_ACCOUNT','INVALID_DIRECTION','INVALID_BANK_REFERENCE','INVALID_PSEUDONYM'] as const;
@@ -48,7 +50,7 @@ function parseCounterpartyEvidence(value:unknown):CounterpartyEvidence{
 function parseRow(value:unknown,profile:ProcessingVersions['sanitizer'],local=false):PreparedRow{
  const structured=profile!=='text-free/1',identity=profile===sourceSanitizer||profile===localSourceSanitizer||hasBankDescription(profile);
  const r=allowed(value,['ordinal','operationDate','postedDate','amountMinor','currency','direction','account','bankRefHmac',...(structured?['safeSource']:[]),...(identity?['descriptionHmac']:[]),...(local?['parser',...(profile===merchantSourceSanitizer?['counterpartyEvidence','transferAccounts','operationCurrency','operationAmountMinor']:[])]:[])]);
- if(r.transferAccounts!==undefined&&(!Array.isArray(r.transferAccounts)||r.transferAccounts.length>9||r.transferAccounts.some((v:unknown)=>{const p=allowed(v,['bank','kind','hmac']);return !banks.includes(p.bank as Bank)||!aliasKinds.includes(p.kind as AliasKind)||!hmacValue(p.hmac);})))throw new ImportContractError();
+ if(r.transferAccounts!==undefined&&(!Array.isArray(r.transferAccounts)||r.transferAccounts.length>9||r.transferAccounts.some((v:unknown)=>{const p=allowed(v,['bank','kind','hmac']);return !legacyBankIds.some(b=>b===p.bank)||!aliasKinds.includes(p.kind as AliasKind)||!hmacValue(p.hmac);})))throw new ImportContractError();
  const ordinal=count(r.ordinal,1),operationDate=rowDate(r.operationDate),postedDate=r.postedDate===null||r.postedDate===undefined?null:rowDate(r.postedDate),amountMinor=rowAmount(r.amountMinor);
  if(!r.account||typeof r.account!=='object'||Array.isArray(r.account))throw new InvalidRow('INVALID_ACCOUNT');
  const account=allowed(r.account,['kind','hmac']);
@@ -74,8 +76,11 @@ export function validatePreparedBatch(input:unknown){
  const fileIds=new Set<string>();let totalRows=0;
  const files=r.files.map(value=>{
   const f=allowed(value,['fileId','fileHmac','bank','rowsFound','status','error','rows','issues','statementPeriod','statementAccount','statementTotals']),fileId=id(f.fileId),rowsFound=count(f.rowsFound);
-  if(['fileId','fileHmac','bank','rowsFound','status','error','rows','issues'].some(k=>!Object.hasOwn(f,k))||fileIds.has(fileId)||!hmacValue(f.fileHmac)||!banks.includes(f.bank as Bank)||!Array.isArray(f.rows)||!Array.isArray(f.issues))throw new ImportContractError();
+  if(['fileId','fileHmac','bank','rowsFound','status','error','rows','issues'].some(k=>!Object.hasOwn(f,k))||fileIds.has(fileId)||!hmacValue(f.fileHmac)||!validImportBank(f.bank)||!Array.isArray(f.rows)||!Array.isArray(f.issues))throw new ImportContractError();
   fileIds.add(fileId);totalRows+=rowsFound;if(totalRows>MAX_ROWS)throw new ImportContractError();
+  const generic=f.rows.some(row=>row&&typeof row==='object'&&(row.parser==='generic-table/1'||row.parser==='generic-pdf/1'));
+  const genericParser=generic?(f.rows[0] as Record<string,unknown>)?.parser:undefined;
+  if(namedBank(f.bank)&&!generic||generic&&(!local||v.normalizer!=='strict-source/3'||v.sanitizer!==merchantSourceSanitizer||f.bank==='other'||f.status!=='prepared'||f.rows.length===0||f.issues.length||f.statementPeriod!==undefined||f.statementTotals!==undefined||f.statementAccount!==undefined))throw new ImportContractError();
   if(f.status==='blocked'){
    if(f.error!=='LOCAL_READ_FAILED'||f.rows.length||f.issues.length||f.statementPeriod!==undefined||f.statementAccount!==undefined||f.statementTotals!==undefined)throw new ImportContractError();
    return {fileId,fileHmac:f.fileHmac,bank:f.bank as Bank,rowsFound,status:'blocked' as const,error:'LOCAL_READ_FAILED' as const,rows:[],issues:[]} as PreparedFile;
@@ -102,10 +107,12 @@ export function validatePreparedBatch(input:unknown){
     const source=parseSafeSource(item.safeSource,undefined,v.sanitizer as typeof sourceProfiles[number]);
     if(Object.hasOwn(item,'counterpartyEvidence')&&(!source||!['transfer_in','transfer_out'].includes(source.event)||v.normalizer!=='strict-source/3'&&ownTransferEvidence(source.details?.description??'')))throw new ImportContractError();
    }catch{throw new ImportContractError();}}
-   if(local&&(!localParserVersions.includes(item.parser as typeof localParserVersions[number])||!(item.parser as string).startsWith(f.bank+'-')||(item.parser as string).includes('-ocr/')&&(item.safeSource!==null||item.descriptionHmac!==null||item.bankRefHmac!==null)))throw new ImportContractError();
+   if(generic&&(!['generic-table/1','generic-pdf/1'].includes(String(genericParser))||item.parser!==genericParser||item.bankRefHmac!==null||item.counterpartyEvidence!==undefined||item.transferAccounts!==undefined||item.operationCurrency!==undefined||item.operationAmountMinor!==undefined||item.postedDate!==null||!item.account||typeof item.account!=='object'||(item.account as Record<string,unknown>).kind!=='bank_account'))throw new ImportContractError();
+   if(local&&(!localParserVersions.includes(item.parser as typeof localParserVersions[number])||!generic&&!(item.parser as string).startsWith(f.bank+'-')||(item.parser as string).includes('-ocr/')&&(item.safeSource!==null||item.descriptionHmac!==null||item.bankRefHmac!==null)))throw new ImportContractError();
    if(identity&&(!Object.hasOwn(item,'descriptionHmac')||item.descriptionHmac!==null&&!hmacValue(item.descriptionHmac)))throw new ImportContractError();
    try{rows.push(parseRow(item,v.sanitizer as ProcessingVersions['sanitizer'],local));}catch(error){if(!(error instanceof InvalidRow))throw error;issues.push({ordinal:n,code:error.code});}
   }
+  if(generic&&(issues.length||new Set(rows.map(r=>r.account.hmac)).size!==1||rows.some(r=>r.direction==='unknown'&&BigInt(r.amountMinor)!==0n)))throw new ImportContractError();
   rows.sort((a,b)=>a.ordinal-b.ordinal);issues.sort((a,b)=>a.ordinal-b.ordinal);
   let statementPeriod:StatementPeriod|undefined;
   if(f.statementPeriod!==undefined){try{if(f.bank==='other'||rows.some(row=>row.parser?.includes('-ocr/')))throw new Error();statementPeriod=parseStatementPeriod(f.statementPeriod);}catch{throw new ImportContractError();}}

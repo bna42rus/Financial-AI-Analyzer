@@ -2460,7 +2460,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    },
   };
   await persist();
-  const environment:Environment={scope,requestId:body.id,question:body.text,date:claim.row.input.date,global:claim.row.input.global,dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,catalog:initial.catalogSource.catalog,...(initial.catalogSource.ledgerPartialRoles?{ledgerPartialRoles:initial.catalogSource.ledgerPartialRoles}:{}),timezone:expected.timezone};
+  const environment:Environment={scope,requestId:body.id,question:body.text,date:claim.row.input.date,global:claim.row.input.global,dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,catalog:initial.catalogSource.catalog,...(!recognition&&initial.catalogSource.ownedBankIds?{ownedBankIds:initial.catalogSource.ownedBankIds}:{}),...(initial.catalogSource.ledgerPartialRoles?{ledgerPartialRoles:initial.catalogSource.ledgerPartialRoles}:{}),timezone:expected.timezone};
   const contextWithin:NextStoreContext['within']=action=>within(async db=>{await guard(db);return action(db);});
   let nameEvidence:ReturnType<BindNames>|undefined,issuedSource=admissionSource?.issued,sourceFrame=admissionSource?.frame;
   const sourceDigest=recognition?hashSource():undefined;

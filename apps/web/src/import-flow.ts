@@ -5,7 +5,8 @@ import type {prepareLocalBankFiles} from './import-local';
 import {ApiError} from './server-client';
 
 export type LocalIssue={fileId:string;name:string;code:string};
-export type ImportFlowState={phase:'idle'|'local'|'sending'|'retry';issues:LocalIssue[];locked:{fileId:string;name:string}[];error:string};
+export type TablePreview={bank:string;rows:number;credits:string;debits:string};
+export type ImportFlowState={phase:'idle'|'local'|'review'|'sending'|'retry';preview?:TablePreview[];issues:LocalIssue[];locked:{fileId:string;name:string}[];error:string};
 type Input={fileId:string;file:File;password?:string};
 export type ImportDependencies={context:(signal:AbortSignal)=>Promise<LocalContext>;prepare:typeof prepareLocalBankFiles;accept:(batch:PreparedBatch)=>Promise<ImportReport>};
 const initial=():ImportFlowState=>({phase:'idle',issues:[],locked:[],error:''});
@@ -33,13 +34,19 @@ export class ImportFlow{
    this.publish({issues,locked:this.locked.map(i=>({fileId:i.fileId,name:i.file.name}))});
    // All-blocked/password-only attempts stay local; valid files can finish independently.
    if(!result.batch||!result.batch.files.some(f=>f.status==='prepared')){this.publish({phase:'idle'});return;}
-   this.pending=result.batch;for(const input of inputs)input.password=undefined;valid.length=0;inputs.length=0;await this.submit();
+   this.pending=result.batch;for(const input of inputs)input.password=undefined;valid.length=0;inputs.length=0;
+   if(result.batch.files.some(f=>f.rows.some(r=>r.parser==='generic-table/1'||r.parser==='generic-pdf/1'))){
+    const preview=result.batch.files.filter(f=>f.status==='prepared').map(f=>{let credit=0n,debit=0n;for(const row of f.rows){const n=BigInt(row.amountMinor);if(n>0n)credit+=n;else debit-=n;}return {bank:f.bank,rows:f.rows.length,credits:credit.toString(),debits:debit.toString()};});
+    this.publish({phase:'review',preview});return;
+   }
+   await this.submit();
   }catch(error){if(this.current(turn))this.publish({phase:'idle',error:error instanceof ApiError?error.message:'Не удалось подготовить загрузку. Выберите файлы заново.'});}
   finally{if(this.current(turn))this.controller=null;for(const input of inputs)input.password=undefined;}
  }
+ async confirm(){if(this.state.phase==='review'&&!this.disposed)await this.submit();}
  async retry(){if(this.state.phase==='retry'&&!this.disposed)await this.submit();}
  private async submit(){
-  const batch=this.pending;if(!batch)return;this.publish({phase:'sending',error:''});
+  const batch=this.pending;if(!batch)return;this.publish({phase:'sending',preview:undefined,error:''});
   try{const report=await this.dependencies.accept(batch);if(this.disposed||this.pending!==batch)return;this.pending=null;this.publish({phase:'idle'});this.accepted(report);}
   catch(error){if(this.disposed||this.pending!==batch)return;
    const expired=error instanceof ApiError&&['IMPORT_CONTEXT_EXPIRED','IMPORT_CONTEXT_CHANGED','INVALID_IMPORT_PAYLOAD','IMPORT_BATCH_REUSED','IMPORT_FILE_REUSED'].includes(error.code);
@@ -49,6 +56,7 @@ export class ImportFlow{
  }
  recover(report:ImportReport){if(this.pending?.batchId===report.batchId&&!this.disposed){this.pending=null;this.publish({phase:'idle',error:''});this.accepted(report);}}
  close(){
+  if(this.state.phase==='review'){this.pending=null;this.publish({phase:'idle',preview:undefined,error:''});}
   if(this.state.phase==='local'){++this.turn;this.controller?.abort();this.controller=null;this.publish({phase:'idle',error:''});}
   this.locked=[];this.publish({issues:[],locked:[]});
   // An uncertain handoff retains only the same sanitized batch for idempotent retry.

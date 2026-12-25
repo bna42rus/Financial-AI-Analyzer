@@ -1,3 +1,4 @@
+import {explicitBankRole} from './read-filters.ts';
 import {compileGroupFilter} from '../group-filter.ts';
 import {localSavingsReviewPlan,validateSavingsReviewResult,validateSavingsPlanSnapshot,freshSavingsFollowup,freshSavingsPlanSection,freshSavingsGraphClauses,freshSavingsReviewSteps,savingsReviewSourceSteps,resolveFreshSavingsReviewSource,selectedSavingsProjection} from './savings-followup.ts';
 import type {SavingsFollowup,SavingsReviewBaseline,SavingsReviewResult,StoredSavingsReview,SavingsPlanSource,SavingsReviewPrior,SavedGraphSavingsSource} from './savings-followup.ts';
@@ -130,7 +131,7 @@ export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;re
   ledgerEntityChoice?:{question:string;options:LedgerEntityOffer[];selected:LedgerEntityOffer[];request:string;revision:string;access:string;global:number;date:string;until:number};
   failedComposition?:{graph:SavedCompositionGraph;dataRevision:string};lastSource?:{requestId:string;request:FinancialSourceRequest};education?:import('./concept-dialogue.ts').EducationContext;purchaseContext?:PurchaseContext;eventExpenseDraft?:import('./event-expense-dialogue.ts').EventExpenseDraft;scopedReadContext?:import('./scoped-selection.ts').SavedScopedReadContext};
 export type LedgerEntityOffer={label:string;reply:string;field:'bank'|'categories'|'accounts'|'counterparties'|'merchant';id:string;literal:string;clause:number};
-export type Environment={scope:TaskScope;requestId:string;question:string;date:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;catalog:Catalog;timezone?:string;registrySnapshot?:RegistrySnapshot;marketSourcesOnly?:true;ledgerPartialRoles?:ReadonlyArray<keyof Catalog>;readEntityBindings?:{question:string;items:{field:Condition;expression:string;value:OperationsFilter}[]}};
+export type Environment={scope:TaskScope;requestId:string;question:string;date:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;catalog:Catalog;timezone?:string;registrySnapshot?:RegistrySnapshot;marketSourcesOnly?:true;ownedBankIds?:readonly string[];ledgerPartialRoles?:ReadonlyArray<keyof Catalog>;readEntityBindings?:{question:string;items:{field:Condition;expression:string;value:OperationsFilter}[]}};
 type Header={requestId:string;scope:TaskScope;revision:number;dataRevision:string;accessRevision:string;presentation:Presentation;parent:string|null;recovery?:{pending:State['pending'];active:string|null;globalRevision:number;date:string;timezone:string|null}};
 type Work=
   {kind:'proposal';change:NextChange;sourceAnswerId:string|null}|{kind:'read';node:TaskNode}|{kind:'read_report';queries:ReportRead[];goalBudget?:GoalDraft}|
@@ -809,7 +810,8 @@ function expressionEdit(field:Condition,expression:string,env:Environment,base:Q
  // Issued only by the server's full source parse in this request, not deserializable from model input.
  const grounded=env.readEntityBindings?.question===env.question?env.readEntityBindings.items.filter(v=>v.field===field&&v.expression===expression):[];
  if(grounded.length===1&&env.question.includes(expression))return {field,op:'set',value:parseOperationsFilter(grounded[0]!.value)};
- const literal=literalReadFilter(field,expression);
+ const bankFieldProved=field==='bank'&&explicitBankRole(env.question,expression);
+ const literal=literalReadFilter(field,expression,bankFieldProved?env.ownedBankIds:undefined);
  if(literal){
   if(!sourceOccurrences(expression,env.question).length)fail('TASK_EVIDENCE_MISSING');
   return {field,op:'set',value:parseOperationsFilter(literal)};

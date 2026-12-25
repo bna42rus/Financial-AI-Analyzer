@@ -6257,3 +6257,14 @@ test('R11 weak-only recovery repairs invalid interpretation once, checks money a
   assert.equal(calls,before+3);
  }finally{await target.close();}
 });
+
+test('ordinary analyzer uses a genuinely owned unlisted bank and never reads a foreign or merchant bank name',async()=>{
+ const bank='named:северный учебный банк',foreign='named:чужой банк';
+ for(const [owner,id] of [['first',bank],['second',foreign]] as const)await within(async db=>{
+  const v=await financeView(db,owner),acc=randomUUID();await acceptAccount(db,owner,importEpoch(v),{id:acc,bankId:id,systemName:'Отдельный учебный счёт',type:'bank_account'});
+  await syntheticOperations(db,owner,1,acc,v.categories.find(c=>c.name==='Продукты'&&c.parentId===null)!.id,'Тестовый продавец',{date:'2026-10-04',amountMinor:'-87654'});
+ },owner);
+ const success=await run({...await body(),text:'Покажи расходы по банку «Северному учебному банку» за октябрь 2026.'});assert.equal(success.statusCode,200,success.body);
+ const v=success.json();assert.equal(v.result.status,'completed',success.body);assert.equal(v.answer.query.filter.bankId,bank);assert.equal(v.answer.query.filter.merchant,undefined);assert.equal(v.answer.analysis.value,'87654');assert.equal(calls,0);
+ const denied=await run({...await body(),text:'Покажи расходы по банку «Чужой банк» за октябрь 2026.'});assert.equal(denied.statusCode,200,denied.body);assert.equal(denied.json().answer.notice?.code,'TASK_ENTITY_CHOICE_REQUIRED');assert.equal(denied.json().answer.query,undefined);assert.equal(calls,0);
+});

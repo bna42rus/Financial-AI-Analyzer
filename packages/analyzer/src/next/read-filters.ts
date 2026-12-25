@@ -5,18 +5,20 @@ import type {Environment} from './tasks.ts';
 import {isExactPeriodLiteral,periodExpression} from './period.ts';
 import {singleWeekday} from './weekdays.ts';
 
-const banks=[
- {id:'tbank',name:/^(?:т[ -]?банк(?:у|а|е)?|тинькофф|t-?bank)$/u},
- {id:'sber',name:/^(?:сбер(?:банк)?(?:у|а|е)?|sber(?:bank)?)$/u},
- {id:'ozon',name:/^(?:ozon|озон)(?:[ -]банк(?:у|а|е)?)?$/u},
-] as const;
+import {legacyBankLiteral,ownerBankLiteral} from '../../../finance-core/src/bank-directory.ts';
 
-export function literalReadFilter(field:Condition,expression:string):OperationsFilter|null{
+export function explicitBankRole(question:string,expression:string):boolean{
+ const q=foldSource(question),e=foldSource(expression).replace(/^"|"$/gu,'');
+ if(!e)return false;
+ return sourceOccurrences(expression,question).some(span=>/(?:^| )(?:банку|банке|банка|банк|всем банкам) "?$/u.test(q.slice(0,span.start).replace(/,?\s*$/u,' ')))||
+  (e.startsWith('кроме ')&&q.includes('по всем банкам, '+e)||e.startsWith('кроме ')&&q.includes('по всем банкам '+e));
+}
+export function literalReadFilter(field:Condition,expression:string,owned?:readonly string[]):OperationsFilter|null{
  const text=foldSource(expression);
  if(field==='bank'){
   const exclude=text.startsWith('кроме '),name=exclude?text.slice(6):text;
-  const bank=banks.find(entry=>entry.name.test(name));
-  return bank?(exclude?{excludedBank:bank.id}:{bankId:bank.id}):null;
+  const bank=owned?ownerBankLiteral(name.replace(/^"|"$/gu,''),owned,true):legacyBankLiteral(name);
+  return bank?(exclude?{excludedBank:bank}:{bankId:bank}):null;
  }
  if(field==='categories'&&/^(?:без категории|без назначенной категории|нет категории)$/u.test(text))return {uncategorized:true};
  if(field==='categories'&&/^(?:без подкатегории|есть категория, но нет подкатегории)$/u.test(text))
@@ -45,10 +47,10 @@ export function namedReadEvidence(field:string,expression:string,env:Environment
  if(sourceOccurrences(expression,env.question).length)return null;
  const spans=namedSourceSpans(env.question);
  if(field==='bank'){
-  const wanted=literalReadFilter('bank',expression);
+  const wanted=literalReadFilter('bank',expression,env.ownedBankIds);
   if(!wanted)return null;
   const bankMatches=spans.flatMap(span=>{
-   const filter=literalReadFilter('bank',span.text);
+   const filter=literalReadFilter('bank',span.text,explicitBankRole(env.question,span.text)?env.ownedBankIds:undefined);
    if(!filter)return [];
    const prefix=foldSource(env.question.slice(0,span.start));
    if(filter.excludedBank){

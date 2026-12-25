@@ -6,7 +6,8 @@ import {extractSafeSource,parseSafeSource,hasBankDescription,merchantSourceSanit
 import {dateFact,uuid} from '../../finance-core/src/model.ts';
 import {parsePersistedMinor} from '../../finance-core/src/money.ts';
 import {validatedNativeMoney} from './native-money.ts';
-import {aliasKinds,banks,MAX_FILES,MAX_ROWS,parseContext,validatePreparedBatch,versions} from './contract.ts';
+import {validImportBank} from '../../finance-core/src/bank-directory.ts';
+import {aliasKinds,MAX_FILES,MAX_ROWS,parseContext,validatePreparedBatch,versions} from './contract.ts';
 import type {AliasKind,Bank,Context,IssueCode,PreparedBatch,PreparedFile,PreparedRow,ProcessingVersions} from './contract.ts';
 import {adapterVersions} from './contract.ts';
 import {parseStatementPeriod,statementPeriodVersion,statementPeriodVersion2} from './statement-period.ts';
@@ -14,7 +15,7 @@ import type {StatementPeriod} from './statement-period.ts';
 import {parseStatementTotals,statementTotalsVersion} from './statement-totals.ts';
 import type {StatementTotals} from './statement-totals.ts';
 
-export type LocalContext=Context&{key:string;expiresAt:string;sourceProfiles?:readonly string[];normalizers?:readonly string[];statementPeriodVersion?:string;statementPeriodVersions?:readonly string[];statementTotalsVersion?:string};
+export type LocalContext=Context&{key:string;expiresAt:string;sourceProfiles?:readonly string[];normalizers?:readonly string[];statementPeriodVersion?:string;statementPeriodVersions?:readonly string[];statementTotalsVersion?:string;genericTableVersion?:string};
 /** Adapter extraction only. Raw text, names and extra columns are never copied. Structured codes need an explicit sanitizer profile. */
 export type ExtractedRow={operationDate:unknown;postedDate?:unknown;amountMinor:unknown;currency:unknown;direction:unknown;account:{kind:AliasKind;value:unknown};bankReference?:unknown;[localOnly:string]:unknown};
 export type ExtractedFile={fileId:string;bank:Bank;bytes:Uint8Array;rows:ExtractedRow[];statementPeriod?:StatementPeriod;statementAccount?:ExtractedRow['account'];statementTotals?:StatementTotals;error?:'LOCAL_READ_FAILED';[localOnly:string]:unknown};
@@ -64,8 +65,9 @@ export async function createLocalPreparation(input:LocalContext,signal?:AbortSig
   if(!Array.isArray(files)||!files.length||files.length>MAX_FILES||files.reduce((n,f)=>n+(Array.isArray(f.rows)?f.rows.length:MAX_ROWS+1),0)>MAX_ROWS)throw new LocalPreparationError('PREPARATION_LIMIT');
   const prepared:PreparedFile[]=[],ids=new Set<string>();
   for(const file of files){
-   check();const fileId=uuid(file.fileId);if(ids.has(fileId)||!banks.includes(file.bank)||!(file.bytes instanceof Uint8Array)||!Array.isArray(file.rows)||file.error!==undefined&&file.error!=='LOCAL_READ_FAILED')throw new LocalPreparationError('INVALID_LOCAL_FILE');ids.add(fileId);
+   check();const fileId=uuid(file.fileId);if(ids.has(fileId)||!validImportBank(file.bank)||!(file.bytes instanceof Uint8Array)||!Array.isArray(file.rows)||file.error!==undefined&&file.error!=='LOCAL_READ_FAILED')throw new LocalPreparationError('INVALID_LOCAL_FILE');ids.add(fileId);
    const result:PreparedFile={fileId,fileHmac:await fileFingerprint(file.bytes),bank:file.bank,rowsFound:file.rows.length,status:file.error?'blocked':'prepared',error:file.error??null,rows:[],issues:[]};
+   if(file.rows.some(r=>r.parser==='generic-table/1'||r.parser==='generic-pdf/1')&&input.genericTableVersion!=='generic-table/1')throw new LocalPreparationError('GENERIC_TABLE_UNAVAILABLE');
    if(!file.error)for(let index=0;index<file.rows.length;index++){
     const row=file.rows[index]!,ordinal=index+1;
     try{
@@ -84,11 +86,11 @@ export async function createLocalPreparation(input:LocalContext,signal?:AbortSig
      const safeSource=sanitizer==='text-free/1'?null:parseSafeSource(source,amountMinor,sanitizer);
      let counterpartyEvidence:PreparedRow['counterpartyEvidence'];
      const descriptionForEvidence=typeof row.localDescription==='string'?row.localDescription:'';
-     const extractedTransfers=normalizer==='strict-source/3'?transferIdentifiers(descriptionForEvidence):[];
+     const extractedTransfers=normalizer==='strict-source/3'&&row.parser!=='generic-table/1'&&row.parser!=='generic-pdf/1'?transferIdentifiers(descriptionForEvidence):[];
      const transferAccounts:NonNullable<PreparedRow['transferAccounts']>=[];
      for(const entry of extractedTransfers)if(entry.kind!=='phone')for(const bank of ['tbank','ozon','sber'] as const)transferAccounts.push({bank,kind:entry.kind,hmac:await identifier(bank,entry.kind,entry.value)});
      const transferEvidence=Array.isArray(row.localCounterpartyEvidence)?row.localCounterpartyEvidence:extractedTransfers;
-     if(adapter===localBankAdapter&&sanitizer===merchantSourceSanitizer&&typeof row.parser==='string'&&(row.parser.endsWith('-table/1')||normalizer==='strict-source/3'&&row.parser.endsWith('-pdf/3'))&&direction!=='unknown'&&!!safeSource&&['transfer_in','transfer_out'].includes(safeSource.event)&&financialTransferText(descriptionForEvidence)&&(normalizer==='strict-source/3'||!ownTransferEvidence(descriptionForEvidence))&&Array.isArray(transferEvidence)){
+     if(adapter===localBankAdapter&&sanitizer===merchantSourceSanitizer&&typeof row.parser==='string'&&row.parser!=='generic-table/1'&&row.parser!=='generic-pdf/1'&&(row.parser.endsWith('-table/1')||normalizer==='strict-source/3'&&row.parser.endsWith('-pdf/3'))&&direction!=='unknown'&&!!safeSource&&['transfer_in','transfer_out'].includes(safeSource.event)&&financialTransferText(descriptionForEvidence)&&(normalizer==='strict-source/3'||!ownTransferEvidence(descriptionForEvidence))&&Array.isArray(transferEvidence)){
       const values=transferEvidence.flatMap(entry=>{
        if(!entry||!counterpartyEvidenceKinds.includes(entry.kind))return [];
        const kind=entry.kind as CounterpartyEvidenceKind,value=fullCounterpartyIdentifier(kind,entry.value);

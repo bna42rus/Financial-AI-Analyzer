@@ -31,7 +31,7 @@ export function resolveDirectScopedRead(parsed:ParsedDirectScopedRead,env:Enviro
  const base={kind:'scoped_selection' as const,period};
  if(parsed.mode==='expense_union'){
   const groups=parsed.groups.map(g=>{
-   const categoryId=category(g.category),bankId=g.bank?literalReadFilter('bank',g.bank)?.bankId:undefined;
+   const categoryId=category(g.category),bankId=g.bank?literalReadFilter('bank',g.bank,env.ownedBankIds)?.bankId:undefined;
    if(g.bank&&!bankId)throw new TypeError('TASK_ENTITY_MISSING');
    return {categoryId,...(bankId?{bankId}:{})};
   });

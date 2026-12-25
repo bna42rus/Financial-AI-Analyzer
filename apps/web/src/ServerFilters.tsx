@@ -1,9 +1,9 @@
+import {bankLabel} from '../../../packages/finance-core/src/bank-directory';
 import {searchExpressionError} from '../../../packages/finance-core/src/operations';
 import {DateInput,validDateValue} from './DateInput';
 import {useId,useState} from 'react';
 import {ChevronDown} from 'lucide-react';
 import type {FinanceState} from './finance-client';
-import {bankNames} from './finance-client';
 import type {WorkspaceFilters} from './workspace';
 import {allHistory} from './workspace';
 import {AccountFilter} from './AccountFilter';
@@ -25,6 +25,6 @@ export function ServerFilters({state,value,onChange,disabled}:{state:FinanceStat
   </div><div className={styles.actions}><button type="button" className={styles.reset} onClick={()=>{setResetVersion(n=>n+1);onChange({...allHistory,categoryIds:[]},['period','bank','accounts','categories','search']);}}>Сбросить</button><button type="button" className={styles.expand} aria-expanded={expanded} aria-controls={detailsId} aria-label={expanded?'Скрыть подробности фильтров':'Показать подробности фильтров'} title="Подробности фильтров" onClick={()=>setExpanded(v=>!v)}><ChevronDown size={17} aria-hidden="true"/></button></div></div>
   {(!validDateValue(value.from)||!validDateValue(value.through))&&<p role="alert" className={styles.dateError}>Проверьте даты: укажите существующие день, месяц и год.</p>}
   {searchExpressionError(value.search)&&<p role="alert" className={styles.dateError}>{searchExpressionError(value.search)}</p>}
-  {expanded&&<section id={detailsId} className={styles.details} aria-label="Подробности общих фильтров"><dl><div><dt>Поиск</dt><dd>{value.search||'Без поиска'}</dd></div><div><dt>Период</dt><dd>{period}</dd></div><div><dt>Банк</dt><dd>{value.bankId?bankNames[value.bankId]??'Другой банк':'Все банки'}</dd></div><div><dt>Счёт</dt><dd>{value.accountIds?value.accountIds.map(id=>state.accounts.find(a=>a.id===id)?.name??'Недоступный счёт').join(', '):state.accounts.find(a=>a.id===value.accountId)?.name??'Все счета'}</dd></div><div className={styles.wide}><dt>Категории</dt><dd>{value.categoryIds.length?<ul>{value.categoryIds.map(id=><li key={id}>{categoryName(id)}{state.categories.some(c=>c.parentId===id)&&<ul>{state.categories.filter(c=>c.parentId===id).map(c=><li key={c.id}>{c.name}</li>)}</ul>}</li>)}</ul>:'Все категории'}</dd></div></dl></section>}
+  {expanded&&<section id={detailsId} className={styles.details} aria-label="Подробности общих фильтров"><dl><div><dt>Поиск</dt><dd>{value.search||'Без поиска'}</dd></div><div><dt>Период</dt><dd>{period}</dd></div><div><dt>Банк</dt><dd>{value.bankId?bankLabel(value.bankId):'Все банки'}</dd></div><div><dt>Счёт</dt><dd>{value.accountIds?value.accountIds.map(id=>state.accounts.find(a=>a.id===id)?.name??'Недоступный счёт').join(', '):state.accounts.find(a=>a.id===value.accountId)?.name??'Все счета'}</dd></div><div className={styles.wide}><dt>Категории</dt><dd>{value.categoryIds.length?<ul>{value.categoryIds.map(id=><li key={id}>{categoryName(id)}{state.categories.some(c=>c.parentId===id)&&<ul>{state.categories.filter(c=>c.parentId===id).map(c=><li key={c.id}>{c.name}</li>)}</ul>}</li>)}</ul>:'Все категории'}</dd></div></dl></section>}
  </fieldset>;
 }

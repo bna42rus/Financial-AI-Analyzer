@@ -1,8 +1,9 @@
+import {generalStatement,tableHeader} from './general-table.ts';
 import {extractSafeSource} from './safe-source.ts';
 import {dateFact} from '../../finance-core/src/model.ts';
 import {parsePersistedMinor} from '../../finance-core/src/money.ts';
 import type {BankDate} from '../../finance-core/src/model.ts';
-import type {Bank} from './contract.ts';
+import type {KnownAdapterBank as Bank} from '../../finance-core/src/bank-directory.ts';
 import type {ExtractedRow,ExtractedFile} from './local.ts';
 import {declaredStatementPeriod} from './statement-period.ts';
 import {declaredStatementTotals} from './statement-totals.ts';
@@ -93,7 +94,41 @@ function account(bank:Bank,first:Line[]){
 }
 /** Parse only observed versioned layouts. Only finite safe signals may survive; raw descriptions/document/auth codes are discarded.
  * Document/auth codes are not certified stable transaction IDs and cannot drive automatic dedupe. */
-export function parseBankPdf(fileId:string,bytes:Uint8Array,layout:PdfLayout):ExtractedFile{
+function parseGenericTextPdf(id:string,bytes:Uint8Array,pages:Line[][]):ExtractedFile{
+ const bad=():never=>{throw new BankPdfError('UNSUPPORTED_LAYOUT');};
+ const table:string[][]=[];let layout:string[]|null=null;
+ for(const [p,lines] of pages.entries()){
+  const headers=lines.flatMap((line,i)=>tableHeader(line.items.map(v=>v.text))?[i]:[]);if(headers.length!==1)return bad();
+  const h=headers[0]!,items=lines[h]!.items,labels=items.map(v=>norm(v.text));
+  if(items.length>40||items.some((v,i)=>v.width<0||i>0&&v.x-items[i-1]!.x<5||i<items.length-1&&v.x+v.width>items[i+1]!.x+1))return bad();
+  if(p){
+   if(h!==0||JSON.stringify(labels)!==JSON.stringify(layout))return bad();
+  }else{
+   layout=labels;
+   for(const line of lines.slice(0,h)){
+    if(/^(?:выписка(?: по счету)?|account statement)$/u.test(norm(line.text)))continue;
+    const match=/^([^:]{1,60}):\s*(.+)$/u.exec(line.text);
+    if(match)table.push([match[1]!,match[2]!]);else if(line.items.length===2)table.push(line.items.map(v=>v.text));else return bad();
+   }
+   table.push(labels);
+  }
+  let n=0;
+  for(const [ix,line] of lines.slice(h+1).entries()){
+   if(ix===lines.length-h-2&&norm(line.text)===`страница ${p+1} из ${pages.length}`)continue;
+   const cells=Array<string>(items.length).fill('');
+   for(const v of line.items){
+    const c=items.findLastIndex(head=>v.x>=head.x-1);
+    if(c<0||v.width<0||c+1<items.length&&v.x+v.width>items[c+1]!.x+1)return bad();
+    // Reject overlapping columns or multi-line/wrapped rows rather than silently joining different payments.
+    if(cells[c])return bad();cells[c]=v.text;
+   }
+   table.push(cells);n++;
+  }
+  if(!n)return bad();
+ }
+ const f=generalStatement(id,bytes,table);for(const r of f.rows)r.parser='generic-pdf/1';return f;
+}
+export function parseBankPdf(fileId:string,bytes:Uint8Array,layout:PdfLayout,allowGeneric=false):ExtractedFile{
  if(bytes.length>MAX_PDF_BYTES||layout.length>MAX_PDF_PAGES)throw new BankPdfError('LOCAL_LIMIT');
  let n=0,chars=0;for(const page of layout)for(const i of page){n++;chars+=i.text.length;if(![i.x,i.y,i.width].every(Number.isFinite))throw new BankPdfError('UNSUPPORTED_LAYOUT');}
  if(n>MAX_PDF_ITEMS||chars>MAX_PDF_TEXT)throw new BankPdfError('LOCAL_LIMIT');if(!chars)throw new BankPdfError('OCR_REQUIRED');
@@ -101,9 +136,10 @@ export function parseBankPdf(fileId:string,bytes:Uint8Array,layout:PdfLayout):Ex
  // The issuer must appear before the first table, or in the publisher URL, rather than in a transfer description.
  const intro=norm(first.slice(0,first.findIndex(l=>/дата операции|дата и время.*сумма/.test(norm(l.text)))<0?first.length:first.findIndex(l=>/дата операции|дата и время.*сумма/.test(norm(l.text)))).map(l=>l.text).join(' '));
  const matches:Bank[]=[];
- if(/справка о движении средств/.test(intro)&&(/т.?банк|тинькофф/.test(intro)||/tbank\.ru/.test(all)))matches.push('tbank');
+ if(/справка о движении средств/.test(intro)&&(/т.?банк|тинькофф/.test(intro)||/tbank\.ru/.test(intro)))matches.push('tbank');
  if(/справка о движении/.test(intro)&&/озон банк/.test(intro))matches.push('ozon');
  if(/выписка/.test(intro)&&/сбербанк/.test(intro))matches.push('sber');
+ if(!matches.length&&allowGeneric)return parseGenericTextPdf(fileId,bytes,pages);
  if(matches.length!==1)throw new BankPdfError(matches.length?'AMBIGUOUS_FORMAT':'UNKNOWN_FORMAT');
  const bank=matches[0]!,alias=account(bank,first),rows:ExtractedRow[]=[];
  const tableStart=first.findIndex(l=>/дата операции|дата и время.*сумма/.test(norm(l.text)));

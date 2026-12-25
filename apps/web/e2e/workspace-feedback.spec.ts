@@ -5,7 +5,8 @@ import {createServer} from 'vite';
 import type {ViteDevServer} from 'vite';
 import {fileURLToPath} from 'node:url';
 import {syntheticDetail,syntheticPreview} from '../test/synthetic-finance';
-import {syntheticCsv} from '../../../packages/imports/test/tabular-fixtures';
+import {syntheticPdf} from '../../../packages/imports/test/synthetic-pdf';
+import {syntheticCsv,syntheticXlsx} from '../../../packages/imports/test/tabular-fixtures';
 import {aggregate} from '../../../packages/finance-core/src/graph';
 import {calculateOverview,defaultOverview,parseOverviewView} from '../../../packages/finance-core/src/overview';
 import {queryOperations,parseOperationsQuery} from '../../../packages/finance-core/src/operations';
@@ -23,7 +24,7 @@ async function setup(page:Page,saved=false){
   else if(path==='/finance/overview'){const resultData=calculateOverview(state.operations,state,body.filter??{},body.widgets??defaultOverview().widgets,new Date(),'Europe/Moscow',!!body.table);if(body.table)for(const w of resultData.widgets){const all=w.tablePoints??[],end=body.table.offset+body.table.limit;w.tablePoints=all.slice(body.table.offset,end);w.tableNextOffset=end<all.length?end:null;}result={generation:state.generation,revision:state.revision,timezone:'Europe/Moscow',budgetOptions:[],...resultData};}
   else if(path==='/finance/overview-views')result={views};
   else if(path==='/finance/classification'){if(body.start){h.classification.state='queued';h.classification.canStart=false;h.classification.passId='pass-1';}result=h.classification;}
-  else if(path==='/finance/import-context')result={contextId:body.contextId,generation:state.generation,keyVersion:crypto.randomUUID(),key:Buffer.alloc(32,17).toString('base64url'),expiresAt:new Date(Date.now()+600000).toISOString()};
+  else if(path==='/finance/import-context')result={genericTableVersion:'generic-table/1',sourceProfiles:['bank-source/5'],normalizers:['strict-source/3'],contextId:body.contextId,generation:state.generation,keyVersion:crypto.randomUUID(),key:Buffer.alloc(32,17).toString('base64url'),expiresAt:new Date(Date.now()+600000).toISOString()};
   else if(path==='/finance/import-accept'){const counts={rowsFound:body.files.reduce((n:number,f:any)=>n+f.rows.length,0),pending:body.files.reduce((n:number,f:any)=>n+f.rows.length,0),created:0,existing:0,updated:0,notImported:0,removed:0,review:0};h.report={schemaVersion:1,batchId:body.batchId,generation:state.generation,revision:state.revision,status:'accepted',stage:'server_accepted',createdAt:new Date().toISOString(),finishedAt:null,counts:{...counts,files:body.files.length,blockedFiles:0},transactionCounts:{total:0,created:0,existing:0,updated:0,review:0},newAccountIds:[],files:body.files.map((f:any)=>({fileId:f.fileId,bank:f.bank,blocked:false,error:null,counts:{...counts},transactionCounts:{total:0,created:0,existing:0,updated:0,review:0},issues:[]}))};result=h.report;status=202;}
   else if(path==='/finance/imports')result={batches:h.report?[{batchId:h.report.batchId,status:h.report.status,createdAt:h.report.createdAt,finishedAt:h.report.finishedAt,files:h.report.files.length,rowsFound:h.report.counts.rowsFound}]:[],nextCursor:null};
   else if(path==='/finance/import-status'){expect(body.batchId).toBe(h.report.batchId);result=h.report;}
@@ -131,3 +132,21 @@ test('unsaved workspace navigation can stay, discard or save before leaving',asy
 test('widget visibility keeps one device selected and all editing actions stay in the footer',async({page})=>{await setup(page);await page.getByRole('button',{name:'Настроить виджет: Расходы по категориям',exact:true}).click();const form=page.getByRole('form',{name:'Конструктор виджета'}),desktop=form.getByRole('checkbox',{name:'На компьютере',exact:true}),mobile=form.getByRole('checkbox',{name:'На телефоне',exact:true});await mobile.uncheck();await expect(desktop).toBeDisabled();await mobile.check();await desktop.uncheck();await expect(mobile).toBeDisabled();await desktop.check();for(const name of ['Применить','Создать копию','Сбросить','По умолчанию','Удалить виджет'])await expect(form.locator('footer').getByRole('button',{name,exact:true})).toBeVisible();await expect(form.getByRole('button',{name:'Закрыть',exact:true})).toHaveCount(0);});
 
 test('local category tree also offers a shared bank/account tree and a local summary',async({page})=>{await setup(page);await page.getByRole('button',{name:'Настроить виджет: Расходы по категориям',exact:true}).click();const form=page.getByRole('form',{name:'Конструктор виджета'});await chooseOption(form.getByLabel('Банки и счета — источник',{exact:true}),'custom');await form.getByRole('button',{name:'Банки и счета',exact:true}).click();const picker=page.getByRole('dialog',{name:'Выбор банков и счетов',exact:true});await picker.getByRole('checkbox').first().check();await page.keyboard.press('Escape');await expect(form.getByLabel('Локальные условия виджета',{exact:true})).toContainText('Счета');await expect(form.getByLabel('Локальные условия виджета',{exact:true})).toContainText('выбрано для виджета');});
+
+test('generic CSV, XLSX and text PDF are shown for owner confirmation before any import is sent',async({page})=>{
+ const h=await setup(page);const account='00000000000000000001';
+ const rows=[['Банк','Северный Учебный Банк'],['Номер счета',account],['Дата','Расход','Приход','Валюта','Описание'],['02.10.2026','100,01','','RUB','Учебная покупка'],['03.10.2026','','20,02','RUB','Учебный возврат']];
+ const item=(text:string,x:number,y:number)=>({text,x,y,width:text.length*4});
+ const layout=[[item('Банк: Северный Учебный Банк',30,810),item('Номер счета: '+account,30,786),
+ ...rows.slice(2).flatMap((r,i)=>r.flatMap((v,k)=>v?[item(v,[20,110,210,310,400][k]!,730-i*30)]:[]))]];
+ const files=[{name:'Private.csv',mimeType:'text/csv',buffer:Buffer.from(rows.map(r=>r.join(';')).join('\n'))},{name:'Private.xlsx',mimeType:'application/octet-stream',buffer:Buffer.from(syntheticXlsx({rows}))},{name:'Private.pdf',mimeType:'application/pdf',buffer:Buffer.from(syntheticPdf(layout))}];
+ await page.getByRole('button',{name:'Загрузить файлы',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'Загрузка выписок'});await dialog.getByLabel('Файлы выписок').setInputFiles(files);await dialog.getByRole('button',{name:'Загрузить',exact:true}).click();
+ const preview=dialog.getByRole('region',{name:'Проверка выписки'});await expect(preview.getByRole('listitem')).toHaveCount(3);
+ for(const row of await preview.getByRole('listitem').all()){await expect(row).toContainText('Северный учебный банк');await expect(row).toContainText('100,01');await expect(row).toContainText('20,02');}
+ expect(h.requests.some(r=>r.path==='/finance/import-accept')).toBe(false);await preview.getByRole('button',{name:'Подтвердить импорт'}).click();
+ await expect.poll(()=>h.requests.filter(r=>r.path==='/finance/import-accept').length).toBe(1);const b=h.requests.find(r=>r.path==='/finance/import-accept')!.body;
+ expect(b.files.map((f:any)=>f.rows[0].parser)).toEqual(['generic-table/1','generic-table/1','generic-pdf/1']);
+ expect(b.files.every((f:any)=>f.bank==='named:северный учебный банк'&&f.rows.length===2&&!f.statementPeriod)).toBe(true);
+ expect(JSON.stringify(b)).not.toContain(account);expect(JSON.stringify(b)).not.toContain('Private.');
+});

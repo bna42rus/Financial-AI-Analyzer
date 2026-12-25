@@ -21,12 +21,12 @@ import {prepareFinance,loadFinance,withPreparedImport} from './finance.ts';
 import {canonicalAccount} from './finance-structure.ts';
 import {stableJSON} from './finance-history.ts';
 import {HttpError} from './types.ts';
-import {merchantSourceStorageAvailable,statementPeriodStorageAvailable,statementPeriodV2StorageAvailable,statementTotalsStorageAvailable} from './import-profiles.ts';
+import {genericTableStorageAvailable,merchantSourceStorageAvailable,statementPeriodStorageAvailable,statementPeriodV2StorageAvailable,statementTotalsStorageAvailable} from './import-profiles.ts';
 import {reconcilesStatementRows,statementPeriodVersion2} from '../../../packages/imports/src/statement-period.ts';
 import {reconcilesStatementTotals} from '../../../packages/imports/src/statement-totals.ts';
 
 export const IMPORT_CHUNK=50;
-const bankNames:Record<Bank,string>={tbank:'Т-Банк',ozon:'Ozon Банк',sber:'Сбербанк',other:'Другой банк'};
+import {bankLabel,namedBank} from '../../../packages/finance-core/src/bank-directory.ts';
 
 /** After acceptance, prepared context TTL is no longer a worker credential.
  * Retries still require current access, epoch, key and the identical canonical request. */
@@ -36,6 +36,7 @@ export async function acceptImport(db:PoolClient,userId:string,input:unknown){
   const state=await prepareFinance(db,userId);
   if(context.generation!==state.generation||context.keyVersion!==state.key_version)throw new HttpError(409,'IMPORT_CONTEXT_CHANGED');
   const {batch}=validatePreparedBatch(input);
+  if(batch.files.some(f=>f.rows.some(r=>r.parser==='generic-table/1'||r.parser==='generic-pdf/1'))&&!await genericTableStorageAvailable(db))throw new HttpError(503,'IMPORT_SOURCE_PROFILE_UNAVAILABLE');
   if(batch.versions.sanitizer===merchantSourceSanitizer&&!await merchantSourceStorageAvailable(db))throw new HttpError(503,'IMPORT_SOURCE_PROFILE_UNAVAILABLE');
   if(batch.files.some(f=>f.statementPeriod)&&!await statementPeriodStorageAvailable(db))throw new HttpError(503,'IMPORT_SOURCE_PROFILE_UNAVAILABLE');
   const extended=batch.files.some(f=>f.statementPeriod?.version===statementPeriodVersion2);
@@ -65,7 +66,7 @@ export async function acceptImport(db:PoolClient,userId:string,input:unknown){
        if(!conflict){
         linked=randomUUID();
         const n=Number((await db.query('SELECT count(*)::int AS n FROM finance.account WHERE user_id=$1 AND bank_id=$2',[userId,file.bank])).rows[0].n);
-        const name=bankNames[file.bank]+' · Счёт '+(n+1);
+        const name=bankLabel(file.bank)+' · Счёт '+(n+1);
         await db.query("INSERT INTO finance.account(user_id,id,bank_id,system_name,display_name,account_type) VALUES($1,$2,$3,$4,$4,'other')",[userId,linked,file.bank,name]);
         await db.query('INSERT INTO finance.account_alias(user_id,id,account_id,alias_type,alias_hmac) VALUES($1,$2,$3,$4,$5)',[userId,randomUUID(),linked,a.kind,a.hmac]);
         await db.query('INSERT INTO finance.ingestion_account(user_id,id,batch_id,account_id) VALUES($1,$2,$3,$4)',[userId,randomUUID(),batch.batchId,linked]);
@@ -154,7 +155,7 @@ export async function processImport(db:PoolClient,userId:string,batchId:string){
   if(alias&&alias.bank_id!==bank){await db.query("UPDATE finance.ingestion_row SET status='issue',issue='ACCOUNT_MATCH_CONFLICT',payload=NULL WHERE user_id=$1 AND id=$2",[userId,entry.id]);continue;}
   if(alias)accountId=canonicalAccount(graph,alias.account_id).id;
   else{
-   accountId=randomUUID();const name=bankNames[bank]+' · Счёт '+(graph.accounts.filter(a=>a.bankId===bank).length+1),type=row.account.kind==='loan_contract'?'loan':'other';
+   accountId=randomUUID();const name=bankLabel(bank)+' · Счёт '+(graph.accounts.filter(a=>a.bankId===bank).length+1),type=row.account.kind==='loan_contract'?'loan':'other';
    await db.query('INSERT INTO finance.account(user_id,id,bank_id,system_name,display_name,account_type) VALUES($1,$2,$3,$4,$4,$5)',[userId,accountId,bank,name,type]);
    await db.query('INSERT INTO finance.account_alias(user_id,id,account_id,alias_type,alias_hmac) VALUES($1,$2,$3,$4,$5)',[userId,randomUUID(),accountId,row.account.kind,row.account.hmac]);
    await db.query('INSERT INTO finance.ingestion_account(user_id,id,batch_id,account_id) VALUES($1,$2,$3,$4)',[userId,randomUUID(),batchId,accountId]);
@@ -176,7 +177,7 @@ export async function processImport(db:PoolClient,userId:string,batchId:string){
   if(prior&&!row.safeSource?.details&&hasBankDescription(prior.versions.sourceSanitizer)&&prior.source_kind===signals.sourceKind){if(prior.versions.sourceSanitizer===merchantSourceSanitizer)signals.merchantText=prior.merchant_text;signals.description=prior.description;signals.bankCategory=prior.bank_category;signals.sourceMcc=prior.source_mcc;}
   const source=prior&&!row.safeSource?{sourceKind:prior.source_kind,merchantText:prior.merchant_text,description:prior.description,bankCategory:prior.bank_category,sourceMcc:prior.source_mcc}:signals;
   const unchanged=prior&&(!row.operationCurrency||row.operationCurrency===prior.operation_currency&&row.operationAmountMinor===prior.operation_amount_minor?.toString())&&sameCalendar(row.operationDate,prior.operation_date)&&sameCalendar(row.postedDate,prior.posted_date)&&prior.source_kind===source.sourceKind&&prior.merchant_text===source.merchantText&&prior.description===source.description&&prior.bank_category===(source.bankCategory??prior.bank_category)&&prior.source_mcc===(source.sourceMcc??prior.source_mcc)&&sameSource(row,{transactionId,fileHmac:'',ordinal:0,bankRefHmac:prior.bank_ref_hmac,operationDate:prior.operation_date,postedDate:prior.posted_date,amountMinor:prior.amount_minor,currency:prior.currency,direction:prior.direction??row.direction});
-  const parser=row.parser??(bank==='other'?batch.versions.adapter:batch.versions.adapter===bankPdfAdapter?pdfParserVersions[bank]:batch.versions.adapter==='bank-pdf/1'?legacyPdfParserVersions[bank]:batch.versions.adapter);
+  const parser=row.parser??(bank==='other'||namedBank(bank)?batch.versions.adapter:batch.versions.adapter===bankPdfAdapter?pdfParserVersions[bank]:batch.versions.adapter==='bank-pdf/1'?legacyPdfParserVersions[bank]:batch.versions.adapter);
   const inheritedDescription=prior&&!row.safeSource?.details&&prior.source_kind===source.sourceKind&&hasBankDescription(prior.versions.sourceSanitizer);
   const sourceProfile=inheritedDescription?prior.versions.sourceSanitizer:row.safeSource?batch.versions.sanitizer:prior?.versions.sourceSanitizer??prior?.versions.sanitizer??batch.versions.sanitizer;
   const textEvidence=row.safeSource?.details&&'textEvidence' in row.safeSource.details?row.safeSource.details.textEvidence:inheritedDescription?prior.versions.sourceTextEvidence:undefined;

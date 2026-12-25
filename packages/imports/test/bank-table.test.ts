@@ -129,3 +129,25 @@ test('explicit original currency survives only the current structured table cont
   const old=await prepare(file);assert.equal(old.files[0]!.rows[0]!.operationCurrency,undefined);
  }finally{session.dispose();}
 });
+
+test('general statement accepts arbitrary declared issuers and signed or split RUB minor units only; no completeness claim',async()=>{
+ const csv=(bank:string)=>'Банк;'+bank+'\nНомер счета;00000000000000000001\nКоличество операций;2\nДата;Списание;Поступление;Валюта;Описание\n01.10.2026;100,01;;RUB;Учебная покупка\n02.10.2026;;20,02;RUB;Учебный возврат';
+ for(const [label,id] of [['ВТБ','named:втб'],['Alfa-Bank','named:альфа-банк'],['Raiffeisen','named:райффайзенбанк'],['Северный Учебный Банк','named:северный учебный банк']]){
+  const f=parse(csv(label!));assert.equal(f.bank,id);assert.deepEqual(f.rows.map(r=>r.amountMinor),['-10001','2002']);assert.ok(f.rows.every(r=>r.parser==='generic-table/1'));assert.equal(f.statementPeriod,undefined);
+ }
+ const ownedColumns='Банк счета;Номер собственного счета;Дата;Сумма со знаком;Валюта;Описание\nГородской банк;00000000000000000001;01.10.2026;-12.25;RUB;Учебная операция';
+ assert.equal(parse(ownedColumns).bank,'named:городской банк');
+ assert.throws(()=>parse(ownedColumns.replace('Банк счета;','Банк;')));
+ assert.throws(()=>parse(ownedColumns.replace('Номер собственного счета;','Номер счета;')));
+ const signed='Issuing bank;New Example Bank\nAccount number;00000000000000000001\nDate;Signed Amount;Currency;Description\n2026-10-01;-2.50;RUB;Example\n2026-10-02;100;RUB;Example';
+ assert.deepEqual(parse(signed).rows.map(r=>r.amountMinor),['-250','10000']);
+ for(const v of [csv('Неизвестный банк'),csv('00000000000000000001'),csv('ПАРОЛЬ SECRET'),csv('Учебный Банк').replace(';100,01;;',';100,01;50;'),csv('Учебный Банк').replace(';100,01;;',';;;'),csv('Учебный Банк').replace('01.10.2026','31.02.2026'),csv('Учебный Банк').replace('100,01','10x,01'),csv('Учебный Банк').replace('RUB;Учебная','USD;Учебная'),csv('Учебный Банк').replace('операций;2','операций;3'),csv('Учебный Банк').replace('Количество операций;2','Всего списаний;200,05 RUB'),signed.replace('Signed Amount','Amount'),signed.replace('Currency;Description','Currency;Currency'),signed+'\n2026-10-03;-2.5;RUB',signed.replace('Account number;','Account number;123****')])assert.throws(()=>parse(v));
+ const f=parse(csv('Учебный Банк'));
+ const session=await createLocalPreparation({contextId:randomUUID(),generation:randomUUID(),keyVersion:randomUUID(),key:Buffer.alloc(32,17).toString('base64url'),expiresAt:new Date(Date.now()+60000).toISOString(),normalizers:['strict-source/3'],genericTableVersion:'generic-table/1'},undefined,localBankAdapter,merchantSourceSanitizer);
+ try{
+  const b=await session.prepare(randomUUID(),[f]);assert.equal(validatePreparedBatch(b).report.counts.validRows,2);assert.ok(!JSON.stringify(b).includes('00000000000000000001'));
+  for(const mutate of [(f:any)=>f.bank='named:Ложный', (f:any)=>f.rows[1].parser='tbank-table/1',(f:any)=>f.rows[0].parser='generic-pdf/1',(f:any)=>f.statementPeriod={version:'statement-period/1',basis:'operation',declaredRows:2,from:'2026-10-01',through:'2026-10-31'},(f:any)=>f.rows[0].direction='unknown',(f:any)=>f.rows[0].account.hmac='a'.repeat(64),(f:any)=>f.rows[0].bankRefHmac='a'.repeat(64)]){
+   const bad=structuredClone(b);mutate(bad.files[0]);assert.throws(()=>validatePreparedBatch(bad));
+  }
+ }finally{session.dispose();}
+});

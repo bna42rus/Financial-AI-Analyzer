@@ -105,15 +105,17 @@ export function createYandexAnalyzer(pool: Pool, transport: YandexTransport, pol
 }
 type ExactNameSets = Record<keyof Catalog, Set<string>>;
 export type YandexCatalogNameEvidence = Readonly<{
+  ownedBankIds?:readonly string[];
   ledgerPartialRoles?:ReadonlyArray<keyof Catalog>;
   catalog: Readonly<Catalog>;
   exactNames: Readonly<Record<keyof Catalog, ReadonlySet<string>>>;
 }>;
 
 /** Metadata only, after the relevance gate. Never load transaction rows here. */
-async function loadYandexCatalog(db: PoolClient, userId: string, includeAnalytics: boolean, exactNames?: ExactNameSets): Promise<Catalog> {
-  const accountColumns = 'id,display_name AS name' + (includeAnalytics ? ',analytics_enabled AS "analyticsEnabled"' : '');
+async function loadYandexCatalog(db: PoolClient, userId: string, includeAnalytics: boolean, exactNames?: ExactNameSets, bankIds?:Set<string>): Promise<Catalog> {
+  const accountColumns = 'id,display_name AS name' + (bankIds?',bank_id':'') + (includeAnalytics ? ',analytics_enabled AS "analyticsEnabled"' : '');
   const accounts = (await db.query('SELECT '+accountColumns+' FROM finance.account WHERE user_id=$1 AND merged_into_id IS NULL ORDER BY id LIMIT 101', [userId])).rows;
+  if(bankIds)for(const account of accounts){if(typeof account.bank_id==='string')bankIds.add(account.bank_id);delete account.bank_id;}
   const categories = (await db.query('SELECT id,name,parent_id AS "parentId",role FROM finance.category WHERE user_id=$1 AND hidden=false ORDER BY id LIMIT 251', [userId])).rows;
   const counterparties = (await db.query("SELECT id,name FROM finance.counterparty WHERE user_id=$1 AND merged_into_id IS NULL AND state='registered' ORDER BY id LIMIT 101", [userId])).rows;
   const catalog: Catalog = { accounts, categories, counterparties };
@@ -138,6 +140,6 @@ export function yandexCatalog(db: PoolClient, userId: string, includeAnalytics =
  * still competes in lookup, but cannot prove a canonical name by itself. */
 export async function yandexCatalogWithNameEvidence(db: PoolClient, userId: string): Promise<YandexCatalogNameEvidence> {
   const exactNames: ExactNameSets = { accounts: new Set(), categories: new Set(), counterparties: new Set() };
-  const catalog = await loadYandexCatalog(db, userId, true, exactNames);
-  return { catalog, exactNames };
+  const owned = new Set<string>();const catalog = await loadYandexCatalog(db, userId, true, exactNames, owned);
+  return { catalog, exactNames, ownedBankIds:[...owned] };
 }

@@ -38,8 +38,9 @@ export async function prepareLocalBankFiles(context:LocalContext,batchId:string,
        const render=page.render({canvas,canvasContext:context,viewport}),abort=()=>render.cancel();signal?.addEventListener('abort',abort,{once:true});
        try{await render.promise;const {recognizeLocalPage}=await import('./ocr-local');return await recognizeLocalPage(canvas,scale,signal);}
        finally{signal?.removeEventListener('abort',abort);context.clearRect(0,0,canvas.width,canvas.height);canvas.width=0;canvas.height=0;}
-      });
+      },!legacyPdfOnly&&context.genericTableVersion==='generic-table/1');
       else throw new BankPdfError('UNKNOWN_FORMAT');
+      if(extracted.rows.some(row=>row.parser==='generic-table/1'||row.parser==='generic-pdf/1')&&(legacyPdfOnly||context.genericTableVersion!=='generic-table/1'||detailedProfile!==merchantSourceSanitizer||!context.normalizers?.includes('strict-source/3')))throw new BankPdfError('UNSUPPORTED_LAYOUT');
       if(!legacyPdfOnly)for(const row of extracted.rows){row.parser??=pdfParserVersions[extracted.bank as keyof typeof pdfParserVersions];if(!(row.parser as string).includes('-ocr/'))row.safeSource=extractSafeSource(row.localDescription,row.amountMinor,detailedProfile);}
       files.push(extracted);
      }

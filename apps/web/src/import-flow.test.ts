@@ -42,3 +42,10 @@ test('expired preparation discards the unsent batch instead of retrying it under
 test('all invalid selections need no server key or upload and do not invent source fingerprints',async()=>{
  const h=harness();await h.flow.choose([new File([],'Empty.pdf'),new File(['a'],'Private.zip')]);expect(h.dependencies.context).not.toHaveBeenCalled();expect(h.dependencies.accept).not.toHaveBeenCalled();expect(h.events.at(-1)?.issues).toHaveLength(2);await h.flow.choose(Array.from({length:11},file));expect(h.events.at(-1)?.error).toContain('10');
 });
+test('general table cannot be sent without review; cancellation removes prepared material; confirmation sends once',async()=>{
+ const b={batchId:crypto.randomUUID(),files:[{fileId:crypto.randomUUID(),bank:'named:учебный банк',status:'prepared',rows:[{parser:'generic-table/1',amountMinor:'-12001'},{parser:'generic-table/1',amountMinor:'125'}]}]} as unknown as PreparedBatch;
+ const h=harness({prepare:vi.fn(async()=>({batch:b,localIssues:[]}))});await h.flow.choose([file()]);
+ expect(h.events.at(-1)?.preview).toEqual([{bank:'named:учебный банк',rows:2,credits:'125',debits:'12001'}]);expect(h.dependencies.accept).not.toHaveBeenCalled();
+ await h.flow.retry();h.flow.close();await h.flow.confirm();expect(h.dependencies.accept).not.toHaveBeenCalled();
+ await h.flow.choose([file()]);await Promise.all([h.flow.confirm(),h.flow.confirm()]);expect(h.dependencies.accept).toHaveBeenCalledExactlyOnceWith(b);
+});

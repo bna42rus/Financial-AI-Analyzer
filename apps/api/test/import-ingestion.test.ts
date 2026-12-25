@@ -828,3 +828,16 @@ test('coverage-aware conservative income floor and quarter total use actual reco
  const changed=await inspect('income_floor');assert.match(changed.text,/Полных месяцев со сверенными интервалами: 2 из 3/);assert.match(changed.text,/Минимум наблюдаемого сверенного дохода: 100\u00a0000,00 ₽/);
  assert.match((await inspect('quarter_coverage')).text,/Сохранённые расходы 8\u00a0000,00 ₽; полный квартальный итог неизвестен/);
 });
+
+test('generic bank survives actual API and worker, exact repeat, owner boundary; no coverage/issuer attestation',async()=>{
+ const csv='Банк;Северный учебный банк\nНомер счета;00000000000000000001\nДата;Списание;Поступление;Валюта;Описание\n2026-10-02;1200,05;;RUB;Учебная покупка\n2026-10-03;;35,12;RUB;Учебное поступление';
+ const make=async()=>{const c=await context();assert.equal(c.genericTableVersion,'generic-table/1');const local=await createLocalPreparation(c,undefined,localBankAdapter,merchantSourceSanitizer);try{return await local.prepare(randomUUID(),[parseBankTable(randomUUID(),new TextEncoder().encode(csv),csvTable(csv))]);}finally{local.dispose();}};
+ const first=await make();const a=await accept(first);assert.equal((await drain(a.batchId)).status,'completed');const r=await accept(first);assert.equal(r.batchId,a.batchId);
+ const repeat=await accept(await make());const end=await drain(repeat.batchId);assert.equal(end.counts.existing,2);assert.equal(end.counts.created,0);
+ const accounts=(await pg.owner.query("SELECT bank_id,display_name FROM finance.account WHERE user_id='first'")).rows;assert.deepEqual(accounts,[{bank_id:'named:северный учебный банк',display_name:'Северный учебный банк · Счёт 1'}]);
+ const sum=(await pg.owner.query("SELECT amount_minor::text AS amount FROM finance.source_observation WHERE user_id='first' ORDER BY amount_minor")).rows;assert.deepEqual(sum.map(r=>r.amount),['-120005','-120005','3512','3512']);
+ const files=(await pg.owner.query("SELECT bank,statement_from,statement_through FROM finance.ingestion_file WHERE user_id='first'")).rows;assert.equal(files.length,2);assert.ok(files.every(f=>f.bank==='named:северный учебный банк'&&!f.statement_from&&!f.statement_through));
+ const {extraEntityNames}=await import('../src/analyzer-ledger-entities.ts');
+ assert.deepEqual((await within('first',db=>extraEntityNames(db,'first','расходы по Северному банку'))).banks,['named:северный учебный банк']);
+ assert.deepEqual((await within('second',db=>extraEntityNames(db,'second','расходы по Северному банку'))).banks,[]);
+});

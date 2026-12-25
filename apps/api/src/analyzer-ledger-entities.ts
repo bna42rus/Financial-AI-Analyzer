@@ -25,7 +25,7 @@ export type EntityChoice={question:string;options:EntityOffer[];request:string;r
 type Read=Extract<SimpleIntent,{action:'read'}>;
 const roles:Role[]=['bank','categories','accounts','counterparties','merchant'];
 const ru:Record<Role,string>={bank:'банк',categories:'категория',accounts:'счёт',counterparties:'контрагент',merchant:'продавец'};
-const bankNames:Record<string,string>={tbank:'Т-Банк',sber:'Сбербанк',ozon:'Ozon Банк',other:'Банк не определён'};
+import {bankLabel,ownerBankAliases} from '../../../packages/finance-core/src/bank-directory.ts';
 const roleLabel=(ref:Ref)=>(ref.field==='categories'&&ref.value.subcategoryIds?'подкатегория':ru[ref.field])+' «'+ref.label+'»';
 const clean=(s:string)=>foldSource(s).replace(/^["'](.+)["']$/u,'$1');
 const displayable=(s:string)=>{try{return !!s&&s.length<=100&&safeText(s,100)===s&&!/[\n\r{}<>\[\]@]|[\da-f]{8}-[\da-f]{4}-|\d{5,}|(?:^|\s)(?:пароль|токен|password|token)(?:\s|:|$)/iu.test(s);}catch{return false;}};
@@ -83,7 +83,7 @@ function directory(env:Environment,x:ExtraEntities):Directory{
  const rows:Ref[]=[];const add=(field:Role,id:string,name:string,label:string,value:OperationsFilter,aliases:string[]=[])=>{
   if(displayable(name)&&displayable(label))rows.push({field,id,name,label,aliases:[label,name,...aliases].map(clean),value});
  };
- for(const id of x.banks){if(!displayable(id))continue;const name=bankNames[id]??id;add('bank',id,name,name,{bankId:id},[id]);}
+ for(const id of x.banks){if(id==='other')continue;const name=bankLabel(id);if(!displayable(name))continue;add('bank',id,name,name,{bankId:id},ownerBankAliases(id));}
  for(const a of env.catalog.accounts)add('accounts',a.id,a.name,a.name,{accountIds:[a.id]});
  for(const c of env.catalog.categories){const p=c.parentId&&env.catalog.categories.find(p=>p.id===c.parentId);if(c.parentId&&!p)continue;
   add('categories',c.id,c.name,p?p.name+' / '+c.name:c.name,p?{categoryIds:[p.id],subcategoryIds:[c.id]}:{categoryIds:[c.id]});}
@@ -224,7 +224,7 @@ export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:Enti
   let hits=pool.filter(r=>exact(r,c.expression,env,cache));
   const affirmed=selected.find(o=>o.clause===index&&o.literal===c.expression);
   if(affirmed)hits=pool.filter(r=>r.id===affirmed.id&&r.field===affirmed.field&&roleLabel(r)===affirmed.label);
-  const partial=x.overflow&&(!typed||typed==='merchant')||!!env.ledgerPartialRoles?.some(r=>!typed||typed===r);
+  const partial=x.overflow&&(!typed||typed==='merchant'||typed==='bank')||!!env.ledgerPartialRoles?.some(r=>!typed||typed===r);
   if(hits.length!==1||partial&&!affirmed){
    const ranked=hits.length?hits:pool.map(r=>({r,n:Math.min(...r.aliases.map(a=>distance(clean(c.expression),a)))}))
     .filter(x=>x.n<=Math.min(3,Math.max(1,Math.floor(clean(c.expression).length/3)))).sort((a,b)=>a.n-b.n||a.r.label.localeCompare(b.r.label,'ru')).map(x=>x.r);

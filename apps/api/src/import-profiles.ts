@@ -1,6 +1,9 @@
 import type {PoolClient} from 'pg';
 import {merchantSourceSanitizer,sourceProfiles} from '../../../packages/imports/src/safe-source.ts';
 
+export async function genericTableStorageAvailable(db:PoolClient):Promise<boolean>{
+ return (await db.query("SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('finance.ingestion_file') AND conname='ingestion_named_bank_v1' AND contype='c' AND convalidated AND position('named:' in pg_get_constraintdef(oid))>0) AND NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('finance.ingestion_file') AND conname='ingestion_file_bank_check') AS ok")).rows[0].ok===true;
+}
 /** Code support alone is insufficient: a partially updated database must not
  * advertise a profile whose closed evidence constraint cannot persist it. */
 export async function merchantSourceStorageAvailable(db:PoolClient):Promise<boolean>{

@@ -1,4 +1,4 @@
-import {kindNames,roleNames,bankNames} from './finance-client';
+import {kindNames,roleNames,bankLabel} from './finance-client';
 import type {calculateOverview,OverviewView,Widget,OverviewPoint} from '../../../packages/finance-core/src/overview';
 import type {Metric} from '../../../packages/finance-core/src/metrics';
 import {formatMoney} from './demo/overview';
@@ -12,7 +12,7 @@ export const chartNames={bar:'Столбцы',line:'Линия',donut:'Коль�
 export const granularityNames={auto:'Автоматически',day:'День',week:'Неделя',month:'Месяц',quarter:'Квартал',year:'Год'};
 export function metricValue(metric:Metric,value:string){return ['operation_count','attention'].includes(metric)?value+' '+({zero:'операций',one:'операция',two:'операции',few:'операции',many:'операций',other:'операций'}[new Intl.PluralRules('ru').select(Number(value))]):formatMoney(value);}
 
-export function pointLabel(p:OverviewPoint,grouping:Widget['grouping'],granularity:string){if(grouping==='time'&&/^\d{4}-\d{2}-\d{2}$/.test(p.label)){const d=new Date(p.label+'T00:00:00Z');return granularity==='year'?p.label.slice(0,4):granularity==='quarter'?Math.floor((d.getUTCMonth())/3)+1+' квартал '+d.getUTCFullYear():new Intl.DateTimeFormat('ru-RU',granularity==='month'?{month:'long',year:'numeric',timeZone:'UTC'}:{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(d);}return kindNames[p.label]??roleNames[p.label]??bankNames[p.label]??p.label;}
+export function pointLabel(p:OverviewPoint,grouping:Widget['grouping'],granularity:string){if(grouping==='time'&&/^\d{4}-\d{2}-\d{2}$/.test(p.label)){const d=new Date(p.label+'T00:00:00Z');return granularity==='year'?p.label.slice(0,4):granularity==='quarter'?Math.floor((d.getUTCMonth())/3)+1+' квартал '+d.getUTCFullYear():new Intl.DateTimeFormat('ru-RU',granularity==='month'?{month:'long',year:'numeric',timeZone:'UTC'}:{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(d);}return kindNames[p.label]??roleNames[p.label]??bankLabel(p.label);}
 
 export function timezoneLabel(zone:string){try{const name=new Intl.DateTimeFormat('ru-RU',{timeZone:zone,timeZoneName:'longGeneric'}).formatToParts(new Date()).find(p=>p.type==='timeZoneName')?.value??zone,offset=new Intl.DateTimeFormat('en',{timeZone:zone,timeZoneName:'longOffset'}).formatToParts(new Date()).find(p=>p.type==='timeZoneName')?.value.replace('GMT','UTC')??'';return name+(offset?' ('+offset+')':'');}catch{return zone;}}
 

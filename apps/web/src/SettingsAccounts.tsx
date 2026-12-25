@@ -1,9 +1,9 @@
+import {bankLabel} from '../../../packages/finance-core/src/bank-directory';
 import {SelectField} from './SelectField';
 import {useEffect,useLayoutEffect,useId,useRef,useState} from 'react';
 import type {Account} from '../../../packages/finance-core/src/model';
 import {safeText,sanitizeText} from '../../../packages/privacy/src/text';
 import type {FinanceState} from './finance-client';
-import {bankNames} from './finance-client';
 import {api} from './server-client';
 import {OperationDialog,OperationField} from './OperationDialog';
 import type {CommandState,WorkspaceCommand} from './workspace-command';
@@ -14,7 +14,7 @@ import styles from './Settings.module.css';
 export const accountTypes:Record<Account['type'],string>={debit_card:'Дебетовая карта',credit_card:'Кредитная карта',bank_account:'Текущий счёт',loan:'Кредит',savings:'Накопительный счёт',deposit:'Вклад',other:'Другой'};
 export const loanModes={cashflow:'Считать расходом весь платёж',economic:'Считать расходом только проценты, комиссии и страховку'};
 type Fields=Pick<Account,'name'|'type'|'analyticsEnabled'|'loanMode'>;
-const bank=(a:Account)=>bankNames[a.bankId]??a.bankId;
+const bank=(a:Account)=>bankLabel(a.bankId);
 const shortName=(a:Account)=>a.name.startsWith(bank(a)+' · ')?a.name.slice(bank(a).length+3):a.name;
 const original=(a:Account):Fields=>({name:shortName(a),type:a.type,analyticsEnabled:a.analyticsEnabled,loanMode:a.loanMode});
 

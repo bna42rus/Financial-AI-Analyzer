@@ -27,15 +27,17 @@ export function readLocalXlsx(fileId:string,bytes:Uint8Array):ExtractedFile{
   const styles=xml('xl/styles.xml',true),formats=new Map(styles?descendants(styles,'numFmt').map(n=>[Number(n.getAttribute('numFmtId')),n.getAttribute('formatCode')??'']):[]);
   const cellXfs=styles&&descendants(styles,'cellXfs')[0],xf=cellXfs?descendants(cellXfs,'xf').map(n=>Number(n.getAttribute('numFmtId'))):[];
   const date1904=['1','true'].includes(descendants(workbook,'workbookPr')[0]?.getAttribute('date1904')??'');
+  let ambiguousCell=false;
   function value(c:Element){
    // Neither a cached formula result nor an invented error marker is a bank
    // fact. Empty required cells become row issues; absent text cannot create
    // description HMAC/strict-dedupe evidence.
-   if(descendants(c,'f').length)return '';
+   if(descendants(c,'f').length){ambiguousCell=true;return '';}
    const t=c.getAttribute('t'),v=descendants(c,'v')[0]?.textContent??'';
    if(t==='inlineStr')return descendants(c,'t').map(n=>n.textContent??'').join('');
    if(t==='s'){if(!/^\d+$/.test(v)||!Object.hasOwn(strings,Number(v)))throw new BankPdfError('UNSUPPORTED_LAYOUT');return strings[Number(v)]!;}
-   if(t==='e'||t==='b')return '';
+   if(t==='e'||t==='b'){ambiguousCell=true;return '';}
+   if(t!=='str'&&v.replace(/[^0-9]/gu,'').length>15)ambiguousCell=true;
    const format=xf[Number(c.getAttribute('s')??0)]??0,custom=formats.get(format)??'';
    if([14,15,16,17,22].includes(format)||/y.*d|d.*y/i.test(custom.replace(/"[^"]*"/g,''))){
     // Date serials with times are not rounded or assigned an invented timezone.
@@ -49,6 +51,7 @@ export function readLocalXlsx(fileId:string,bytes:Uint8Array):ExtractedFile{
   const parsed:ExtractedFile[]=[];let cells=0;
   for(const sheet of sheets){
    if(sheet.getAttribute('state')&&sheet.getAttribute('state')!=='visible')throw new BankPdfError('UNSUPPORTED_LAYOUT');
+   ambiguousCell=false;
    const id=sheet.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id'),rel=relationships.find(r=>r.getAttribute('Id')===id),target=rel?.getAttribute('Target')?.replace(/^\/xl\//,'');
    if(!target||!/^worksheets\/sheet\d+\.xml$/.test(target))throw new BankPdfError('UNSUPPORTED_LAYOUT');
    const doc=xml('xl/'+target)!,rows:string[][]=[];
@@ -64,7 +67,7 @@ export function readLocalXlsx(fileId:string,bytes:Uint8Array):ExtractedFile{
    }
    if(!rows.length)continue;
    // Do not silently drop a nonempty worksheet that could contain financial rows.
-   parsed.push(parseBankTable(fileId,bytes,rows));
+   const f=parseBankTable(fileId,bytes,rows);if(f.rows.some(r=>r.parser==='generic-table/1')&&(ambiguousCell||descendants(doc,'col').some(c=>c.getAttribute('hidden')==='1')||descendants(doc,'row').some(c=>c.getAttribute('hidden')==='1')))throw new BankPdfError('UNSUPPORTED_LAYOUT');parsed.push(f);
   }
   if(parsed.length!==1)throw new BankPdfError('UNSUPPORTED_LAYOUT');return parsed[0]!;
  }catch(error){if(error instanceof BankPdfError)throw error;throw new BankPdfError('LOCAL_READ_FAILED');}

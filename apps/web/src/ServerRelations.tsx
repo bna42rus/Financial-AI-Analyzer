@@ -1,10 +1,11 @@
+import {bankLabel} from '../../../packages/finance-core/src/bank-directory';
 import {SelectField} from './SelectField';
 import {FormSelect} from './SearchFilter';
 import {useEffect,useMemo,useState} from 'react';
 import type {Category,Link} from '../../../packages/finance-core/src/model';
 import {linkKinds} from '../../../packages/finance-core/src/model';
 import {api} from './server-client';
-import {bankNames,displayBankDate,displayRole,kindNames,minorToRubles,rublesToMinor} from './finance-client';
+import {displayBankDate,displayRole,kindNames,minorToRubles,rublesToMinor} from './finance-client';
 import type {FinanceDetail,FinanceState} from './finance-client';
 import {purchaseDrafts,purchaseBalance,purchaseRemainder,purchaseSplitIntent,newPurchasePart,componentDrafts,componentNames,componentsIntent,endpointKey,endpoints,linkIntent,linkNames,newComponent} from './operation-relations';
 import type {ComponentDraft,ComponentsIntent,LinkIntent} from './operation-relations';
@@ -77,7 +78,7 @@ export function OperationLink({detail,existing,onApply,onClose,onReload,onAccess
   return (snapshot?.operations??[]).filter(o=>o.id!==detail.id).map(o=>{
    const account=accounts.get(o.accountId),iso=o.date.precision==='day'?o.date.date:new Date(Date.parse(o.date.instant)+(o.date.sourceOffsetMinutes??0)*60000).toISOString().slice(0,10),shortDate=iso.split('-').reverse().join('.'),longDate=displayBankDate(o.date,'UTC');
    const title=maskedOperationText(o.displayName?.compositeLabel||o.classification.merchant.value||kindNames[o.classification.kind.value]||'Операция');
-   const bank=account?bankNames[account.bankId]:undefined,accountName=bank&&!account?.name.startsWith(bank)?[bank,account?.name].filter(Boolean).join(' · '):account?.name??'';
+   const bank=account?bankLabel(account.bankId):undefined,accountName=bank&&!account?.name.startsWith(bank)?[bank,account?.name].filter(Boolean).join(' · '):account?.name??'';
    const amountLabel=formatMoney(o.amountMinor),meta=[shortDate,amountLabel,accountName].filter(Boolean).join(' · ');
    const words=maskedOperationText([title,o.classification.merchant.value,o.description,o.comment,iso,shortDate,longDate,amountLabel,minorToRubles(o.amountMinor),minorToRubles(o.amountMinor).replace(',','.'),accountName,kindNames[o.classification.kind.value],o.id].filter(Boolean).join(' ')).toLocaleLowerCase('ru').replaceAll('ё','е').replaceAll('−','-');
    return {id:o.id,title,meta,words};
