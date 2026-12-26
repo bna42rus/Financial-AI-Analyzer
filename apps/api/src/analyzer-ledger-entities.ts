@@ -30,7 +30,10 @@ const roleLabel=(ref:Ref)=>(ref.field==='categories'&&ref.value.subcategoryIds?'
 const clean=(s:string)=>foldSource(s).replace(/^["'](.+)["']$/u,'$1');
 const displayable=(s:string)=>{try{return !!s&&s.length<=100&&safeText(s,100)===s&&!/[\n\r{}<>\[\]@]|[\da-f]{8}-[\da-f]{4}-|\d{5,}|(?:^|\s)(?:пароль|токен|password|token)(?:\s|:|$)/iu.test(s);}catch{return false;}};
 const head=/^(?:(?:(?:покажи|посчитай|выведи|найди)\s+)?(?:(расходы|траты|доходы)|сколько (?:я )?(потратил[аи]?|заработал[аи]?))\s+|(посчитай|покажи|выведи)\s+)/iu;
-export function maybeEntityRead(q:string){return q.length<=520&&head.test(q)&&!/[;\n]/u.test(q);}
+// An initial calendar expression and an AND between positive operands are syntax,
+// not evidence: segment() still consumes every token and certifies the original date.
+const possibleFront=/^((?:За|В|С) [^,;!?\n]{1,100}?)(?:,\s*|\s+)(?=(?:покажи|посчитай|выведи|найди|расходы|доходы|траты)\s)/iu;
+export function maybeEntityRead(q:string){return q.length<=520&&!/[;\n]/u.test(q)&&(head.test(q)||possibleFront.test(q));}
 // Operator-maintained merchant aliases may suggest a name, but a merchant can
 // bind only if that exact canonical label also exists among THIS owner's rows.
 function catalogMerchantName(s:string){
@@ -124,16 +127,24 @@ function exact(r:Ref,s:string,env:Environment,cache:NameCache){
 const marker=/^(?:(?:в|по)\s+(подкатегории|категории|банку|банке|магазину|магазине|контрагенту|сч[её]ту)|на\s+(сч[её]те|карте)|(?:со|с)\s+(сч[её]та|карты)|у\s+(продавца|контрагента)|(?:магазин|продавец|контрагент|категория|подкатегория|банк|сч[её]т)\s*[:=])(?![\p{L}\p{N}_])\s*/iu;
 const reserved=/(?:^|\s)(?:за|по|на|от|до|в|у|со|с|и|или|но|без|кроме|только|не|строго|покупки|дороже|дешевле|свыше|ниже|выше|больше|меньше|руб\p{L}*|\d{4})(?=\s|$)|[<>=≥≤!%;?]/iu;
 const typedRole=(s:string):Role=>/категори/iu.test(s)?'categories':/банк/iu.test(s)?'bank':/сч[её]т|карт/iu.test(s)?'accounts':/контрагент/iu.test(s)?'counterparties':'merchant';
-function segment(q:string,env:Environment,d:Directory){
- const input=q.trim().replace(/[.!?]+$/u,''),h=head.exec(input);if(!h)return null;
+function segment(q:string,env:Environment,d:Directory,legacy=false){
+ const raw=q.trim().replace(/[.!?]+$/u,''),front=legacy?null:possibleFront.exec(raw);
+ if(front&&!isExactPeriodLiteral(front[1]!,env.date))return null;
+ const input=front?raw.slice(front[0].length):raw,h=head.exec(input);if(!h)return null;
  const bare=!!h[3],metric=/доход|заработ/iu.test(h[0])?'income':'expenses';
  const words=[...input.slice(h[0].length).matchAll(/«[^»\n]{1,100}»|"[^"\n]{1,100}"|[^\s]+/gu)];
  if(!words.length||words.length>38)return null;
  const sequence:Clause[][]=[];let work=0;
- function walk(i:number,clauses:Clause[]){
+ function walk(i:number,clauses:Clause[],afterAnd=false){
   if(++work>4096||sequence.length>1)return;
   if(i===words.length){if(clauses.some(c=>roles.includes(c.field as Role)||c.field==='untyped'))sequence.push(clauses);return;}
   if(clauses.length>=8)return;
+  // A standalone «и» can introduce the next positive role. Never absorb an OR,
+  // negation, trailing action, duplicate role or an unrecognised continuation.
+  if(!legacy&&/^и$/iu.test(words[i]![0])){
+   if(!afterAnd&&clauses.length&&i+1<words.length&&/^(?:в|по|на|у|со|с)$/iu.test(words[i+1]![0]))walk(i+1,clauses,true);
+   return;
+  }
   for(let j=i;j<Math.min(words.length,i+12);j++){
    const expr=input.slice(h![0].length+words[i]!.index!,h![0].length+words[j]!.index!+words[j]![0].length).replace(/,$/u,'');
    const f=foldSource(expr);let clause:Clause|undefined;
@@ -156,7 +167,7 @@ function segment(q:string,env:Environment,d:Directory){
    walk(j+1,[...clauses,clause]);
   }
  }
- walk(0,[]);
+ walk(0,front?[{field:'period',expression:front[1]!}]:[]);
  return work<=4096&&sequence.length===1?{bare,clauses:sequence[0]!,metric:metric as 'income'|'expenses'}:null;
 }
 // Outside the closed grammar we do NOT replace the whole interpretation. A separately
@@ -210,9 +221,10 @@ function partialLiterals(q:string,date:string):Clause[]{
 }
 export type ScopePlan={status:'ready';complete:boolean;intent:Read;entries:Entry[];directory:Directory;locked:LedgerFact[];hints:Record<string,unknown>;bindings:NonNullable<Environment['readEntityBindings']>};
 export type ScopeQuestion={status:'ask';text:string;options:EntityOffer[]};
-export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:EntityOffer[]=[]):ScopePlan|ScopeQuestion|null{
- if(!maybeEntityRead(env.question)&&!ledgerNamedEvidenceSignal(env.question))return null;
- const d=directory(env,x),full=maybeEntityRead(env.question)?segment(env.question,env,d):null,complete=!!full;
+export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:EntityOffer[]=[],legacy=false):ScopePlan|ScopeQuestion|null{
+ const candidate=maybeEntityRead(env.question)&&(!legacy||head.test(env.question));
+ if(!candidate&&!ledgerNamedEvidenceSignal(env.question))return null;
+ const d=directory(env,x),full=candidate?segment(env.question,env,d,legacy):null,complete=!!full;
  const declared=full?[]:declaredEntities(env.question);
  const s=full??{metric:(/доход|заработ/iu.test(head.exec(env.question)?.[0]??'')?'income':'expenses') as 'income'|'expenses',clauses:declared.length?[...declared,...partialLiterals(env.question,env.date)]:[]};
  if(!s.clauses.length)return null;

@@ -321,7 +321,8 @@ export function weakUnderstandingCall(input:ProviderInput,stored:CallReceipt|und
  }else prior=priorWeakUnderstandingCall(input,undefined,compact);
  const next=composePrompt(prior,input,locked,resume,candidates);
  if(!stored||nextCallFingerprint(next)===stored.fingerprint)return next;
- const old=composePrompt(prior,input,locked,resume,candidates,true);return nextCallFingerprint(old)===stored.fingerprint?old:priorWeakUnderstandingCall(input,stored,compact,entityRoles);
+ for(const version of [2,1] as const){const old=composePrompt(prior,input,locked,resume,candidates,version);if(nextCallFingerprint(old)===stored.fingerprint)return old;}
+ return priorWeakUnderstandingCall(input,stored,compact,entityRoles);
 }
 
 /** R11 prior contract, retained verbatim for historical fingerprints. */

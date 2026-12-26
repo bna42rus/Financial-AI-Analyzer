@@ -13,7 +13,7 @@ import { createServer } from '../src/server.ts';
 import type { Config } from '../src/types.ts';
 import { token, hashPassword } from '../src/crypto.ts';
 import { prepareFinance, financeView, acceptAccount, importEpoch } from '../src/finance.ts';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { unlockKmsKey, kmsRealms } from '../src/kms.ts';
@@ -610,6 +610,20 @@ test('single diagnostic: genuine staging HTTP and PostgreSQL charge, exact owner
    const response=await post(url,body2,hdr);assert.equal(response.statusCode,200,response.body);
    return {v:response.json(),ch,used:calls-count};
   };
+  // The failed live structural request used a model-supplied object for period and amount.
+  // Never rely on the model's serialization or silently accept normalized thresholds: every
+  // source operand can be certified before provider dispatch (including direction and cents).
+  {
+   const q='За октябрь 2026 посчитай расходы по категории «Продукты» и по Т-Банку, покупки строго дороже 1000 рублей.';
+   const sample={relevance:'financial',intent:intent('read',{metric:'expenses',options:{},grouping:null,comparison:null,conditions:[
+    {op:'set',field:'categories',expression:'Продукты'},{op:'set',field:'period',expression:{from:'2026-10-01',through:'2026-10-31'}},
+    {op:'set',field:'amount',expression:{minor:'100000',operator:'gt'}},{op:'set',field:'kind',expression:'purchase'},{op:'set',field:'bank',expression:'Т-Банк'}]})};
+   const {v,used}=await diagnostic(q,sample);assert.equal(used,0);assert.equal(v.result.status,'completed',JSON.stringify(v));assert.equal(v.answer.analysis.value,'240000');
+   const f=v.answer.query.filter;assert.equal(f.from,'2026-10-01');assert.equal(f.through,'2026-10-31');assert.equal(f.kind,'purchase');assert.equal(f.bankId,'tbank');
+   assert.equal(f.amountFrom,'100001');assert.equal(f.categoryIds.length,1);assert.equal(v.answer.proposal,undefined);
+   const pick=await post('/finance/operations-selection',{generation:seal.generation,revision:seal.revision,query:{filter:{...f,metric:'expenses'}}});
+   assert.deepEqual(pick.json().operationIds.map((id:string)=>sealed.labels.indexOf(id)+1),[1]);
+  }
   for(const raw of [...real.paidLedgerReplies,{relevance:'ambiguous',intent:null}]){
    const {v,used}=await diagnostic(real.paidLedgerQuestion,raw);assert.equal(used,0);assert.equal(v.result.status,'completed',JSON.stringify(v));
    assert.equal(v.answer.analysis.value,'240000');assert.equal(v.answer.query.filter.bankId,'tbank');assert.equal(v.answer.query.filter.amountFrom,'100001');assert.equal(v.answer.query.filter.categoryIds.length,1);assert.equal(v.answer.query.filter.merchant,undefined);
@@ -630,6 +644,19 @@ test('single diagnostic: genuine staging HTTP and PostgreSQL charge, exact owner
   const resumed=await diagnostic('октябрь 2026',undefined,clarify.ch);assert.equal(resumed.used,0,JSON.stringify(resumed.v));assert.equal(resumed.v.result.status,'completed');assert.equal(resumed.v.answer.query.filter.from,'2026-10-01');assert.equal(resumed.v.answer.query.filter.through,'2026-10-31');assert.equal(resumed.v.answer.query.filter.categoryIds.length,1);
   const invalidDelta=await diagnostic(partQ,{relevance:'financial',intent:intent('read',{metric:'income',grouping:'none',comparison:'none',conditions:[],options:{}})});
   assert.equal(invalidDelta.used,1);assert.notEqual(invalidDelta.v.result.status,'completed');assert.equal(invalidDelta.v.answer.query,undefined);
+  // A product error is not an unknown delivery. Observe the actual staging-shaped DB snapshot.
+  {
+   const sql=await readFile(new URL('../src/diagnostic-chat-snapshot.sql',import.meta.url),'utf8');
+   const doc=JSON.parse((await pg.owner.query(sql,[user,invalidDelta.ch.id,invalidDelta.ch.chatEpoch,grant.request])).rows[0].evidence);
+   const cost=doc.commercial.cost[0],quote=Number(cost.reserved);
+   const evidence={doc,j:{run,request:grant.request,chat:invalidDelta.ch.id,chatEpoch:invalidDelta.ch.chatEpoch},
+     r:{case:'probe',status:'FAIL',question:partQ,datasetUnchanged:true,freshReply:true,noProposal:true,totals:{receiptVerified:true,
+      modelCalls:1,providerExercised:true,settledRub:String(Number(cost.spent)/1e9),heldRub:'0',finalConfiguredCostRub:String(Number(cost.spent)/1e9),
+      inputTokens:cost.input,outputTokens:cost.output}},quote};
+   const cmd="import sys,json,runpy; e=json.load(sys.stdin); b=runpy.run_path(sys.argv[1]); print(b['failed_execution_route'](**e))";
+   const proof=execFileSync('/usr/bin/python3',['-IB','-c',cmd,fileURLToPath(new URL('../../../scripts/staging-ledger-batch.py',import.meta.url))],{input:JSON.stringify(evidence),encoding:'utf8'}).trim();
+   assert.equal(proof,'weak_one',JSON.stringify({failed:invalidDelta.v.result.status,trace:doc.receipt.result.timings?.calls,dispatch:doc.commercial.dispatch,count:doc.messageCount}));
+  }
   const abstain=await diagnostic(partQ,{relevance:'ambiguous',intent:null});
   assert.equal(abstain.used,1);assert.equal(abstain.v.result.status,'ambiguous');assert.equal(abstain.v.answer.query,undefined);
   const typo=await diagnostic('Покажи расходы в категории «Продуктв» за октябрь 2026.');assert.equal(typo.used,0);assert.equal(typo.v.answer.notice?.code,'TASK_ENTITY_CHOICE_REQUIRED');assert.ok(!typo.v.answer.query);

@@ -161,7 +161,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   let extra:ExtraEntities|undefined;
   const names=async()=>extra??=await additional!.entityNames!(localText);
   const roleScope=additional?.entityNames&&!freshCheckpoint.pending&&!freshCheckpoint.running&&!freshCheckpoint.failure&&(maybeEntityRead(localText)||ledgerNamedEvidenceSignal(localText))&&
-   localText===env.question?planLedgerEntities(env,await names(),affirmed):null;
+   localText===env.question?planLedgerEntities(env,await names(),affirmed,hasRoute):null;
   if(roleScope?.status==='ask'){
    await authorize();recordRoutingTime();
    if(roleScope.options.length)session.rememberLedgerEntityChoice({question:env.question,request:env.requestId,revision:env.dataRevision,access:env.accessRevision,global:env.global.revision,date:env.date,until:Date.now()+900000,selected:affirmed,options:roleScope.options});
@@ -504,6 +504,14 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const normalizeReply=(raw:unknown,call:CompletionInput):{value:unknown;issue?:WireIssue}=>{
    policyReply=hasPromptPolicy(call);
    if(policyReply){
+    const fixed=(call.input as {interpretation?:{responseContract?:string}}).interpretation?.responseContract;
+    if(fixed){
+     const rel=raw&&typeof raw==='object'&&'relevance' in raw?raw.relevance:null;
+     // A provider's explicit refusal is not an executable response format. Preserve the
+     // ordinary no-charge user clarification instead of sending it to a paid reviewer.
+     const refusal=additional?.ordinaryAbstention===true&&isDeepStrictEqual(raw,{relevance:'ambiguous',intent:null});
+     if(fixed==='ledger_delta'&&rel!=='ledger_delta'&&rel!=='clarify'&&!refusal||fixed==='full'&&rel==='ledger_delta')throw new PreparationError('TASK_READ_SCOPE_CONFLICT');
+    }
     try{
      if(raw&&typeof raw==='object'&&'relevance' in raw&&raw.relevance==='ledger_delta'){
       const branches=(call.schema as {anyOf?:{properties?:{relevance?:{enum?:string[]}}}[]}).anyOf;
@@ -516,7 +524,10 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     // reviewer. Only the ordinary account runtime opts into the newer terminal
     // policy for this *unstructured* legacy envelope. A typed gap is disjoint.
     abstained=!!gap||additional?.ordinaryAbstention===true&&isDeepStrictEqual(raw,{relevance:'ambiguous',intent:null});
-    if(abstained&&!gap)gap={field:'task',quote:null,known:[]};
+    if(abstained&&!gap){
+     const unresolvedPeriod=fixed==='ledger_delta'&&!scoped?.locked.some(f=>f.field==='period')&&/(?<!\p{L})(?:за|в) (?:тот|этот) период(?!\p{L})/iu.exec(env.question)?.[0];
+     gap=unresolvedPeriod?{field:'period',quote:unresolvedPeriod,known:[]}:{field:'task',quote:null,known:[]};
+    }
     if(abstained)return {value:{relevance:'ambiguous',intent:null}};
    }
    compactInterpretation=call.protocol===compactUnderstandingProtocol;

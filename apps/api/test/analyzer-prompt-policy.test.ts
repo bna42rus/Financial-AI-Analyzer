@@ -4,7 +4,7 @@ import {weakUnderstandingCall,nextUnderstandingCall} from '../src/analyzer-next-
 import {nextCallFingerprint} from '../src/analyzer-next-model-call.ts';
 import {assistantWireBody} from '../src/assistant-transport.ts';
 import {bindLedgerRead,planLedgerEntities,mentionedLedgerNames,proveCompleteLedger} from '../src/analyzer-ledger-entities.ts';
-import {hasPromptPolicy,normalizeDelta,readGap,resolveGap} from '../src/analyzer-prompt-policy.ts';
+import {hasPromptPolicy,normalizeDelta,readGap,resolveGap,composePrompt} from '../src/analyzer-prompt-policy.ts';
 import {catalog,id,scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {emptyState,compileTask} from '../../../packages/analyzer/src/next/tasks.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
@@ -84,4 +84,19 @@ test('future goal, payment term and historical period mean different things; old
  assert.match(gapText(g,'Рассчитай кредит под 10%'),/срок берёте кредит/);
  assert.match(gapText(g,'Хочу положить деньги на вклад'),/срок планируете вклад/);
  assert.match(gapText({...g,field:'amount'},'Посчитай покупки дороже какого-то порога'),/суммы покупок/);
+});
+
+test('server fixes the response envelope before dispatch: narrow records cannot become full and uncertain joins cannot become a delta',()=>{
+ const q='Покажи расходы в категории «Продукты» за тот период.',e={...env,question:q},p=planLedgerEntities(e,x);assert.ok(p?.status==='ready'&&!p.complete);
+ const branch=(c:ReturnType<typeof weakUnderstandingCall>)=>(c.schema as any).anyOf.flatMap((v:any)=>v.properties.relevance.enum);
+ const n=weakUnderstandingCall(input(q),undefined,false,p.hints,p.locked);
+ assert.deepEqual(branch(n),['ledger_delta','clarify']);assert.equal((n.input as any).interpretation.responseContract,'ledger_delta');
+ assert.doesNotMatch(n.prompt,/Для новой простой выборки|используй полную форму financial|одну существенную неопределённость/);
+ assert.throws(()=>assertClosedSchema(read('expenses',[]),n.schema));
+ for(const suffix of [' и сравни с прошлым месяцем',' или на транспорт',' и посчитай 15 процентов от расходов',' без возвратов',' и расскажи почему',' и только зелёные операции']){
+  const text=q.slice(0,-1)+suffix,c=weakUnderstandingCall(input(text),undefined,false,p.hints,p.locked);assert.equal((c.input as any).interpretation.responseContract,'full');
+  assert.ok(branch(c).includes('financial')&&!branch(c).includes('ledger_delta'));assert.doesNotMatch(c.prompt,/Для новой простой выборки/);
+ }
+ const old=composePrompt(nextUnderstandingCall(input(q)),input(q),p.locked,undefined,[],2);assert.ok(branch(old).includes('ledger_delta')&&branch(old).includes('financial'));
+ assert.match(old.prompt,/Для новой простой выборки/);assert.notEqual(nextCallFingerprint(old),nextCallFingerprint(n));
 });

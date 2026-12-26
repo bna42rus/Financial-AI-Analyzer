@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {planLedgerEntities,bindLedgerRead} from '../src/analyzer-ledger-entities.ts';
+import {planLedgerEntities,bindLedgerRead,proveCompleteLedger} from '../src/analyzer-ledger-entities.ts';
 import {paidLedgerReplies,paidLedgerQuestion} from './fixtures/grounded-ledger-receipts.ts';
 import {catalog,id,scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {compileTask,emptyState} from '../../../packages/analyzer/src/next/tasks.ts';
@@ -80,5 +80,23 @@ test('a visual default never interprets missing/contradictory financial operands
   'Покажи график расходов по неделям без Сбера за октябрь 2026','Покажи график расходов по неделям за октябрь 2026 и верни деньги',
   'Покажи линейный график расходов по категориям за октябрь 2026','Покажи график расходов по неделям за неясный период']){
   assert.notEqual(localReportIntent({...env,question},state)?.presentation.format,'chart',question);
+ }
+});
+
+test('fronted dates, joined positive roles, inflected names and separate per-purchase predicates remain a single proved read',()=>{
+ const q='За октябрь 2026 посчитай расходы по категории «Продукты» и по Т-Банку, покупки строго дороже 1000 рублей.';
+ for(const [text,bank,key,bound,month] of [
+  [q,'tbank','amountFrom','100001','10'],
+  ['В ноябре 2026, покажи траты по Сберу и в категории «Продукты», покупки не выше 1600 рублей.','sber','amountThrough','160000','11'],
+  ['За ноябрь 2026 найди расходы по категории «Продукты» и по Сберу, покупки ровно 7 рублей.','sber','amountFrom','700','11']
+ ] as const){
+  const e={...env,question:text},p=planLedgerEntities(e,x);assert.ok(p?.status==='ready'&&p.complete,text);
+  const c=proveCompleteLedger(p,{...e,readEntityBindings:p.bindings},state)?.preparation;assert.ok(c?.status==='ready'&&c.task.kind==='read',text);
+  const f=c.task.node.query.filter;assert.equal(f.from,'2026-'+month+'-01');assert.equal(f.through,'2026-'+month+(month==='10'?'-31':'-30'));
+  assert.equal(f.bankId,bank);assert.deepEqual(f.categoryIds,[catalog.categories[0]!.id]);assert.equal(f.kind,'purchase');assert.equal(f[key],bound);
+ }
+ for(const text of [q.replace(' и по',' или по'),q.replace(' и по',' и не по'),q.replace(' и по',' кроме '),q.replace('1000 рублей','1000 рублей и переведи остаток'),q.replace('Т-Банку','Неизвестному Банку'),q.replace('октябрь 2026','октябрь и ноябрь 2026'),q.replace('рублей.','рублей за ноябрь 2026.'),q.replace(' и по',' и и по'),q.replace('покупки строго','сумма по группе строго')]){
+  const e={...env,question:text},p=planLedgerEntities(e,x);
+  assert.ok(p?.status!=='ready'||!p.complete||!proveCompleteLedger(p,{...e,readEntityBindings:p.bindings},state),text);
  }
 });

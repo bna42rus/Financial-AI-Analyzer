@@ -249,6 +249,33 @@ def confirmed_atoms(b,quote):
     except (ValueError,TypeError,KeyError,ArithmeticError):return None
 
 
+def failed_execution_route(doc,j,r,quote):
+    """Prove how the call actually completed, NOT whether its product interpretation was right.
+    Accept only the independently stored final synthetic request, one confirmed primary weak
+    understanding (or none), and checked arithmetic. This never changes the original verdict."""
+    b=r.get('totals') or {}
+    if confirmed_atoms(b,quote) is None or r.get('status')!='FAIL' or not all(r.get(k) is True for k in ('datasetUnchanged','noProposal','freshReply')):return None
+    t=doc.get('task') or {};msg=doc.get('message') or {};ch=doc.get('chat') or {};body=t.get('body') or {};answer=msg.get('answer')
+    if not (t.get('id')==j['request']==msg.get('id') and t.get('project')=='staging/diagnostic/'+j['run'] and t.get('state')=='completed' and
+            re.fullmatch('[a-f0-9]{64}',t.get('grant') or '') and re.fullmatch('[a-f0-9]{64}',doc.get('receiptHash') or '') and
+            ch.get('id')==body.get('chatId')==j['chat'] and ch.get('epoch')==body.get('chatEpoch')==j['chatEpoch'] and
+            body.get('text')==msg.get('question')==r.get('question') and doc.get('taskCount')==doc.get('messageCount')==1 and
+            isinstance(answer,dict) and 'proposal' not in answer and msg.get('action') is None):return None
+    receipt=doc.get('receipt') or {};timing=(receipt.get('result') or {}).get('timings') or {};com=doc.get('commercial') or {}
+    calls=receipt.get('calls');traces=timing.get('calls');costs=com.get('cost');ds=com.get('dispatch');n=b['modelCalls']
+    if (timing.get('routeReason') or receipt.get('route') or not all(isinstance(xs,list) and len(xs)==n for xs in (calls,traces,costs))
+         or not isinstance(ds,list) or any(row.get('state')!='completed' for row in ds)):return None
+    if n==0:return 'server' if timing.get('route')=='server' and not ds else None
+    trace=traces[0];call=calls[0];cost=costs[0];model='openai/gpt-oss-120b'
+    if (timing.get('route')!='primary' or trace.get('phase')!='understand' or trace.get('model')!=model or trace.get('reserved') is not True
+         or call.get('state')!='received' or call.get('phase')!='understand' or call.get('transport') or call.get('code') or 'value' not in call
+         or cost.get('project')!=t['project'] or cost.get('step')!='assistant_0' or cost.get('model')!=model or cost.get('quoted')!=model
+         or cost.get('state')!='settled' or cost.get('reserved')!=str(quote) or cost.get('spent')!=str(confirmed_atoms(b,quote))
+         or cost.get('input')!=b.get('inputTokens') or cost.get('output')!=b.get('outputTokens')
+         or len(ds)!=1 or ds[0].get('step')!='assistant_0' or ds[0].get('usage')!='reported'):return None
+    return 'weak_one'
+
+
 def collection_safe(r,quote):
     if confirmed_atoms(r.get('totals'),quote) is None or r.get('datasetUnchanged') is not True or r.get('status') not in ('PASS','FAIL'):return False
     if r.get('noProposal') is False or r.get('freshReply') is False:return False
@@ -256,7 +283,9 @@ def collection_safe(r,quote):
     # A product verdict may fail, but the live route itself must be proved, not
     # unknown/recovered/strong, and neither stale output nor a proposal is acceptable.
     c=r.get('checks') or []
-    return (r.get('observedRoute') in ('server','weak_one') and r.get('diagnosticRouteMatches') is True and
+    route=r.get('observedRoute')
+    if route=='unclassified':route=r.get('verifiedExecutionRoute')
+    return (route in ('server','weak_one') and r['totals']['modelCalls']==int(route=='weak_one') and
             any(x.get('check')=='fresh' and x.get('ok') is True for x in c) and
             any(x.get('expected')=='absent' and x.get('actual')=='absent' and x.get('ok') is True
                 for x in c) and r.get('noProposal') is True and r.get('freshReply') is True)
@@ -378,6 +407,30 @@ def save_evidence(m,cost,j,jp):
     return out
 
 
+# This is an explicit single-case retest across a published change, NOT a resume
+# (which remains SHA-bound). Carry over the old verified charge; no old case is
+# credited as a PASS of the new release and no old journal/chat is changed.
+PREDECESSOR='ace4f435a4fe218b1547571161a04823d6a4876f'
+def carry_single_failure(m,cost,settings,email,ids,quote,from_sha,owner_cap):
+    require(from_sha==PREDECESSOR and LIVE!=from_sha and len(ids)==347,'CARRY_RELEASE_INVALID')
+    pk=hashlib.sha256(json.dumps([from_sha,CATALOG,ids],separators=(',',':')).encode()).hexdigest()
+    f=m.WORK/('batch-'+pk+'.json');m.safe(f,private=True);meta=json.loads(f.read_bytes())
+    require(meta.get('sha')==from_sha and meta.get('ids')==ids and meta.get('catalog')==CATALOG and meta.get('quote')==str(quote)
+        and meta.get('cap')==str(owner_cap) and meta.get('retireCreated') is True and meta.get('collectAll') is True,'CARRY_PLAN_CHANGED')
+    path=m.WORK/(from_sha+'-'+ids[0]+'.json');m.safe(path,private=True)
+    require(set(m.WORK.glob(from_sha+'-*.json'))=={path},'CARRY_REQUIRES_EXACTLY_ONE_PRIOR_CASE')
+    j=json.loads(path.read_bytes());r=j.get('result') or {}
+    require(j.get('sha')==from_sha and j.get('plan')==pk and j.get('quote')==str(quote) and
+        j.get('case')==ids[0] and r.get('case')==ids[0] and r.get('status')=='FAIL' and
+        j.get('request')==r.get('requestId') and j.get('run')==r.get('runId') and not j.get('retired') and not j.get('archive'),
+        'CARRY_OLD_EVIDENCE_CHANGED')
+    money=m.billing(cost,settings,email,j)
+    require(money==r.get('totals'),'CARRY_BILLING_CHANGED')
+    n=confirmed_atoms(money,quote)
+    require(n is not None and failed_execution_route(json.loads(snapshot(m,cost,j)),j,r,quote) is not None,'CARRY_PREVIOUS_EXECUTION_UNCONFIRMED')
+    require(n+quote<=owner_cap,'NEXT_FULL_RESERVE_EXCEEDS_CAP')
+    return {'sha':from_sha,'case':ids[0],'requestId':j['request'],'runId':j['run'],'settledAtoms':str(n),'remainingAtoms':str(owner_cap-n)}
+
 def execute():
     ap=argparse.ArgumentParser(description=__doc__);op=ap.add_mutually_exclusive_group(required=True)
     op.add_argument('--run',metavar='PRESET_OR_CASE_IDS');op.add_argument('--report',metavar='PRESET_OR_CASE_IDS');op.add_argument('--list',action='store_true')
@@ -385,7 +438,9 @@ def execute():
         help='Continue after verified product assertion failures, never after integrity/billing/route uncertainty.')
     ap.add_argument('--resume',action='store_true',help='Only unjournaled cases; use the same total cap, not a new allowance.')
     ap.add_argument('--retire-created-test-chats',action='store_true',help='Only newly issued temporary synthetic chats of this exact batch, after an archived complete result and known bill.')
+    ap.add_argument('--retest-on-new-sha-from',metavar='PREVIOUS_SHA',help='Explicitly retest the first old FAIL, not other completed cases, after revalidating and charging its old receipt against the SAME total cap.')
     args=ap.parse_args()
+    require(not args.retest_on_new_sha_from or INSTALLED and args.collect_all and args.retire_created_test_chats and args.run==REMAINING,'CARRY_SCOPE_DENIED')
     require(not args.retire_created_test_chats or INSTALLED and args.collect_all and args.run==REMAINING,'RETIREMENT_SCOPE_DENIED')
     m=core();m.active(LIVE);os.umask(0o077)
     if args.list:
@@ -423,6 +478,9 @@ def execute():
                     r['totals']=m.billing(cost,settings,email,j)
                     if meta.get('retireCreated') and j.get('result'):pending_retire.append(j)
             except Exception:r['totals']=None
+            if r.get('status')=='FAIL' and r.get('observedRoute')=='unclassified' and r.get('totals'):
+                doc=archived(m,j) if j.get('archive') else json.loads(snapshot(m,cost,j))
+                r['verifiedExecutionRoute']=failed_execution_route(doc,j,r,quote)
             prior.append(r)
         if args.report or existing and not args.resume:
             for r in prior:printj(r)
@@ -431,6 +489,11 @@ def execute():
             printj({**final,'status':'PREVIOUS_BATCH_NO_RESEND'});return 0 if final['batchStatus']=='PASS' else 1
         require(sys.stdin.isatty() and args.confirm_run==selector,'EXPLICIT_OPERATOR_APPROVAL_REQUIRED')
         cap=cap_atoms(args.max_rub,quote,len(ids),len(ids)>3 or args.collect_all)
+        old_plan=hashlib.sha256(json.dumps([PREDECESSOR,CATALOG,ids],separators=(',',':')).encode()).hexdigest()
+        if LIVE!=PREDECESSOR and selector==REMAINING and (m.WORK/('batch-'+old_plan+'.json')).exists():
+            require(args.retest_on_new_sha_from==PREDECESSOR,'EXPLICIT_CARRY_AND_RETEST_REQUIRED')
+        carry=carry_single_failure(m,cost,settings,email,ids,quote,args.retest_on_new_sha_from,cap) if args.retest_on_new_sha_from else None
+        if existing:require(meta.get('carry')==carry,'CARRY_ORIGINAL_RECEIPT_REQUIRED')
         if existing:require(meta.get('cap')==str(cap) and meta.get('collectAll',False)==args.collect_all and meta.get('retireCreated',False)==args.retire_created_test_chats,'RESUME_MUST_USE_ORIGINAL_TOTAL_CAP_AND_MODE')
         if any(not collection_safe(r,quote) for r in prior):
             printj(batch_summary(ids,prior,'RECONCILIATION_REQUIRED_NO_RESEND'));return 1
@@ -441,8 +504,10 @@ def execute():
             settled=(h.get('result') or {}).get('totals') or {}
             require(h.get('result') and settled.get('finalConfiguredCostRub') is not None and
                     Decimal(settled.get('heldRub','1'))==0,'PREVIOUS_DIAGNOSTIC_NEEDS_RECONCILIATION')
+        available=cap-int(carry['settledAtoms']) if carry else cap
+        if carry:printj({'earlierCaseExplicitlyRetested':carry['case'],'priorSettledRub':rub(int(carry['settledAtoms'])),'newRunCeilingRub':rub(available),'combinedOwnerCapRub':rub(cap)})
         printj({'kind':'diagnostic_only_NOT_ACCEPTANCE','sha':LIVE,'catalogSha256':CATALOG,'cases':ids,
-          'ownerCapRub':rub(cap),'maximumConfiguredRub':rub(min(cap,quote*len(ids))),'retireCreatedTestChats':args.retire_created_test_chats,'oneFullReserveRub':rub(quote),'collectFunctionalFailures':args.collect_all,'previouslyJournaled':len(prior),'maxCalls':len(ids),'maxPerCase':1,'stopAtFirstFailure':not args.collect_all})
+          'ownerCapRub':rub(cap),'maximumConfiguredRub':rub(min(available,quote*len(ids))),'retireCreatedTestChats':args.retire_created_test_chats,'oneFullReserveRub':rub(quote),'collectFunctionalFailures':args.collect_all,'previouslyJournaled':len(prior),'maxCalls':len(ids),'maxPerCase':1,'stopAtFirstFailure':not args.collect_all})
         # Verify/rebind only an existing exact synthetic snapshot. Never seed.
         provision=ROOT/'scripts/provision-analyzer-standard-staging.py';m.safe(provision)
         cmd=['/usr/bin/python3','-I',str(provision),'--sha',LIVE,'--dataset','standard_ledger','--account-stdin']
@@ -472,7 +537,7 @@ def execute():
             seal=sealed();summary=sess.request('/finance/summary',{'compact':True});ctx=sess.request('/finance/analyzer-context',{'generation':summary['generation']})
             require(seal['generation']==summary['generation'] and seal['revision']==summary['revision'] and ctx.get('filter')=={},'WRONG_SCOPE')
             permit_dir=m.PERMITS;permit_dir.mkdir(mode=0o755,exist_ok=True);m.safe(permit_dir,True);os.chmod(permit_dir,0o755)
-            if not existing:m.write(batch,{'sha':LIVE,'ids':ids,'cap':str(cap),'quote':str(quote),'catalog':CATALOG,'collectAll':args.collect_all,'retireCreated':args.retire_created_test_chats},exclusive=True)
+            if not existing:m.write(batch,{'sha':LIVE,'ids':ids,'cap':str(cap),'carry':carry,'quote':str(quote),'catalog':CATALOG,'collectAll':args.collect_all,'retireCreated':args.retire_created_test_chats},exclusive=True)
             if args.retire_created_test_chats:
                 require(shutil.disk_usage(m.WORK).free>=256*1024**2,'ARCHIVE_DISK_HEADROOM_REQUIRED')
                 for j0 in pending_retire:retire_archived(m,cost,sess,j0 if j0.get('archive') else save_evidence(m,cost,j0,jp),jp,seal,settings)
@@ -528,6 +593,9 @@ def execute():
                     except Exception:pass
                 finally:
                     if issued:permit.unlink(missing_ok=True)
+                if res['status']=='FAIL' and res.get('observedRoute')=='unclassified':
+                    try:res['verifiedExecutionRoute']=failed_execution_route(json.loads(snapshot(m,cost,j)),j,res,quote)
+                    except (KeyError,ValueError,TypeError,AttributeError):res['verifiedExecutionRoute']=None
                 j={**j,'result':res};m.write(jp(id),j);printj(res)
                 if args.retire_created_test_chats and collection_safe(res,quote):
                     try:retire_archived(m,cost,sess,save_evidence(m,cost,j,jp),jp,seal,settings)
@@ -536,8 +604,11 @@ def execute():
                         # a lost retirement acknowledgement; never resend the financial request.
                         reason=str(e);res={**res,'status':'STOP_NO_RETRY','code':reason if re.fullmatch('[A-Z_0-9]{2,100}',reason) else 'ARCHIVE_OR_RETIREMENT_UNCONFIRMED'}
                 return res
-            rows,reason=run_collection(cases,one,prior,cap,quote,args.collect_all,pace,lambda id:jp(id).exists())
+            rows,reason=run_collection(cases,one,prior,available,quote,args.collect_all,pace,lambda id:jp(id).exists())
             final=batch_summary(ids,rows,reason)
+            if carry:
+                settled=final['totals']['finalConfiguredCostRub'];old=Decimal(carry['settledAtoms'])/10**9
+                final.update(priorSettledRub=str(old),combinedConfirmedRub=str(old+Decimal(settled)) if settled is not None else None,combinedOwnerCapRub=rub(cap))
             m.write(m.WORK/('summary-'+plan_key+'.json'),final);printj(final)
             return 0 if final['batchStatus']=='PASS' else 1
         finally:

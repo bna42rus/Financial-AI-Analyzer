@@ -153,6 +153,42 @@ class Tests(unittest.TestCase):
                          (347,None,'COMPLETE_WITH_FAILURES',345,2,2,[]))
         repeated,why=m.run_collection(cases,lambda _:self.fail('replayed'),rows,10000000000,2225201920,True);self.assertEqual(rows,repeated)
 
+    def test_separate_paid_execution_proof_and_frozen_failure(self):
+        import copy,json,tempfile,types,hashlib
+        from unittest.mock import patch
+        ids=m.choose(m.REMAINING,oracle({'op':'list'}));case=ids[0];quote=2225201920;cap=10**10
+        b={'modelCalls':1,'providerExercised':True,'receiptVerified':True,'inputTokens':13535,'outputTokens':925,
+           'settledRub':'0.2710901','heldRub':'0','finalConfiguredCostRub':'0.2710901'}
+        r={'case':case,'status':'FAIL','question':'synthetic','noProposal':True,'freshReply':True,'datasetUnchanged':True,'observedRoute':'unclassified','diagnosticRouteMatches':False,
+          'checks':[{'check':'fresh','ok':True},{'check':'no-write','expected':'absent','actual':'absent','ok':True}],'totals':b,'requestId':'r','runId':'z'}
+        j={'sha':m.PREDECESSOR,'case':case,'request':'r','run':'z','chat':'c','chatEpoch':'e','result':r,'quote':str(quote)}
+        mdl='openai/gpt-oss-120b'
+        doc={'chat':{'id':'c','epoch':'e'},'taskCount':1,'messageCount':1,'task':{'id':'r','project':'staging/diagnostic/z','state':'completed','grant':'1'*64,
+          'body':{'chatId':'c','chatEpoch':'e','text':'synthetic'}},'message':{'id':'r','question':'synthetic','answer':{}},'receiptHash':'2'*64,
+          'receipt':{'result':{'timings':{'route':'primary','reviewDecision':'not_reached','calls':[{'model':mdl,'phase':'understand','reserved':True}]}},
+           'calls':[{'state':'received','phase':'understand','value':{}}]},'commercial':{'cost':[{'project':'staging/diagnostic/z','step':'assistant_0',
+            'model':mdl,'quoted':mdl,'state':'settled','reserved':str(quote),'spent':'271090100','input':13535,'output':925}],
+            'dispatch':[{'state':'completed','step':'assistant_0','usage':'reported'}]}}
+        self.assertFalse(m.collection_safe(r,quote));proof=m.failed_execution_route(doc,j,r,quote);self.assertEqual(proof,'weak_one')
+        row={**r,'verifiedExecutionRoute':proof};self.assertTrue(m.collection_safe(row,quote));self.assertEqual(row['status'],'FAIL')
+        for path,val in [(('task','project'),'wrong'),(('message','answer'),{'proposal':{}}),(('receipt','calls',0,'state'),'unknown'),
+           (('receipt','calls',0,'transport'),{'code':'UNKNOWN'}),(('receipt','result','timings','routeReason'),'recovery'),
+           (('receipt','result','timings','calls',0,'reserved'),False),(('commercial','cost',0,'model'),'other'),(('commercial','dispatch',0,'state'),'received')]:
+            d=copy.deepcopy(doc);part=d
+            for k in path[:-1]:part=part[k]
+            part[path[-1]]=val
+            self.assertIsNone(m.failed_execution_route(d,j,r,quote),path)
+        with tempfile.TemporaryDirectory() as tmp:
+            work=Path(tmp);fake=types.SimpleNamespace(WORK=work,safe=lambda *a,**kw:None,billing=lambda *args:b)
+            pk=hashlib.sha256(json.dumps([m.PREDECESSOR,m.CATALOG,ids],separators=(',',':')).encode()).hexdigest()
+            meta={'sha':m.PREDECESSOR,'catalog':m.CATALOG,'quote':str(quote),'cap':str(cap),'ids':ids,'retireCreated':True,'collectAll':True}
+            (work/('batch-'+pk+'.json')).write_text(json.dumps(meta))
+            jp=work/(m.PREDECESSOR+'-'+case+'.json');jp.write_text(json.dumps({**j,'plan':pk}));initial=jp.read_bytes()
+            with patch.object(m,'LIVE','a'*40),patch.object(m,'snapshot',return_value=json.dumps(doc)):
+                val=m.carry_single_failure(fake,None,{},'owner',ids,quote,m.PREDECESSOR,cap);self.assertEqual(val['remainingAtoms'],'9728909900');self.assertEqual(jp.read_bytes(),initial)
+                with self.assertRaisesRegex(ValueError,'CARRY_PLAN_CHANGED'):m.carry_single_failure(fake,None,{},'owner',ids,quote,m.PREDECESSOR,cap-1)
+                (work/(m.PREDECESSOR+'-second.json')).write_text('{}')
+                with self.assertRaisesRegex(ValueError,'EXACTLY_ONE_PRIOR_CASE'):m.carry_single_failure(fake,None,{},'owner',ids,quote,m.PREDECESSOR,cap)
     def test_archive_survives_lost_retirement_ack_and_detects_corruption_or_changed_bill(self):
         import json,tempfile,types,hashlib
         from unittest.mock import patch
