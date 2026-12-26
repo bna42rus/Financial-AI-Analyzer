@@ -6332,3 +6332,15 @@ test('model-selected pinned scalar edit is checked field-by-field, including inh
  assert.equal(calls-before,1);const receipt=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[inp.id])).rows[0].receipt;
  assert.equal(receipt.result.timings.conditionProof,'source_calculator_edits_v1');assert.equal(receipt.result.timings.reviewDecision,'server_proof');
 });
+
+test('native staging login window: five successful synthetic logins, sixth throttled before any assistant request',async()=>{
+ // Existing beforeEach supplied the ordinary first login. Observe, do not
+ // reset/bypass the API's actual rate limits or use a different address.
+ const floor=new Date();
+ for(let i=0;i<4;i++){const res=await server.fastify.inject({method:'POST',url:'/auth/sign-in/email',payload:{email:'first@example.test',password},headers:{origin:config.origin,'content-type':'application/json'}});assert.equal(res.statusCode,200);}
+ const denied=await server.fastify.inject({method:'POST',url:'/auth/sign-in/email',payload:{email:'first@example.test',password},headers:{origin:config.origin,'content-type':'application/json'}});
+ assert.equal(denied.statusCode,429);assert.equal(denied.json().code,'RATE_LIMITED');assert.equal(calls,0);
+ const obs=await pg.owner.query("SELECT COUNT(*)::int AS count FROM identity.security_event WHERE user_id='first' AND action='password_login' AND created_at >= $1",[floor]);assert.equal(obs.rows[0].count,4);
+ const delay=await pg.owner.query("SELECT coalesce(ceil(extract(epoch from (x.created_at+interval '310 seconds'-clock_timestamp())))::int,0) AS wait FROM (SELECT (SELECT created_at FROM identity.security_event WHERE user_id='first' AND action='password_login' AND created_at>clock_timestamp()-interval '310 seconds' ORDER BY created_at DESC OFFSET 2 LIMIT 1) AS created_at)x");
+ assert.ok(delay.rows[0].wait>0&&delay.rows[0].wait<=311);
+});

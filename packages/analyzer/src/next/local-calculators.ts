@@ -822,7 +822,14 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
    return calculation('secured_loan',{upfrontFeesRubles:'0',monthlyInsuranceRubles:'0'},quote,binding);
   }
   if(missing.length){
-   const spec=calculators.find(c=>c.kind===draft.calculator),values=spec&&!spec.requiredPhrases?labelled(spec,phrase):null;
+   const spec=calculators.find(c=>c.kind===draft.calculator);
+   // Normalize only role labels at the start of each typed clause. A monthly
+   // percentage, APR/full credit cost or another bank term does not become an
+   // annual nominal rate. Never override a value that the parent already has.
+   const namedTerms=phrase.split(/(;\\s*|,\\s+)/u).map(clause=>
+    clause.replace(/^(?:номинальная|годовая) (?:процентная )?ставка(?=[:= ])/u,'ставка')
+     .replace(/^срок (?:по договору|договора)(?=[:= ])/u,'срок')).join('');
+   const values=spec&&!spec.requiredPhrases?labelled(spec,namedTerms):null;
    if(values&&Object.keys(values).length&&Object.keys(values).every(field=>missing.includes(field)))return calculation(draft.calculator,values,quote,binding);
   }
  }

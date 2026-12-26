@@ -51,7 +51,14 @@ export function conditionRoute(q:string,s:State,r:Understanding,c:CompiledTask|n
  }
  if(!i&&r.relevance==='ambiguous'&&/(?:вклад|кредит)/u.test(text)&&/\d/u.test(text)&&/%/u.test(text)&&/месяц|лет|год/u.test(text))return review('terminal_scope_conflict');
  if(i?.action==='calculate'&&/капитализац/u.test(text)&&/пополнени[яй]|пополня/u.test(text))return review('compounding_vs_contribution');
- const graphSignal=/(?:затем|потом|после|вариант|сценари|результат|шаг|отдельн|раздел|а также|пересчита|сравни|сопоставь| и |, а |либо| или )/u.test(text);
+ // A pending multi-section graph can bind an answer to a downstream result,
+ // even when the new utterance quotes only the missing monetary fact.
+ if(s.pending?.draft.kind==='composed_report'&&i?.binding.mode==='answer'&&i.binding.clarification===s.pending.handle)return review('dependent_graph');
+ if(i?.action==='calculate'&&p?.status==='waiting'&&i.parameters.edits.filter(e=>e.field.endsWith('Rubles')).length>1&&
+  /(?:цен[ау]|стоимость)/u.test(text)&&/(?:первоначальн|собственн).*взнос/u.test(text))return review('source_role_collision');
+ const pairedSource=i?.action==='report'?i.parameters.steps.map(step=>foldSource(step.sourceQuote??'')).filter(Boolean):[];
+ const disjoint=pairedSource.length>=2&&new Set(pairedSource).size===pairedSource.length&&pairedSource.every(v=>text.includes(v)&&text.indexOf(v)===text.lastIndexOf(v)&&pairedSource.every(w=>w===v||!w.includes(v)));
+ const graphSignal=disjoint||/(?:затем|потом|после|вариант|сценари|результат|шаг|отдельн|раздел|а также|пересчита|сравни|сопоставь| и |, а |либо| или )/u.test(text);
  if(graphSignal&&i?.action==='report'&&(i.parameters.steps.some(st=>st.after.length||st.bindings.length)||i.parameters.revision))return review('dependent_graph');
  if(graphSignal&&i?.action==='report'&&i.parameters.steps.length>1)return review('alternative_assignment');
  if(i?.action==='calculate'&&i.parameters.calculator==='financial_expression'&&/(?:формул|процент|дол[яию]|округл|раздели|умнож|вычти|[+*/×÷−=%]|минус|плюс|разниц)/u.test(text))return review('formula_semantics');

@@ -65,7 +65,7 @@ export async function routingCanaryCases(create:(title:string)=>Promise<LiveChat
   {name:'canary-semantic-opportunity',chat:finance,text:'Реши эту задачу. Вклад 75000 рублей под 12% годовых на 3 месяца с ежемесячной капитализацией и без пополнений. Сколько получится в итоге?',
    route:'local',status:'completed',path:'server',independent:true,check:depositResult('75000',3,'12','7727258')},
   {name:'canary-strong-direct',chat:boundary,text:'Поясни, почему расходы по дате покупки и проводки различаются. Покажи раздельно два прежних отчёта, но я не указал, какие отчёты и за какие периоды.',
-   route:'model',status:'ambiguous',path:'two_weak',independent:true,check:a=>noAction(a)&&a.mode==='clarification'},
+   route:'model',status:'ambiguous',path:'one_weak',independent:true,check:a=>noAction(a)&&a.mode==='clarification'},
  ];
 }
 
