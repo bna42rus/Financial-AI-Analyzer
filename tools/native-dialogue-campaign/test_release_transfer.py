@@ -6,13 +6,13 @@ def load(name):
 m=load('operator')
 class Release(unittest.TestCase):
  def test_limit_cap_includes_verified_spend_once_across_across_reentry(self):
-    st=dict(sha=m.SHA,cap=100*10**9,manifest=m.MANIFEST,pack=m.PACK,jobs=[],previousSettledAtoms=1064352400,transfer='f'*64)
+    st=dict(sha=m.SHA,cap=100*10**9,manifest=m.MANIFEST,pack=m.PACK,jobs=[],previousSettledAtoms=2004729620,transfer='f'*64)
     m.campaign_origins(st)
-    self.assertEqual(m.state_summary(st)[1],1064352400);self.assertEqual(st['cap']-m.state_summary(st)[1],98935647600)
+    self.assertEqual(m.state_summary(st)[1],2004729620);self.assertEqual(st['cap']-m.state_summary(st)[1],97995270380)
     for k,v in [('cap',101*10**9),('sha',m.PREVIOUS_SHA),('previousSettledAtoms',0),('transfer','x')]:
         with self.assertRaises(ValueError):m.campaign_origins({**st,k:v})
     st['jobs'].append(dict(phase='finished',result=dict(closed={'a':'PASS'},turns=[],spentAtoms=300000000,calls=1)))
-    self.assertEqual(m.state_summary(st)[1],1364352400)
+    self.assertEqual(m.state_summary(st)[1],2304729620)
  def test_wait_uses_confirmed_owner_login_window_no_authentication(self):
     with patch.object(m,'sql',side_effect=['65','0']) as reads,patch.object(m.time,'sleep') as sleep,patch.object(m,'show'):
         m.wait_login_headroom(None,'test_owner',3)
@@ -46,17 +46,17 @@ class Release(unittest.TestCase):
     v={'version':'cashneuro-campaign-transfer/1','oldSha':m.PREVIOUS_SHA,'nextSha':m.SHA,'manifest':m.MANIFEST,'spentAtoms':m.CARRY_ATOMS,'heldAtoms':0,'pendingRun':units[1],'notDispatched':7,'campaignSha256':m.digest(text.encode()),'evidenceSha256':st['evidence']}
     f=old/('retired-for-'+m.SHA+'.json');f.write_text(json.dumps(v))
     rows=patch.object(m,'bill_rows',side_effect=lambda db,run:m.CARRY_ATOMS if run==units[0] else 0).start();patch.object(m,'safe_cost',side_effect=lambda rows,*a:rows).start();empty=patch.object(m,'empty_admission').start()
-    self.assertEqual(m.carried_budget(None,owners,cases)[1],m.CARRY_ATOMS);empty.assert_called_once()
+    self.assertEqual(m.initial_transfer(None,owners,cases,m.PREVIOUS_SHA,m.SHA,m.CARRY_ATOMS)[1],m.CARRY_ATOMS);empty.assert_called_once()
     (jobs/units[1]/'status.json').write_text('{}')
-    with self.assertRaisesRegex(ValueError,'CHECKPOINT_ALREADY_EXISTS'):m.carried_budget(None,owners,cases)
+    with self.assertRaisesRegex(ValueError,'CHECKPOINT_ALREADY_EXISTS'):m.initial_transfer(None,owners,cases,m.PREVIOUS_SHA,m.SHA,m.CARRY_ATOMS)
     (jobs/units[1]/'status.json').unlink();rows.side_effect=lambda *a:m.CARRY_ATOMS+1
-    with self.assertRaisesRegex(ValueError,'COST_CHANGED'):m.carried_budget(None,owners,cases)
+    with self.assertRaisesRegex(ValueError,'COST_CHANGED'):m.initial_transfer(None,owners,cases,m.PREVIOUS_SHA,m.SHA,m.CARRY_ATOMS)
 if __name__=='__main__':unittest.main()
 
 class Retire(unittest.TestCase):
  def setUp(self):
     import contextlib,hashlib
-    self.addCleanup(patch.stopall);self.r=load('retire-prior');self.t=Path(self.enterContext(tempfile.TemporaryDirectory()));self.run=str(uuid.uuid4());self.m=Mock()
+    self.addCleanup(patch.stopall);self.r=load('retire-zero-dispatch');self.t=Path(self.enterContext(tempfile.TemporaryDirectory()));self.run=str(uuid.uuid4());self.m=Mock()
     self.m.MANIFEST=m.MANIFEST;self.m.STATE=self.t/'old';self.m.ROOT=self.t/'release';self.m.JOBS=self.t/'jobs';self.m.PERMITS=self.t/'perm';self.m.OPS=self.t;self.m.SHA=m.PREVIOUS_SHA
     self.m.STATE.mkdir();self.m.JOBS.mkdir();self.m.PERMITS.mkdir();self.m.digest=m.digest;self.m.rub=m.rub;self.m.safe_file=lambda p,*_:p.read_bytes()
     self.m.atomic_json=lambda p,v:p.write_text(json.dumps(v));patch.object(self.r,'PENDING',m.digest(self.run.encode())).start()

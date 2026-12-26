@@ -17,6 +17,7 @@ rev-parse) case "$4" in *'^{}') exit 1;; *'^{commit}') echo """+tool+""";; *'^{t
 merge-base) :;;
 show) case "$4" in
 *retire-prior.py) cat """+shlex.quote(str(P/'retire-prior.py'))+""";;
+"""+tool+""":*operator.py) cat """+shlex.quote(str(P/'operator.py'))+""";;
 *operator.py) exec """+real_git+' -C '+shlex.quote(str(repo))+""" show "$4";;
 *update-source-directory-staging.sh) echo 'echo DEPLOY_CANDIDATE' ;;
 *staging.sh) echo 'test -t 0 && test -t 1 || exit 9; echo STAGE "$3" "$4" "$5" "$6" "$7"';;
@@ -50,3 +51,13 @@ mktemp) exec mktemp -d "$HOME/temporary.XXXXXXXX";;
  def test_old_sha_retires_deploys_gates_runs(self):self.check_entry(False)
  def test_new_sha_does_not_repeat_deployment(self):self.check_entry(True)
  def test_ambiguous_prior_never_deploys_or_starts(self):self.check_entry(False,True)
+
+class CandidatePins(unittest.TestCase):
+ def test_verified_candidate_base_and_invoked_operator_match_each_other(self):
+    import hashlib
+    repo=P.parents[1];sh=(P/'update-and-run.sh').read_text();candidate=re.search('^candidate=(.*)$',sh,re.M)[1];old=re.search('^base=(.*)$',sh,re.M)[1]
+    src=subprocess.check_output(['git','-C',str(repo),'show',candidate+':scripts/update-source-directory-staging.sh'],text=True)
+    self.assertEqual(re.search('^base=(.*)$',src,re.M)[1],old)
+    for name in ['operator.py','retire-prior.py']:self.assertIn(hashlib.sha256((P/name).read_bytes()).hexdigest(),sh)
+    outer=(P/'staging.sh').read_text();auth=(repo/'scripts/staging-operations/authorize-acceptance.py').read_bytes()
+    self.assertIn(hashlib.sha256((P/'operator.py').read_bytes()).hexdigest().encode(),auth);self.assertIn(hashlib.sha256(auth).hexdigest(),outer)

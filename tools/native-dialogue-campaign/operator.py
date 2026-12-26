@@ -19,9 +19,9 @@ import time
 import uuid
 from decimal import Decimal
 
-PREVIOUS_SHA='76b1295011de6d0201d6d1fd2c45a6a7bb7a5e93'
-SHA='5b0f49b6241c7a9bbb42c9f8471511e52d51d9be'
-CARRY_ATOMS=1064352400
+PREVIOUS_SHA='5b0f49b6241c7a9bbb42c9f8471511e52d51d9be'
+SHA='e3097890a2c6b248ae8f2e02a1587cfe538567d8'
+CARRY_ATOMS=2004729620
 PACK='public-model-dialogues-v1'
 ROOT=Path('/srv/cashneuro/staging/backend-releases')/SHA
 OPS=Path('/usr/local/lib/cashneuro-staging-operations-v1')
@@ -361,9 +361,23 @@ def model_fields(call):
     return pretty({'phase':call.get('phase'),'state':call.get('state'),'code':call.get('code'),'relevance':v.get('relevance'),
                   'action':i.get('action'),'parameters':p,'calculator':i.get('calculator'),'edits':i.get('edits'),'reviewDecision':v.get('decision'),'reviewConditions':v.get('conditions'),'added':v.get('add'),'missing':v.get('missing'),
                   'reviewAccepted':v.get('accepted') if isinstance(v.get('accepted'),bool) else None})
-def analyze_job(cases,job,draft,evidence,log,report,docs,rows,dbrows):
+def schema_outcome(r,g,doc,billing):
+    # This is intentionally a FAIL, never a successful route equivalence.
+    # No transport retry: the native request returned one persisted model
+    # value and final DB/accounting receipts must prove the same settled slot.
+    calls=doc.get('calls') if isinstance(doc,dict) else None
+    result=doc.get('result',{}) if isinstance(doc,dict) else {}
+    notice=(doc.get('answer',{}).get('notice') or {}) if isinstance(doc,dict) else {}
+    return (r.get('status')==g.get('status')=='FAIL' and r.get('actualRoute')==g.get('actualRoute')=='unclassified'
+     and r.get('code')=='PROVIDER_REPLY_INVALID' and 'PROVIDER_REPLY_INVALID' in (result.get('code'),notice.get('code'))
+     and r.get('actualStatus')==result.get('status')=='failed' and r.get('failureClass')=='OUTCOME_MISMATCH'
+     and r.get('billingChecked') is True and r.get('checks',{}).get('billing') is True and r.get('replayed') is False
+     and r.get('heldAtoms')=='0' and r.get('calls')==1 and isinstance(calls,list) and len(calls)==len(billing)==1
+     and calls[0].get('state')=='received' and calls[0].get('phase')=='understand' and 'value' in calls[0]
+     and billing[0].get('state')=='settled' and billing[0].get('step')=='assistant_0' and int(billing[0]['spent'])>0)
+def analyze_job(cases,job,draft,evidence,log,report,docs,rows,dbrows,*,release=None):
     ps=paired(cases);run=job['run'];u=draft['userId']
-    require(report.get('runId')==run and report.get('runnerSha')==report.get('deployedSha')==SHA and report.get('modelMode')=='weak_only'
+    require(report.get('runId')==run and report.get('runnerSha')==report.get('deployedSha')==(release or SHA) and report.get('modelMode')=='weak_only'
         and report.get('fixtureSha')==PINS[cases[0]['fixture']] and report.get('offlineEvidenceSha')==evidence and report.get('planned')==len(ps),'EVIDENCE_SCOPE_CHANGED')
     # A native first functional failure terminates THIS job. Only this known stop allows
     # unsubmitted independent scenarios to be offered as a fresh owner-approved job.
@@ -383,8 +397,9 @@ def analyze_job(cases,job,draft,evidence,log,report,docs,rows,dbrows):
             require(failed_at is not None and r.get('requestId') is None and req not in docs,'UNEXPECTED_UNSENT_TURN')
             if s['id']==failed_at:actual.append({'scenario':s['id'],'turn':i,'question':t['text'],'status':'BLOCKED_DEPENDENCY','calls':0})
             continue
-        require(failed_at is None and req==r.get('requestId') and req not in sent and r['status'] in ('PASS','FAIL') and g['actualRoute'] in
-         ('server','weak_one','weak_review','weak_recovery_proof','weak_recovery_review') and r.get('replayed') is False,'UNSUPPORTED_ROUTE_OR_DUPLICATE')
+        invalid=schema_outcome(r,g,docs.get(req,{}),[b for b in dbrows if b['request']==req])
+        require(failed_at is None and req==r.get('requestId') and req not in sent and r['status'] in ('PASS','FAIL') and (invalid or g['actualRoute'] in
+         ('server','weak_one','weak_review','weak_recovery_proof','weak_recovery_review')) and r.get('replayed') is False,'UNSUPPORTED_ROUTE_OR_DUPLICATE')
         require(g['actualRoute']==r['actualRoute'] and r['checks'].get('billing') is True and r['billingChecked'] is True and r.get('scenario')==s['id']
           and r.get('turn')==i and r.get('expectedRoute')==t['route'],'BILLING_OR_ORIGINAL_ROUTE_PROOF_MISSING')
         doc=docs[req];a=doc['answer'];result=doc['result'];billing=[b for b in dbrows if b['request']==req]
@@ -408,7 +423,7 @@ def analyze_job(cases,job,draft,evidence,log,report,docs,rows,dbrows):
         actual.append({'scenario':s['id'],'turn':i,'requestId':req,'question':t['text'],'status':r['status'],
          'expectedStatus':t['status'],'actualStatus':result.get('status'),'answerText':pretty(a.get('text')),
          'code':r.get('code'),'failureClass':r.get('failureClass'),'failedAssertions':r.get('failedAssertions',[]),'checks':checks,**({'wordingCriterion':r.get('wordingCriterion'),'originalYieldLiteral':r.get('originalYieldLiteral')} if r.get('wordingCriterion') else {}),
-         'expectedRoute':t['route'],'observedRoute':r['actualRoute'],'reviewRisk':r.get('reviewRisk'),'conditionProof':r.get('conditionProof'),'originalRouteMatches':r['originalRouteOk'],
+         'expectedRoute':t['route'],'observedRoute':r['actualRoute'],**({'diagnosticClassification':'RECEIVED_INVALID_PLAN_SETTLED'} if invalid else {}),'reviewRisk':r.get('reviewRisk'),'conditionProof':r.get('conditionProof'),'originalRouteMatches':r['originalRouteOk'],
          'nativeModelOutput':[model_fields(c) for c in doc['calls']],'calls':r['calls'],'inputTokens':r['inputTokens'],'outputTokens':r['outputTokens'],
          'ms':r['ms'],'spentRub':rub(int(r['spentAtoms'])),'heldRub':'0'})
         if r['status']=='FAIL':failed_at=s['id'];closed[s['id']]='FAIL'
@@ -440,7 +455,7 @@ def environment():
     settings=json.loads(safe_file(ACCOUNTING,65536));validate_price(settings)
     return ctl,pf,db,settings
 def state_summary(st):
-    closed={};spent=st.get('previousSettledAtoms',0);turns=[]
+    closed={i:'PASS' for i in st.get('coveredOnPreviousRelease',[])};spent=st.get('previousSettledAtoms',0);turns=[]
     for j in st['jobs']:
         if j['phase']!='finished':continue
         r=j['result'];require(not (set(closed)&set(r['closed'])),'DUPLICATE_SCENARIO_RECEIPT')
@@ -449,7 +464,7 @@ def state_summary(st):
 def status(st,cases):
     closed,spent,turns=state_summary(st);attempted=[r for r in turns if r['status'] in ('PASS','FAIL')]
     v={'campaignStatus':'COMPLETE_WITH_FAILURES' if len(closed)==len(cases) and 'FAIL' in closed.values() else 'COMPLETE' if len(closed)==len(cases) else 'INCOMPLETE',
-       'scenariosPassed':sum(v=='PASS' for v in closed.values()),'scenariosFailed':sum(v=='FAIL' for v in closed.values()),'notRunScenarios':[s['id'] for s in cases if s['id'] not in closed],
+       'scenariosPassed':sum(v=='PASS' for v in closed.values()),'scenariosFailed':sum(v=='FAIL' for v in closed.values()),'coveredOnPreviousRelease':st.get('coveredOnPreviousRelease',[]),'currentReleaseScenariosPassed':sum(v=='PASS' for v in closed.values())-len(st.get('coveredOnPreviousRelease',[])),'notRunScenarios':[s['id'] for s in cases if s['id'] not in closed],
        'attemptedTurns':len(attempted),'passedTurns':sum(r['status']=='PASS' for r in turns),'failedTurns':sum(r['status']=='FAIL' for r in turns),'dependentTurnsNotSent':sum(r['status']=='BLOCKED_DEPENDENCY' for r in turns),
        'serverOnlyTurns':sum(r['calls']==0 for r in attempted),'modelTurns':sum(r['calls']>0 for r in attempted),'modelCalls':sum(r['calls'] for r in turns),
        'modelExpectedButLocalTurns':sum(r['expectedRoute']!='server' and r['calls']==0 for r in attempted),'modelCoverage':'OBSERVED' if any(r['calls'] for r in turns) else 'NO_PROVIDER_EXERCISED',
@@ -517,11 +532,11 @@ def grant_record(st,owners,evidence,source,pid,now):
 def grant_check(g,st,owners,evidence,source,pid,now):
     require(type(g.get('expires')) is int and now<g['expires']<=now+CAMPAIGN_TTL and
       g==grant_record(st,owners,evidence,source,pid,g['expires']-CAMPAIGN_TTL),'CAMPAIGN_AUTHORITY_CHANGED_OR_EXPIRED')
-def carried_budget(db,owners,cases):
-    old=STATE.parent/PREVIOUS_SHA
-    b=safe_file(old/('retired-for-'+SHA+'.json'),16384);v=json.loads(b);history=safe_file(old/'campaign.json',12_000_000);st=json.loads(history)
-    require(v.get('version')=='cashneuro-campaign-transfer/1' and v.get('manifest')==MANIFEST and v.get('oldSha')==st.get('sha')==PREVIOUS_SHA
-     and v.get('nextSha')==SHA and v.get('spentAtoms')==CARRY_ATOMS and v.get('heldAtoms')==0 and v.get('campaignSha256')==digest(history)
+def initial_transfer(db,owners,cases,prev,target,carry):
+    old=STATE.parent/prev
+    b=safe_file(old/('retired-for-'+target+'.json'),16384);v=json.loads(b);history=safe_file(old/'campaign.json',12_000_000);st=json.loads(history)
+    require(v.get('version')=='cashneuro-campaign-transfer/1' and v.get('manifest')==MANIFEST and v.get('oldSha')==st.get('sha')==prev
+     and v.get('nextSha')==target and v.get('spentAtoms')==carry and v.get('heldAtoms')==0 and v.get('campaignSha256')==digest(history)
      and v.get('evidenceSha256')==st['evidence']==digest(safe_file(old/'offline.json')) and st['cap']==100*10**9,'TRANSFER_EVIDENCE_CHANGED')
     by_id={s['id']:s for s in cases};total=0;count=0;old_ids=set()
     for j in st['jobs']:
@@ -535,7 +550,40 @@ def carried_budget(db,owners,cases):
         else:
             require(j['phase']=='start_requested' and j['run']==v['pendingRun'] and len(ids)==v['notDispatched']==7 and charged==0,'PRIOR_PENDING_SCOPE_CHANGED')
             absent_worker(run);empty_admission(db,list(ids),run);count+=1
-    require(count==1 and total==CARRY_ATOMS,'PRIOR_COST_OR_PENDING_CHANGED');return digest(b),total,old_ids
+    require(count==1 and total==carry,'PRIOR_COST_OR_PENDING_CHANGED');return digest(b),total,old_ids
+
+# Finalized live outcomes on the immediate parent may be carried only for
+# unaffected complete dialogues. Never carry failed/partial turns as PASS.
+PRIOR_OK={'open-concept-pending-loan','goal-role-disambiguation','goal-history-optimize','goal-history-budget-adopt','goal-ledger-incomplete'}
+PRIOR_BASE='76b1295011de6d0201d6d1fd2c45a6a7bb7a5e93'
+FIRST_ATOMS=1064352400
+def carried_budget(db,owners,cases):
+    first,old_spent,ids=initial_transfer(db,owners,cases,PRIOR_BASE,PREVIOUS_SHA,FIRST_ATOMS)
+    old=STATE.parent/PREVIOUS_SHA;raw=safe_file(old/('retired-for-'+SHA+'.json'),32768);v=json.loads(raw)
+    hb=safe_file(old/'campaign.json',12_000_000);st=json.loads(hb);known=set();closed={};cost=0
+    require(v['version']=='cashneuro-comparison-transfer/1' and st['cap']==100*10**9 and v['oldSha']==st['sha']==PREVIOUS_SHA and
+      v['nextSha']==SHA and v['manifest']==st['manifest']==MANIFEST and v['campaignSha256']==digest(hb) and
+      v['firstTransfer']==st['transfer']==first and st['previousSettledAtoms']==old_spent and v['heldAtoms']==0 and
+      v['evidenceSha256']==st['evidence']==digest(safe_file(old/'offline.json')),'TRANSFER_CHAIN_CHANGED')
+    by={c['id']:c for c in cases}
+    for j in st['jobs']:
+        run=j['run'];f=old/run;dp=json.loads(safe_file(f/'draft.json',16384));qs={r['id'] for r in dp['requests']};owner=owners[by[j['ids'][0]]['dataset']]
+        require(dp==json.loads(safe_file(PERMITS/('authorization-'+run+'.json'),16384)) and dp['runId']==run and dp['userId']==owner
+          and len(qs)==len(dp['requests']) and all(str(uuid.UUID(i))==i for i in qs) and not qs.intersection(ids)
+          and run not in known and safe_file(PERMITS/('paused-'+run),16)==b'1\n','TRANSFER_SCOPE_OR_PERMIT_CHANGED')
+        ids.update(qs);known.add(run)
+        if j['phase']=='finished':r=j['result']
+        else:
+            require(j['phase']=='start_requested' and j['run']==v['reconciledRun'],'TRANSFER_PENDING_RUN_CHANGED')
+            ab=safe_file(f/'verified-received-failure.json',12_000_000)
+            require(digest(ab)==v['archiveSha256'],'TRANSFER_ARCHIVE_CHANGED')
+            r=json.loads(ab)
+        require(not set(r['closed']).intersection(closed) and safe_cost(bill_rows(db,run),owner,qs)==r['spentAtoms'] and
+         r['nativeLogSha256']==digest(safe_file(JOBS/run/'http.log',8_000_000)),'TRANSFER_NATIVE_RESULT_CHANGED')
+        closed.update(r['closed']);cost+=r['spentAtoms']
+    require(set(k for k in closed if closed[k]=='PASS')==PRIOR_OK and sorted(PRIOR_OK)==v['covered']
+      and cost==v['releaseSpentAtoms'] and old_spent+cost==v['spentAtoms']==CARRY_ATOMS,'TRANSFER_COUNT_OR_COST_CHANGED')
+    return digest(raw),old_spent+cost,ids
 
 def wait_login_headroom(db,owner,required=3):
     # The ordinary API admits five sign-ins per owner in a fixed 300s window.
@@ -608,7 +656,7 @@ def validate_native_child(draft_path,evidence_path,permit,source,staging):
     cases=load_catalog(ROOT)
     if SHA!=PREVIOUS_SHA:
         tr,carry,prior_ids=carried_budget(db,owners,cases)
-        require(st['transfer']==tr and st['previousSettledAtoms']==carry and not prior_ids.intersection(r['id'] for r in permit['requests']),'PRIOR_SPEND_OR_IDS_CHANGED')
+        require(st['transfer']==tr and st['previousSettledAtoms']==carry and st.get('coveredOnPreviousRelease')==sorted(PRIOR_OK) and not prior_ids.intersection(r['id'] for r in permit['requests']),'PRIOR_SPEND_OR_IDS_CHANGED')
     external_overlap(cases,{j['run'] for j in st['jobs']})
     verify_known_finished(st,db,owners,cases);no_holds(db,owners)
     desc=json.loads(safe_file(draft_path.with_name('job-'+run+'.json'),16384))
@@ -699,7 +747,8 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
             require(args.resume_campaign and limit==100*10**9,'BOUNDED_RELEASE_APPROVAL_REQUIRED')
             tr,carry,_=carried_budget(db,owners,cases)
             require((not st['jobs'] and 'transfer' not in st or st.get('transfer')==tr and st.get('previousSettledAtoms')==carry),'TRANSFER_CHANGED')
-            st.update(transfer=tr,previousSettledAtoms=carry);atomic_json(meta,st)
+            require(st.get('coveredOnPreviousRelease',sorted(PRIOR_OK))==sorted(PRIOR_OK),'TRANSFER_REMAINING_CASES_CHANGED')
+            st.update(transfer=tr,previousSettledAtoms=carry,coveredOnPreviousRelease=sorted(PRIOR_OK));atomic_json(meta,st)
         if args.recover_timezone:
             require(limit==100*10**9 and st['jobs'] and digest(st['jobs'][0]['run'].encode())==REJECT_RUN_HASH,'RECOVERY_IS_ONE_EXISTING_RUN_ONLY')
             if st['jobs'][0]['phase']!='finished':
@@ -711,7 +760,7 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
         if not st['jobs'] or all(j.get('result',{}).get('preclaimRejection') for j in st['jobs']):
             for ds,u in owners.items():
                 used=int(sql(db,'SELECT count(*) FROM finance.analyzer_chat WHERE user_id='+as_text(u)))
-                require(0<=used<=100-sum(c['dataset']==ds for c in cases),'INSUFFICIENT_TOTAL_CHAT_SLOTS_NO_DELETION')
+                require(0<=used<=100-sum(c['dataset']==ds for c in cases if c['id'] not in st.get('coveredOnPreviousRelease',[])),'INSUFFICIENT_TOTAL_CHAT_SLOTS_NO_DELETION')
         # Never start another native permit until older grants are paused and actual costs
         # rechecked. Reports remain tied to the original immutable SHA and owner.
         for j in st['jobs']:
