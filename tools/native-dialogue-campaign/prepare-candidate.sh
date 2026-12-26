@@ -3,8 +3,8 @@
 # then verify/queue its exact free gate. Never invoke a paid command.
 set -Eeuo pipefail
 repo=${1:?existing git checkout}; tool=${2:?exact tool commit}; test "$#" -eq 2
-candidate=133137790e020f55e5df289a790c4b489870e416
-tree=4e693f310262788e7ff30ce406e3c686db5fbd9f
+candidate=76b1295011de6d0201d6d1fd2c45a6a7bb7a5e93
+tree=855613744b437a0b9c97a4df0966d2498d5a38f7
 [[ "$tool" =~ ^[0-9a-f]{40}$ ]]
 test "$(git -C "$repo" rev-parse "$tool^{commit}")" = "$tool"
 test "$(git -C "$repo" rev-parse "$tool^")" = "$candidate"

@@ -19,7 +19,7 @@ import time
 import uuid
 from decimal import Decimal
 
-SHA='133137790e020f55e5df289a790c4b489870e416'
+SHA='76b1295011de6d0201d6d1fd2c45a6a7bb7a5e93'
 PACK='public-model-dialogues-v1'
 ROOT=Path('/srv/cashneuro/staging/backend-releases')/SHA
 OPS=Path('/usr/local/lib/cashneuro-staging-operations-v1')
