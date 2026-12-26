@@ -111,6 +111,123 @@ def validate_price(settings):
     p=settings['cost']['price'];require(settings.get('realm')=='staging/finance' and settings.get('monthly',{}).get('version')=='cashneuro-staging-monthly/3'
       and p.get('currency')=='RUB' and p.get('version')=='cloud-261015-oss120' and (p.get('inputRubPerMillion'),p.get('outputRubPerMillion'))==('15.86','61'),'PRICE_OR_REALM_CHANGED')
     return p
+# One already-observed, rejected-before-admission native attempt. This does not
+# grant automatic retry rights for any other run, exception, or missing receipt.
+REJECT_RUN_HASH='695b641fab72363c0d819e2c75ecadd54da396e33bdcfb10b37d97f32d0345db'
+REJECT_REQUEST_HASH='abea21ee73c8337cca5e06c69e9ae8ccbad0703c399728ad3ba3081487786f60'
+FIXTURE_ZONE='Europe/Moscow'
+def verify_rejection(draft,descriptor,journal,log,status,group,owner,evidence,source):
+    run=draft['runId'];first=draft['requests'][0]['id'];fixture='empty-advanced-dialogues'
+    require(str(uuid.UUID(run))==run and digest(run.encode())==REJECT_RUN_HASH and digest(first.encode())==REJECT_REQUEST_HASH,'OLD_ATTEMPT_ID_CHANGED')
+    ps=paired(group);names=[s['id']+'-t'+str(i).zfill(2) for s,i,t in ps]
+    scenarios=[s['id'] for s in group];reqs=draft['requests'];ids=[r['id'] for r in reqs]
+    require(draft.get('version')=='cashneuro-staging-acceptance-authorization/1' and draft.get('runId')==run and draft['dataset']=='empty_workspace' and draft['userId']==owner
+      and draft['sourceSha256']==source and draft['quoteAtoms']==str(14*PER_TURN) and len(ids)==len(set(ids))==len(ps)==14 and ids[0]==first
+      and all(str(uuid.UUID(i))==i for i in ids) and [r['questionSha256'] for r in reqs]==[digest_request(t['text']) for s,i,t in ps],'OLD_PERMIT_CHANGED')
+    require(descriptor=={'version':'cashneuro-staging-acceptance-job/1','runId':run,'sha':SHA,'fixture':fixture,'scenarios':scenarios,'evidenceSha256':evidence,'corpus':'public_dev','fixtureSha256':PINS[fixture]},'OLD_PLAN_CHANGED')
+    require(status.get('runId')==run and status.get('sha')==SHA and status.get('phase')=='reconciliation_required' and status.get('requests')==14 and status.get('submitted')==1
+       and all(str(n)=='0' for n in status.get('billing',{}).values()),'OLD_CHECKPOINT_CHANGED')
+    require(journal==[{'version':'cashneuro-acceptance-journal/1','runId':run,'runnerSha':SHA,'deployedSha':SHA,'fixtureSha':PINS[fixture],'evidenceSha':evidence,'planned':names,'scenarios':scenarios},
+      {'event':'request','case':names[0],'requestId':first},{'event':'runner_exit','outcome':'stopped'}],'OLD_NATIVE_JOURNAL_CHANGED')
+    rows=values(log,'ACCEPTANCE_CASE ')
+    require(len(rows)==len(names) and [r.get('case') for r in rows]==names and all(r.get('runId')==run for r in rows)
+      and rows[0].get('status')=='BLOCKED' and rows[0].get('requestId')==first and rows[0].get('reason')=='REQUEST_OR_RECEIPT_INCOMPLETE'
+      and all(r.get('status')=='NOT_RUN' and r.get('reason')=='BATCH_INCOMPLETE' and r.get('requestId') is None for r in rows[1:])
+      and all(r.get('calls') is None and r.get('spentAtoms') is None and r.get('heldAtoms') is None for r in rows),'OLD_TRANSCRIPT_CHANGED')
+    lines=log.splitlines()
+    require(log.endswith('\n') and [l for l in lines if re.fullmatch('[A-Z][A-Z_0-9]+',l)]==['ASSISTANT_TIMEZONE_REQUIRED','COST_DIAGNOSTIC_FAILED']
+      and lines[-2:]==['ACCEPTANCE_RELEASE_POSTCHECK '+SHA,'ACCEPTANCE_RUNNER_EXIT 1'] and not any(l.startswith('STOP: ') for l in lines),'UNPROVED_TIMEZONE_REJECTION')
+    return ids
+
+def read_worker_journal(run):
+    # Read only one regular private file from this stopped worker, without
+    # following unprivileged directory entries or returning stored account data.
+    import pwd
+    uid=pwd.getpwnam('cashneuro-acceptance-runner').pw_uid
+    base=Path('/var/lib/cashneuro-staging-paid-workers')
+    require(uid>0 and all(p.lstat().st_uid==0 and stat.S_ISDIR(p.lstat().st_mode) and not p.lstat().st_mode&0o022 for p in (base,*base.parents)),'UNTRUSTED_WORKER_ROOT')
+    fd=os.open(base/run,os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        s=os.fstat(fd);require(s.st_uid==uid and not s.st_mode&0o077,'UNTRUSTED_WORKER_DIR')
+        with os.fdopen(os.open(run+'.jsonl',os.O_RDONLY|os.O_NONBLOCK|os.O_NOFOLLOW,dir_fd=fd),'rb') as f:
+            s=os.fstat(f.fileno());require(s.st_uid==uid and stat.S_ISREG(s.st_mode) and s.st_nlink==1 and not s.st_mode&0o077 and 0<s.st_size<=131072,'UNTRUSTED_WORKER_JOURNAL')
+            b=f.read(131073);require(len(b)==s.st_size and b.endswith(b'\n'),'INCOMPLETE_WORKER_JOURNAL')
+            return b
+    finally:os.close(fd)
+
+def empty_admission(db,ids,run):
+    # Check every permitted UUID, including a misbound owner/project; no names,
+    # balances or user data are queried across accounts. One read-only snapshot.
+    require(ids and len(ids)==len(set(ids)) and all(str(uuid.UUID(i))==i for i in ids),'INVALID_PERMIT_IDS')
+    k=','.join("'"+i+"'::uuid" for i in ids);p=as_text('staging/acceptance/'+run)
+    q=f"""SELECT json_build_array(
+       (SELECT count(*) FROM finance.analyzer_task_request WHERE id IN ({k}) OR request#>>'{{binding,project}}'={p}),
+       (SELECT count(*) FROM finance.assistant_run WHERE request_id IN ({k})),
+       (SELECT count(*) FROM finance.analyzer_message WHERE id IN ({k})),
+       (SELECT count(*) FROM commerce.ai_cost_reservation WHERE request_id IN ({k}) OR project_id={p}))"""
+    require(json.loads(sql(db,q))==[0,0,0,0],'OLD_ADMISSION_OR_COST_NOT_EMPTY')
+
+def close_rejected_timezone(st,meta,ctl,db,group,owner,evidence,source):
+    require(st['cap']==100*10**9 and len(st['jobs'])==1 and st.get('evidence')==evidence,'ORIGINAL_CAMPAIGN_REQUIRED')
+    j=st['jobs'][0];run=j['run']
+    require(digest(run.encode())==REJECT_RUN_HASH and j['phase']=='start_requested' and j['quote']==14*PER_TURN and j['ids']==[s['id'] for s in group],'ORIGINAL_PENDING_JOB_REQUIRED')
+    work=STATE/run;folder=JOBS/run
+    draft=json.loads(safe_file(work/'draft.json',16384));descriptor=json.loads(safe_file(folder/'job.json',16384))
+    require(draft==json.loads(safe_file(PERMITS/('authorization-'+run+'.json'),16384)) and descriptor==json.loads(safe_file(work/('job-'+run+'.json'),16384))
+      and digest(safe_file(folder/'evidence.json'))==evidence,'OLD_JOB_FILES_CHANGED')
+    status=json.loads(safe_file(folder/'status.json',8192));log=safe_file(folder/'http.log',8_000_000)
+    require(command(['/usr/bin/systemctl','show','cashneuro-staging-paid@'+run+'.service','-p','ActiveState','--value']).strip() in (b'inactive',b'failed'),'OLD_WORKER_STILL_LIVE')
+    b=read_worker_journal(run);journal=[json.loads(l) for l in b.splitlines()]
+    ids=verify_rejection(draft,descriptor,journal,log.decode(),status,group,owner,evidence,source)
+    empty_admission(db,ids,run)
+    require(ctl.root_request('paid pause '+run).get('phase')=='paused' and safe_file(PERMITS/('paused-'+run),16)==b'1\n','OLD_GRANT_STILL_OPEN')
+    empty_admission(db,ids,run)
+    proof={'version':'native-timezone-preclaim-rejection/1','run':run,'request':ids[0],'nativeJournalSha256':digest(b),'nativeLogSha256':digest(log),
+       'requestCount':len(ids),'nativeSubmitted':1,'rejectedBeforeClaim':1,'settledRub':'0','heldRub':'0','modelCalls':0,'oldPermitPaused':True}
+    atomic_json(work/'closed-timezone-rejection.json',proof)
+    j.update(phase='finished',result={'closed':{},'turns':[],'spentAtoms':0,'calls':0,'nativeLogSha256':digest(log),'preclaimRejection':proof})
+    atomic_json(meta,st);show({'previousAttempt':proof})
+
+def owner_zone(db,owner):
+    v=json.loads(sql(db,"SELECT COALESCE((SELECT to_json(timezone) FROM finance.assistant_profile WHERE user_id="+as_text(owner)+"),'null'::json)"))
+    if v is not None:
+        from zoneinfo import ZoneInfo
+        require(isinstance(v,str) and len(v)<=128,'INVALID_SAVED_TIMEZONE')
+        try:ZoneInfo(v)
+        except (ValueError,KeyError):raise ValueError('INVALID_SAVED_TIMEZONE') from None
+    return v
+
+def initialize_fixture_zone(pf,db,dataset,owner,session=None,profile_post=None):
+    require(dataset in ('empty_workspace','standard_ledger','goal_history') and pf.active_sha()==SHA,'SYNTHETIC_DATASET_OR_SHA_CHANGED')
+    acc=pf.dataset_account(dataset);require(owner_for(db,acc)==owner,'SYNTHETIC_OWNER_CHANGED')
+    if owner_zone(db,owner) is not None:return 'existing_preserved'
+    # Reuse the stock narrow staging login. The extra endpoint accepts ONLY the
+    # same insert-only initialization used by ServerFinance; no arbitrary route,
+    # host, owner override, financial data, analyzer dispatch, or auth headers.
+    sess=session or native(ROOT/'scripts/staging-ledger-diagnostic.py').Session()
+    def init():
+        import http.client
+        c=http.client.HTTPConnection('127.0.0.1',3000,timeout=15)
+        try:
+            c.request('POST','/finance/profile',json.dumps({'timezone':FIXTURE_ZONE,'initialize':True}).encode(),
+                {'Origin':'https://test.cashneuro.ru','Content-Type':'application/json','Cookie':'; '.join(f'{k}={v}' for k,v in sess.cookies.items())})
+            resp=c.getresponse();data=resp.read(4097)
+            require(resp.status==200 and len(data)<=4096,'FIXTURE_PROFILE_INIT_REJECTED')
+            return json.loads(data)
+        finally:c.close()
+    try:
+        h=sess.request('/health');require(h.get('status')=='ok' and h.get('profile')=='finance' and h.get('analyzerNext')=='all-staging','STAGING_HEALTH_REQUIRED')
+        auth=sess.request('/auth/sign-in/email',{'email':acc['email'],'password':acc['password']})
+        s=sess.request('/session');require(auth.get('status')=='authenticated' and s.get('scope')=='active' and 'finance' in s.get('capabilities',[]) and s.get('email','').lower()==acc['email'].lower(),'WRONG_SYNTHETIC_SESSION')
+        require(owner_for(db,acc)==owner and pf.active_sha()==SHA,'SYNTHETIC_OWNER_CHANGED')
+        # A concurrent explicit selection wins, just like in the website.
+        saved=(profile_post or init)()
+        require(isinstance(saved.get('timezone'),str) and owner_zone(db,owner)==saved['timezone'],'TIMEZONE_READBACK_REQUIRED')
+        return 'initialized' if saved['timezone']==FIXTURE_ZONE else 'concurrent_choice_preserved'
+    finally:
+        if sess.cookies:sess.request('/auth/sign-out',{})
+
+
 def owner_for(db,account):
     e=account['email'].lower().encode().hex()
     u=db.run(['/usr/bin/docker','exec','-i',db.database(),'sh','-c','exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d finance_staging -Atq'],
@@ -332,7 +449,7 @@ def status(st,cases):
        'modelExpectedButLocalTurns':sum(r['expectedRoute']!='server' and r['calls']==0 for r in attempted),'modelCoverage':'OBSERVED' if any(r['calls'] for r in turns) else 'NO_PROVIDER_EXERCISED',
        'settledRubReconciled':rub(spent),'totalRequestMs':sum(r['ms'] for r in attempted),'inputTokens':sum(r['inputTokens'] for r in attempted),'outputTokens':sum(r['outputTokens'] for r in attempted),
        'capRub':rub(st['cap']),'pendingJob':next(({'run':j['run'],'phase':j['phase'],'quoteRub':rub(j['quote'])} for j in st['jobs'] if j['phase']!='finished'),None),
-       'failures':[{'case':r['scenario'],'turn':r['turn'],'reason':r['code'] or r['failureClass']} for r in attempted if r['status']=='FAIL'],'formalAcceptance':False}
+       'failures':[{'case':r['scenario'],'turn':r['turn'],'reason':r['code'] or r['failureClass']} for r in attempted if r['status']=='FAIL'],'formalAcceptance':False,'attestedPreclaimRejections':[j['result']['preclaimRejection'] for j in st['jobs'] if j['phase']=='finished' and 'preclaimRejection' in j['result']]}
     return v
 def ensure_seal(pf,ds,renew):
     if ds=='empty_workspace':return
@@ -407,7 +524,15 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
         for ds in ('standard_ledger','empty_workspace','goal_history'):
             acc=pf.dataset_account(ds);accounts[ds]=acc;owners[ds]=owner_for(db,acc)
         require(len(set(owners.values()))==3,'DATASET_OWNERS_NOT_DISTINCT')
-        if not st['jobs']:
+        if args.recover_timezone:
+            require(limit==100*10**9 and st['jobs'] and digest(st['jobs'][0]['run'].encode())==REJECT_RUN_HASH,'RECOVERY_IS_ONE_EXISTING_RUN_ONLY')
+            if st['jobs'][0]['phase']!='finished':
+                group=[by_id[i] for i in st['jobs'][0]['ids']]
+                close_rejected_timezone(st,meta,ctl,db,group,owners['empty_workspace'],evidence_id,settings['sourceSha256'])
+            else:require(st['jobs'][0]['result'].get('preclaimRejection',{}).get('run')==st['jobs'][0]['run'],'RECOVERY_RECEIPT_REQUIRED')
+        for ds,u in owners.items():
+            zone=initialize_fixture_zone(pf,db,ds,u);show({'dataset':ds,'profileTimezone':zone})
+        if not st['jobs'] or all(j.get('result',{}).get('preclaimRejection') for j in st['jobs']):
             for ds,u in owners.items():
                 used=int(sql(db,'SELECT count(*) FROM finance.analyzer_chat WHERE user_id='+as_text(u)))
                 require(0<=used<=100-sum(c['dataset']==ds for c in cases),'INSUFFICIENT_TOTAL_CHAT_SLOTS_NO_DELETION')
@@ -416,6 +541,10 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
         for j in st['jobs']:
             if j['phase']=='finished':
                 dp=json.loads(safe_file(STATE/j['run']/'draft.json',16384));ds=by_id[j['ids'][0]]['dataset']
+                if 'preclaimRejection' in j['result']:
+                    proof=j['result']['preclaimRejection']
+                    require(digest(j['run'].encode())==REJECT_RUN_HASH and proof==json.loads(safe_file(STATE/j['run']/'closed-timezone-rejection.json',16384)) and proof.get('nativeJournalSha256')==digest(read_worker_journal(j['run'])) and j['result']['closed']=={} and not j['result']['turns'] and not j['result']['spentAtoms'],'OLD_REJECTION_PROOF_CHANGED')
+                    empty_admission(db,[r['id'] for r in dp['requests']],j['run'])
                 require((PERMITS/('paused-'+j['run'])).is_file() and dp['userId']==owners[ds] and digest(safe_file(JOBS/j['run']/'http.log',8_000_000))==j['result']['nativeLogSha256'] and
                     safe_cost(bill_rows(db,j['run']),owners[ds],{r['id'] for r in dp['requests']})==j['result']['spentAtoms'],'PREVIOUS_JOB_COST_CHANGED')
         while True:
@@ -432,6 +561,9 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
                 used=int(sql(db,'SELECT count(*) FROM finance.analyzer_chat WHERE user_id='+as_text(owners[ds])))
                 require(0<=used<=100-len(group),'CHAT_SLOTS_INSUFFICIENT_NO_DELETION')
                 j=make_job(group,settings,owners[ds],evidence,STATE)
+                newids={x['id'] for x in json.loads(safe_file(STATE/j['run']/'draft.json',16384))['requests']}
+                for old in st['jobs']:
+                    require(not newids.intersection(x['id'] for x in json.loads(safe_file(STATE/old['run']/'draft.json',16384))['requests']),'NATIVE_REQUEST_ID_REUSED')
                 st['jobs'].append(j);atomic_json(meta,st)
             else:
                 j=current[0];group=[by_id[i] for i in j['ids']];ds=group[0]['dataset']
@@ -499,8 +631,9 @@ def free_gate(ctl):
 def main():
     sys.dont_write_bytecode=True;os.umask(0o077)
     ap=argparse.ArgumentParser(description=__doc__);mode=ap.add_mutually_exclusive_group(required=True)
-    for k in ('plan','preflight','prepare-free','run','report'):mode.add_argument('--'+k,action='store_true')
+    for k in ('plan','preflight','prepare-free','run','report','recover-timezone'):mode.add_argument('--'+k,action='store_true')
     ap.add_argument('--max-rub');ap.add_argument('--confirm');args=ap.parse_args()
+    args.run=args.run or args.recover_timezone
     require((args.run and args.max_rub and args.confirm==PACK) or (not args.run and not args.confirm and not args.max_rub),'EXPLICIT_MODE_AND_CAP_REQUIRED')
     # --plan only needs local, hash-verified fixture bytes; standalone Timeweb operator uses ROOT.
     if args.plan:
@@ -516,6 +649,7 @@ def main():
                 pf.verify_account(account,isolated_quote=str(PER_TURN*9),request_count=9);ok='READY'
             except (ValueError,RuntimeError,subprocess.SubprocessError) as e:
                 reason=str(e);ok=reason if re.fullmatch('[A-Z_a-z0-9]{2,100}',reason) else 'NATIVE_ACCOUNT_PREFLIGHT_BLOCKED'
+            if ok=='READY' and owner_zone(db,u) is None:ok='FIXTURE_TIMEZONE_INITIALIZATION_REQUIRED'
             v['datasets'][ds]={'state':ok,'freeChatSlots':100-used,'totalNewChatsNeeded':sum(s['dataset']==ds for s in cases)}
         if v['offline']['phase']=='passed':
             evidence=pick_evidence(ctl);v['offlineExactReceipt']=gate(evidence)
