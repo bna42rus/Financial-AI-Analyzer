@@ -353,7 +353,7 @@ def model_fields(call):
     i=v.get('intent') if isinstance(v.get('intent'),dict) else {}
     p=i.get('parameters') if isinstance(i.get('parameters'),dict) else {}
     return pretty({'phase':call.get('phase'),'state':call.get('state'),'code':call.get('code'),'relevance':v.get('relevance'),
-                  'action':i.get('action'),'parameters':p,'added':v.get('add'),'missing':v.get('missing'),
+                  'action':i.get('action'),'parameters':p,'calculator':i.get('calculator'),'edits':i.get('edits'),'reviewDecision':v.get('decision'),'reviewConditions':v.get('conditions'),'added':v.get('add'),'missing':v.get('missing'),
                   'reviewAccepted':v.get('accepted') if isinstance(v.get('accepted'),bool) else None})
 def analyze_job(cases,job,draft,evidence,log,report,docs,rows,dbrows):
     ps=paired(cases);run=job['run'];u=draft['userId']
@@ -488,6 +488,122 @@ def external_overlap(cases,known_runs):
         v=json.loads(safe_file(path,16384))
         if v.get('sha')==SHA and v.get('fixture') in PINS and set(v.get('scenarios',[])) & {c['id'] for c in cases}:
             raise ValueError('PREEXISTING_NATIVE_CASE_REQUIRES_RECONCILIATION')
+# The owner grants this single attached process authority for the frozen campaign,
+# NOT a reusable credential. Child permits are still issued by the native owner
+# authorization program and all of its legacy validations remain in the path.
+RESUME_RUN_HASH='5529d5d5d5c36d18812ffa582a936011a9f57a35dbef2e9787d71b5238cf552f'
+CAMPAIGN_TTL=6*3600
+def campaign_origins(st):
+    js=st['jobs']
+    require(st['pack']==PACK and st['sha']==SHA and st['manifest']==MANIFEST and st['cap']==100*10**9
+       and len(js)>=3 and digest(js[0]['run'].encode())==REJECT_RUN_HASH and js[0]['phase']=='finished'
+       and js[1]['phase']=='finished' and js[1]['result']['closed']=={'deposit-free-edit-and-compare':'FAIL'}
+       and js[1]['result']['spentAtoms']==272973780 and js[1]['result']['calls']==2
+       and digest(js[2]['run'].encode())==RESUME_RUN_HASH,'ORIGINAL_BOUNDED_CAMPAIGN_REQUIRED')
+def grant_record(st,owners,evidence,source,pid,now):
+    campaign_origins(st)
+    return dict(version='native-owner-campaign/1',package=PACK,sha=SHA,manifest=MANIFEST,capAtoms=100*10**9,
+        pid=pid,expires=now+CAMPAIGN_TTL,evidence=evidence,source=source,owners=owners,model=MODEL)
+def grant_check(g,st,owners,evidence,source,pid,now):
+    require(type(g.get('expires')) is int and now<g['expires']<=now+CAMPAIGN_TTL and
+      g==grant_record(st,owners,evidence,source,pid,g['expires']-CAMPAIGN_TTL),'CAMPAIGN_AUTHORITY_CHANGED_OR_EXPIRED')
+def announce_grant(st,owners,evidence,source):
+    require(sys.stdin.isatty() and os.geteuid()==0,'FOREGROUND_OWNER_REQUIRED')
+    grant=grant_record(st,owners,evidence,source,os.getpid(),int(time.time()))
+    path=Path(__file__).parent/'owner-grant.json'
+    with path.open('x') as out:
+        os.fchmod(out.fileno(),0o600);json.dump(grant,out,sort_keys=True);out.flush();os.fsync(out.fileno())
+    show({'phase':'BOUNDED_CAMPAIGN_APPROVED','scenarios':40,'turns':159,'capRub':'100','previousSettledRub':rub(state_summary(st)[1]),'additionalOwnerInputs':0,'nativeChildPermits':True})
+    return grant
+def prove_group(st,cases,j,draft,descriptor,owners,source,evidence):
+    closed,spent,_=state_summary(st);group=next_job(cases,closed,st['cap']-spent);names=[s['id'] for s in group]
+    require(group and j['ids']==names and [x['run'] for x in st['jobs'] if x['phase']!='finished']==[j['run']],'REGISTERED_NEXT_GROUP_REQUIRED')
+    ds=group[0]['dataset'];fx=group[0]['fixture'];run=j['run']
+    require(str(uuid.UUID(run))==draft['runId']==run and draft['dataset']==ds and draft['userId']==owners[ds]
+       and draft['sourceSha256']==source and j['quote']==int(draft['quoteAtoms'])==len(paired(group))*PER_TURN<=st['cap']-spent
+       and [r['questionSha256'] for r in draft['requests']]==[digest_request(t['text']) for _,_,t in paired(group)]
+       and descriptor==dict(version='cashneuro-staging-acceptance-job/1',runId=run,sha=SHA,fixture=fx,scenarios=names,evidenceSha256=evidence,corpus='public_dev',fixtureSha256=PINS[fx]),'CHILD_SCOPE_OR_BUDGET_CHANGED')
+    ids=[r['id'] for r in draft['requests']]
+    require(len(ids)==len(set(ids)) and all(str(uuid.UUID(i))==i for i in ids),'INVALID_PERMIT_IDS')
+    return ids
+def no_holds(db,owners):
+    u=','.join(as_text(v) for v in owners.values())
+    require(int(sql(db,"SELECT count(*) FROM commerce.ai_cost_reservation WHERE user_id IN ("+u+") AND (state NOT IN ('settled','released') OR settled_atoms IS NULL)"))==0,'SYNTHETIC_OWNER_HAS_UNRESOLVED_CHARGES')
+def verify_known_finished(st,db,owners,cases):
+    by={s['id']:s for s in cases}
+    for j in st['jobs']:
+        if j['phase']!='finished':continue
+        run=j['run'];dp=json.loads(safe_file(STATE/run/'draft.json',16384));r=j['result'];owner=owners[by[j['ids'][0]]['dataset']]
+        require(dp['userId']==owner and safe_file(PERMITS/('paused-'+run),16)==b'1\n' and
+          safe_cost(bill_rows(db,run),owner,{q['id'] for q in dp['requests']})==r['spentAtoms'],'PREVIOUS_JOB_COST_CHANGED')
+        if 'prestartNoDispatch' in r:
+            require(r['closed']=={} and not r['turns'] and not r['calls'] and not r['spentAtoms']
+             and r['prestartNoDispatch']==json.loads(safe_file(STATE/run/'closed-prestart.json',16384)),'PRESTART_PROOF_CHANGED')
+            absent_worker(run);empty_admission(db,[q['id'] for q in dp['requests']],run)
+        else:
+            require(digest(safe_file(JOBS/run/'http.log',8_000_000))==r['nativeLogSha256'],'PRIOR_TRANSCRIPT_CHANGED')
+def validate_native_child(draft_path,evidence_path,permit,source,staging):
+    # Invoked by the fixed-path native authorizer after its own account/quote
+    # checks. Its parent must be precisely our attached foreground root process.
+    here=Path(__file__).absolute();ppid=os.getppid()
+    require(staging==SHA and re.fullmatch(r'/run/cashneuro-dialogue\.[a-zA-Z0-9]{8}/operator\.py',str(here))
+     and all(p.lstat().st_uid==0 and not p.lstat().st_mode&0o022 and stat.S_ISDIR(p.lstat().st_mode) for p in here.parents),'CAMPAIGN_OPERATOR_TRUST_REQUIRED')
+    require(Path('/proc',str(ppid),'cmdline').read_bytes().split(b'\0')[:-1]==[b'/usr/bin/python3',b'-IB',os.fsencode(here),b'--resume-campaign',b'--max-rub',b'100',b'--confirm',PACK.encode()]
+      and os.isatty(0),'LIVE_OWNER_COMMAND_REQUIRED')
+    st=json.loads(safe_file(STATE/'campaign.json',12_000_000));run=permit['runId']
+    require(draft_path==STATE/run/'draft.json' and evidence_path==STATE/'offline.json' and st['jobs'][-1]['phase']=='draft'
+         and st['jobs'][-1]['run']==run,'ORIGINAL_PENDING_DRAFT_REQUIRED')
+    cfg=json.loads(safe_file(ACCOUNTING,65536));validate_price(cfg)
+    evidence=digest(safe_file(evidence_path));ctl,pf,db,_=environment()
+    owners={ds:owner_for(db,pf.dataset_account(ds)) for ds in ('standard_ledger','empty_workspace','goal_history')}
+    require(len(set(owners.values()))==3 and cfg['sourceSha256']==source and st['evidence']==evidence,'OWNER_OR_EVIDENCE_CHANGED')
+    g=json.loads(safe_file(here.parent/'owner-grant.json',4096));grant_check(g,st,owners,evidence,source,ppid,int(time.time()))
+    cases=load_catalog(ROOT);external_overlap(cases,{j['run'] for j in st['jobs']})
+    verify_known_finished(st,db,owners,cases);no_holds(db,owners)
+    desc=json.loads(safe_file(draft_path.with_name('job-'+run+'.json'),16384))
+    ids=prove_group(st,cases,st['jobs'][-1],permit,desc,owners,source,evidence)
+    for old in st['jobs'][:-1]:
+        prev=json.loads(safe_file(STATE/old['run']/'draft.json',16384))
+        require(not set(ids).intersection(r['id'] for r in prev['requests']),'NATIVE_REQUEST_ID_REUSED')
+    empty_admission(db,ids,run)
+    require(not os.path.lexists(JOBS/run) and not os.path.lexists(PERMITS/('authorization-'+run+'.json'))
+       and not os.path.lexists(PERMITS/('paused-'+run)),'NATIVE_CHILD_ALREADY_EXISTS')
+def absent_worker(run):
+    require(str(uuid.UUID(run))==run and not any(os.path.lexists(p) for p in (JOBS/run/'status.json',JOBS/run/'http.log',Path('/var/lib/cashneuro-staging-paid-workers')/run)),'WORKER_OR_CHECKPOINT_ALREADY_EXISTS')
+def failed_before_worker(unit):
+    fields='ActiveState,Result,ExecMainStatus,MainPID,Job,InvocationID'
+    raw=command(['/usr/bin/systemctl','show','--all','--no-pager',unit,'-p',fields+',FragmentPath,DropInPaths']).decode()
+    v=dict(l.split('=',1) for l in raw.splitlines() if '=' in l)
+    require(v.get('ActiveState')=='failed' and v.get('Result')=='exit-code' and v.get('ExecMainStatus')=='1'
+     and v.get('MainPID')=='0' and not any(unit in row.split() for row in command(['/usr/bin/systemctl','list-jobs','--no-legend','--no-pager','--full']).decode().splitlines()) and re.fullmatch('[a-f0-9]{32}',v.get('InvocationID','')),'NATIVE_START_FAILURE_NOT_PROVED')
+    require(v.get('DropInPaths')=='' and v.get('FragmentPath') in ('/etc/systemd/system/cashneuro-staging-paid@.service','/usr/lib/systemd/system/cashneuro-staging-paid@.service')
+     and digest(safe_file(Path(v['FragmentPath']),8192))=='68aff0e1ce562b246eff12ad457cd540c8c5e86cafb93d428a6151b9cf754c45'
+     and digest(safe_file(OPS/'scripts/staging-operations/paid.py',65536))=='c5de0811e19b0c5b6ba095e57cdc84c68bbd404bd0879fe31b499456137cedb7','NATIVE_CHECKPOINT_ORDER_NOT_VERIFIED')
+    return v['InvocationID']
+def reconcile_unstarted(st,meta,ctl,db,pf,cases,j,draft,owners,evidence,source):
+    run=j['run'];unit='cashneuro-staging-paid@'+run+'.service';work=STATE/run
+    require(digest(run.encode())==RESUME_RUN_HASH or j.get('ownerCampaign')==MANIFEST,'UNKNOWN_START_NOT_RETRIED')
+    controller=native(OPS/'scripts/staging-operations/release.py')
+    with controller.lock(): # same lock the service must acquire before its first durable checkpoint
+        invocation=failed_before_worker(unit);absent_worker(run)
+        desc=json.loads(safe_file(JOBS/run/'job.json',16384));ids=prove_group(st,cases,j,draft,desc,owners,source,evidence)
+        require(ctl.root_request('paid status '+run).get('phase')=='approved' and draft==json.loads(safe_file(PERMITS/('authorization-'+run+'.json'),16384))
+         and desc==json.loads(safe_file(work/('job-'+run+'.json'),16384)) and digest(safe_file(JOBS/run/'evidence.json'))==evidence
+         and pf.active_sha()==SHA,'OLD_NATIVE_APPROVAL_CHANGED')
+        empty_admission(db,ids,run);no_holds(db,owners)
+        paused=PERMITS/('paused-'+run)
+        expired=dt.datetime.now(dt.timezone.utc)>=dt.datetime.fromisoformat(draft['expiresAt'])
+        require(not j.get('retriedPrestart'),'REPEATED_START_FAILURE_REQUIRES_DIAGNOSIS')
+        if expired:
+            require(ctl.root_request('paid pause '+run).get('phase')=='paused' and safe_file(paused,16)==b'1\n','OLD_GRANT_STILL_OPEN')
+            absent_worker(run);empty_admission(db,ids,run)
+            proof={'version':'native-expired-before-worker/1','run':run,'permitSha256':digest(safe_file(work/'draft.json',16384)),'unitInvocation':invocation,'permitted':len(ids),'sent':0,'calls':0,'spentRub':'0','paused':True}
+            atomic_json(work/'closed-prestart.json',proof);j.update(phase='finished',result={'closed':{},'turns':[],'spentAtoms':0,'calls':0,'prestartNoDispatch':proof})
+        else:
+            require(not os.path.lexists(paused) and not j.get('retriedPrestart'),'REPEATED_START_FAILURE_REQUIRES_DIAGNOSIS')
+            j.update(phase='approved',retriedPrestart=invocation)
+        atomic_json(meta,st);show({'phase':'EXPIRED_UNSENT_GRANT_CLOSED' if expired else 'VERIFIED_NO_DISPATCH_REUSE_EXACT_PERMIT','run':run,'permitted':len(ids),'sent':0,'spentRub':'0'})
+
 def run_campaign(args,cases,ctl,pf,db,settings,limit):
     if args.report and not STATE.exists():show({'campaignStatus':'NOT_STARTED','paidCalls':0});return 0
     if not args.report:
@@ -541,13 +657,21 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
         for j in st['jobs']:
             if j['phase']=='finished':
                 dp=json.loads(safe_file(STATE/j['run']/'draft.json',16384));ds=by_id[j['ids'][0]]['dataset']
+                if 'prestartNoDispatch' in j['result']:
+                    verify_known_finished(st,db,owners,cases);continue
                 if 'preclaimRejection' in j['result']:
                     proof=j['result']['preclaimRejection']
                     require(digest(j['run'].encode())==REJECT_RUN_HASH and proof==json.loads(safe_file(STATE/j['run']/'closed-timezone-rejection.json',16384)) and proof.get('nativeJournalSha256')==digest(read_worker_journal(j['run'])) and j['result']['closed']=={} and not j['result']['turns'] and not j['result']['spentAtoms'],'OLD_REJECTION_PROOF_CHANGED')
                     empty_admission(db,[r['id'] for r in dp['requests']],j['run'])
                 require((PERMITS/('paused-'+j['run'])).is_file() and dp['userId']==owners[ds] and digest(safe_file(JOBS/j['run']/'http.log',8_000_000))==j['result']['nativeLogSha256'] and
                     safe_cost(bill_rows(db,j['run']),owners[ds],{r['id'] for r in dp['requests']})==j['result']['spentAtoms'],'PREVIOUS_JOB_COST_CHANGED')
+        authority=None
+        if args.resume_campaign:
+            require(limit==100*10**9,'ORIGINAL_CAP_AND_PLAN_REQUIRED')
+            verify_known_finished(st,db,owners,cases);no_holds(db,owners)
+            authority=announce_grant(st,owners,evidence_id,settings['sourceSha256'])
         while True:
+            if authority:grant_check(authority,st,owners,evidence_id,settings['sourceSha256'],os.getpid(),int(time.time()))
             pf_sha=pf.active_sha();require(pf_sha==SHA,'ACTIVE_SHA_CHANGED')
             closed,spent,_=state_summary(st);external_overlap(cases,{j['run'] for j in st['jobs']});current=[j for j in st['jobs'] if j['phase']!='finished'];require(len(current)<=1,'PARALLEL_GRANTS_DENIED')
             if not current:
@@ -557,13 +681,15 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
                 except ValueError:show(status(st,cases));raise
                 ds=group[0]['dataset'];ensure_seal(pf,ds,False)
                 recent=max((x.get('startedAt',0) for x in st['jobs']),default=0)
-                time.sleep(min(35,max(0,35-(time.time()-recent))))
+                gap=125 if authority else 35
+                time.sleep(min(gap,max(0,gap-(time.time()-recent))))
                 used=int(sql(db,'SELECT count(*) FROM finance.analyzer_chat WHERE user_id='+as_text(owners[ds])))
                 require(0<=used<=100-len(group),'CHAT_SLOTS_INSUFFICIENT_NO_DELETION')
                 j=make_job(group,settings,owners[ds],evidence,STATE)
                 newids={x['id'] for x in json.loads(safe_file(STATE/j['run']/'draft.json',16384))['requests']}
                 for old in st['jobs']:
                     require(not newids.intersection(x['id'] for x in json.loads(safe_file(STATE/old['run']/'draft.json',16384))['requests']),'NATIVE_REQUEST_ID_REUSED')
+                if authority:j['ownerCampaign']=MANIFEST
                 st['jobs'].append(j);atomic_json(meta,st)
             else:
                 j=current[0];group=[by_id[i] for i in j['ids']];ds=group[0]['dataset']
@@ -573,16 +699,20 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
                not(set(j['ids'])&set(closed)) and sum(len(s['turns']) for s in group)*PER_TURN==int(draft['quoteAtoms'])==j['quote']<=limit-spent,'FROZEN_BUDGET_OR_OWNER_CHANGED')
             pp=PERMITS/('authorization-'+run+'.json')
             if j['phase']=='draft':
-                show({'phase':'AWAITING_NATIVE_OWNER_APPROVAL','dataset':ds,'run':run,'cases':j['ids'],'turns':len(draft['requests']),
+                show({'phase':'ISSUING_NATIVE_CHILD_PERMIT' if authority else 'AWAITING_NATIVE_OWNER_APPROVAL','dataset':ds,'run':run,'cases':j['ids'],'turns':len(draft['requests']),
                       'quoteRub':rub(j['quote']),'alreadySettledRub':rub(spent),'overallCapRub':rub(limit),'previousAuthorizationNotReused':True})
                 if not pp.exists():
                     require(not (JOBS/run).exists(),'INCOMPLETE_AUTHORIZATION_RECONCILE')
                     require(dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(draft['expiresAt']),'DRAFT_EXPIRED_NO_SEND')
-                    a=subprocess.run(['/usr/bin/python3','-IB',str(OPS/'scripts/staging-operations/authorize-acceptance.py'),'approve',str(folder/'draft.json'),str(ep)],env=ENV,cwd='/')
+                    role=['approve-campaign-child',str(folder/'draft.json'),str(ep),str(Path(__file__).absolute())] if authority else ['approve',str(folder/'draft.json'),str(ep)]
+                    a=subprocess.run(['/usr/bin/python3','-IB',str(OPS/'scripts/staging-operations/authorize-acceptance.py'),*role],env=ENV,cwd='/')
                     require(a.returncode==0,'OWNER_DID_NOT_APPROVE')
                 require(json.loads(safe_file(pp,16384))==draft and json.loads(safe_file(JOBS/run/'job.json',16384))==json.loads(safe_file(folder/('job-'+run+'.json'),16384))
                         and digest(safe_file(JOBS/run/'evidence.json'))==evidence_id,'PUBLISHED_PERMIT_CHANGED')
                 j['phase']='approved';atomic_json(meta,st)
+            if j['phase']=='start_requested' and authority and ctl.root_request('paid status '+run).get('phase')=='approved':
+                reconcile_unstarted(st,meta,ctl,db,pf,cases,j,draft,owners,evidence_id,settings['sourceSha256'])
+                if j['phase']=='finished':continue
             if j['phase']=='approved':
                 require(ctl.root_request('paid status '+run)['phase']=='approved','NATIVE_STATE_REQUIRES_RECONCILIATION')
                 require(dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(draft['expiresAt']),'PERMIT_EXPIRED_NO_SEND')
@@ -596,9 +726,13 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
                     if (ph,sub)!=seen:show({'phase':ph,'run':run,'submitted':sub,'planned':len(draft['requests'])});seen=(ph,sub)
                     if ph in ('runner_complete','reconciliation_required'):break
                     require(ph in ('approved','running','queued'),'NATIVE_PAUSED_OR_INTERRUPTED')
-                    if ph=='approved' and end-time.monotonic()<3540:raise ValueError('START_REQUEST_NOT_CONFIRMED_NO_RESEND')
+                    if ph=='approved' and end-time.monotonic()<3540:
+                        if not authority:raise ValueError('START_REQUEST_NOT_CONFIRMED_NO_RESEND')
+                        reconcile_unstarted(st,meta,ctl,db,pf,cases,j,draft,owners,evidence_id,settings['sourceSha256'])
+                        break
                     time.sleep(3)
                 else:raise ValueError('NATIVE_MONITOR_TIMEOUT_NO_RESEND')
+                if j['phase']!='start_requested':continue
                 require(pf.active_sha()==SHA,'ACTIVE_SHA_CHANGED')
                 # Cost/scope/format/infra stops never get recast as functional failures.
                 try:result=capture(db,group,j,draft,evidence_id,settings)
@@ -631,9 +765,9 @@ def free_gate(ctl):
 def main():
     sys.dont_write_bytecode=True;os.umask(0o077)
     ap=argparse.ArgumentParser(description=__doc__);mode=ap.add_mutually_exclusive_group(required=True)
-    for k in ('plan','preflight','prepare-free','run','report','recover-timezone'):mode.add_argument('--'+k,action='store_true')
+    for k in ('plan','preflight','prepare-free','run','report','recover-timezone','resume-campaign'):mode.add_argument('--'+k,action='store_true')
     ap.add_argument('--max-rub');ap.add_argument('--confirm');args=ap.parse_args()
-    args.run=args.run or args.recover_timezone
+    args.run=args.run or args.recover_timezone or args.resume_campaign
     require((args.run and args.max_rub and args.confirm==PACK) or (not args.run and not args.confirm and not args.max_rub),'EXPLICIT_MODE_AND_CAP_REQUIRED')
     # --plan only needs local, hash-verified fixture bytes; standalone Timeweb operator uses ROOT.
     if args.plan:

@@ -1,5 +1,6 @@
 """Owner-only activation or pause of one bounded, release-bound paid plan."""
 import datetime
+import hashlib
 import importlib.util
 import json
 import os
@@ -68,7 +69,8 @@ def draft(path):
 
 def main():
     root_user()
-    if not (len(sys.argv) in (3, 4) and sys.argv[1] == "approve" or len(sys.argv) == 3 and sys.argv[1] == "pause"):
+    child = len(sys.argv) == 5 and sys.argv[1] == "approve-campaign-child"
+    if not (child or len(sys.argv) in (3, 4) and sys.argv[1] == "approve" or len(sys.argv) == 3 and sys.argv[1] == "pause"):
         raise SystemExit("Expected approve PRIVATE_DRAFT [OFFLINE_EVIDENCE] or pause RUN_ID")
     controller = load("promotion", ROOT / "scripts/staging-operations/release.py")
     controller.directory_chain(DIRECTORY)
@@ -101,7 +103,18 @@ def main():
     print(json.dumps({"runId":run, "sha":staging, "dataset":permit["dataset"],
                       "requestCount":len(permit["requests"]), "maximumQuotedAtoms":permit["quoteAtoms"],
                       "paidCalls":0}))
-    if not sys.stdin.isatty() or input("Type APPROVE PAID BATCH to authorize this specific plan: ") != "APPROVE PAID BATCH":
+    if child:
+        # Distinct bounded owner-authority protocol. No synthesized terminal input.
+        candidate=Path(extra.pop())
+        if not re.fullmatch(r"/run/cashneuro-dialogue\.[A-Za-z0-9]{8}/operator\.py",str(candidate)):
+            raise SystemExit("STAGING_CAMPAIGN_OPERATOR_INVALID")
+        controller.directory_chain(candidate.parent)
+        raw=controller.private_file(candidate,120000)
+        if hashlib.sha256(raw).hexdigest() != "02a1afbbda43b368041727cf4e2aa7d569e23a0752e768b5c9e778e06d3a1969":
+            raise SystemExit("STAGING_CAMPAIGN_OPERATOR_CHANGED")
+        operator=load("bounded_campaign",candidate)
+        operator.validate_native_child(Path(parameter),Path(extra[0]),permit,settings["sourceSha256"],staging)
+    elif not sys.stdin.isatty() or input("Type APPROVE PAID BATCH to authorize this specific plan: ") != "APPROVE PAID BATCH":
         raise SystemExit("STAGING_ACCEPTANCE_OWNER_CONFIRMATION_REQUIRED")
     if preflight.active_sha() != staging:
         raise SystemExit("STAGING_ACCEPTANCE_RUNTIME_CHANGED")
