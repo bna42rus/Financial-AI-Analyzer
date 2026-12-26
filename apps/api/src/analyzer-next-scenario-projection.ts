@@ -151,8 +151,9 @@ function bindOperandSlots(raw:any,call:CompletionInput,question:string){
  if(!array?.items||!raw.intent||Object.keys(raw).sort().join(',')!=='intent,relevance'||
     Object.keys(raw.intent).sort().join(',')!=='action,operands'||raw.intent.action!=='compare_variants'||
     !Array.isArray(raw.intent.operands)||raw.intent.operands.length!==array.minItems||
-    raw.intent.operands.length!==array.maxItems)throw new PreparationError('TASK_COMPOSITION_SCOPE_UNRESOLVED');
- for(const operand of raw.intent.operands)assertClosedSchema(operand,array.items);
+    raw.intent.operands.length!==array.maxItems)throw new PreparationError('PROVIDER_REPLY_INVALID');
+ try{for(const operand of raw.intent.operands)assertClosedSchema(operand,array.items);}
+ catch(e){if(e instanceof TypeError&&e.message==='TASK_WIRE_INVALID')throw new PreparationError('PROVIDER_REPLY_INVALID');throw e;}
  const specs=operandSpecs(question,projection.offered);
  if(!specs||specs.length!==raw.intent.operands.length)throw new PreparationError('TASK_COMPOSITION_SCOPE_UNRESOLVED');
  const fail=()=>{throw new PreparationError('TASK_COMPOSITION_SCOPE_UNRESOLVED');};

@@ -6357,5 +6357,8 @@ test('fresh operand slots carry locked sibling facts through native HTTP and ref
  assert.equal(calls,2);const receipt=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
  assert.equal(receipt.result.timings.reviewRisk,'alternative_assignment');
  const bad=await body();outputs=[{relevance:'financial',intent:{steps:[{action:'calculate',intent:{calculator:'deposit',edits:[]}}]}}];
- const invalid=await run({...bad,text:question});assert.notEqual(invalid.json().result.status,'completed');assert.equal(invalid.json().answer.report,undefined);
+ const invalid=await run({...bad,text:question});assert.equal(invalid.json().result.status,'failed');assert.equal(invalid.json().result.code,'PROVIDER_REPLY_INVALID',invalid.body);assert.equal(invalid.json().answer.report,undefined);
+ const failure=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[bad.id])).rows[0].receipt;
+ assert.deepEqual(failure.calls.map((c:any)=>[c.phase,c.state]),[['understand','received']]);
+ const bills=(await pg.owner.query('SELECT state,settled_atoms FROM commerce.ai_cost_reservation WHERE request_id=$1',[bad.id])).rows;assert.equal(bills.length,1);assert.equal(bills[0].state,'settled');assert.ok(BigInt(bills[0].settled_atoms)>0n);
 });
