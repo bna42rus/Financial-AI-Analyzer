@@ -520,7 +520,8 @@ function naturalNamedFilter(tail:string,env:Environment,metric:Parameters['metri
  return {period,edit:{field:'bank',op:'set',expression:label}};
 }
 
-function explicitMetric(phrase:string){
+/** A registered report metric in grammatical subject position, not a quoted or role-labelled catalogue name. Recognition does not grant permission to execute its unconsumed tail. */
+export function explicitMetric(phrase:string){
  const command=/^(?:покажи|посчитай|выведи) (?:мои )?/u.exec(phrase);
  const requested=command?phrase.slice(command[0].length):phrase;
  const statisticWord=/^(медиана|среднее|минимум|максимум) /u.exec(requested);

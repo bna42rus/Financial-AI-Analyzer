@@ -162,7 +162,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   let extra:ExtraEntities|undefined;
   const names=async()=>extra??=await additional!.entityNames!(localText);
   const namedOperation=!hasRoute&&localText===env.question?ledgerOperationFrame(localText,env.date):null;
-  const roleScope=additional?.entityNames&&!freshCheckpoint.pending&&!freshCheckpoint.running&&!freshCheckpoint.failure&&(namedOperation||maybeEntityRead(localText)||ledgerNamedEvidenceSignal(localText))&&
+  const roleScope=namedOperation!=='no_entity_operands'&&additional?.entityNames&&!freshCheckpoint.pending&&!freshCheckpoint.running&&!freshCheckpoint.failure&&(namedOperation||maybeEntityRead(localText)||ledgerNamedEvidenceSignal(localText))&&
    localText===env.question?planLedgerEntities(env,await names(),affirmed,hasRoute,namedOperation):null;
   if(roleScope?.status==='ask'){
    await authorize();recordRoutingTime();
@@ -456,7 +456,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const directLocal=fresh?scenarioLocal:scenarioLocal??budgetLocal??goalLocal??scopedLocal??composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state,true)??localLedgerEvidenceIntent(localText)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??scalarContextIntent(state,localText)??localChangeIntent(localText,state,env.catalog):null);
   const localProof=state&&!fresh&&!revisionTask&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
   const priorLocal=correction&&'intent'in correction?correction.intent:refreshLocal??explicitCalculatorLocal??(fresh?freshLocal??undefined:scenarioLocal??(switchRequest?switchLocal??undefined:revisionTask?revisionLocal??undefined:savedObligations?.kind==='calculation'?savedObligations.intent:registryTask?undefined:(!pendingGoal&&!goalRequestSignal(localText)||goalLocal||budgetLocal||scopedLocal)?directLocal??localProof?.intent:undefined));
-  if(roleScope?.status==='operands'&&namedOperation){
+  if(roleScope?.status==='operands'&&namedOperation&&namedOperation!=='no_entity_operands'){
    const expected=resolveNamedReportFrame(namedOperation,env);
    if(!expected||!isDeepStrictEqual(priorLocal,expected)){
     await authorize();recordRoutingTime();

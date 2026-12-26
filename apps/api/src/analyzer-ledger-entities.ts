@@ -8,7 +8,7 @@ import {dictionaryMerchant} from '../../../packages/finance-core/src/merchant-di
 import {resolveLexeme} from '../../../packages/analyzer/src/next/lexicon.ts';
 import {safeText} from '../../../packages/privacy/src/text.ts';
 import {intentVersion,parseIntent,type ConditionEdit,type SimpleIntent} from '../../../packages/analyzer/src/next/intent.ts';
-import {namedReportFrame} from '../../../packages/analyzer/src/next/local-report.ts';
+import {analyticalReadSpec,explicitMetric,localReportIntent,namedReportFrame} from '../../../packages/analyzer/src/next/local-report.ts';
 import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
 import {compileTask,type Environment,type State} from '../../../packages/analyzer/src/next/tasks.ts';
 import {literalReadFilter} from '../../../packages/analyzer/src/next/read-filters.ts';
@@ -156,6 +156,9 @@ function segment(q:string,env:Environment,d:Directory,legacy=false){
    else{
     const role=marker.exec(expr),prep=/^(?:по|на)\s+/iu.exec(expr),start=role?.[0]??prep?.[0]??(bare&&i===0?'':null);
     if(start===null)continue;const name=expr.slice(start.length).trim();if(!name||name.length>100)continue;
+    // A bare registered measure is not an implicit expense category. Explicit role markers
+    // and quoted names remain eligible (including a category named after that measure).
+    if(!legacy&&bare&&i===0&&!start&&explicitMetric(foldSource(h![0]+name))?.tail==='')continue;
     const field=role?typedRole(start):'untyped';
     if(!role&&/^(?:средним|каждому|периодам|сравнению|времени|категориям|счетам|банкам|дням|месяцам|неделям|магазинам|контрагентам)$/u.test(clean(name)))continue;
     // Unquoted unknown labels never swallow joins, exclusions or qualifiers. An exact owned
@@ -226,10 +229,18 @@ export type ScopeQuestion={status:'ask';text:string;options:EntityOffer[]};
 // An operation owns the grammatical space outside its typed operands. Do not invent
 // a global single-read scope for a report or feed a numerator to its denominator.
 type OperationBindings={status:'operands';bindings:ScopePlan['bindings']};
-export const ledgerOperationFrame=(q:string,date:string)=>q.length<=720&&!/[\n]/u.test(q)?
- namedReportFrame(foldSource(q).replace(/[?!.]+$/u,'').trimEnd(),date):null;
+export function ledgerOperationFrame(q:string,date:string){
+ if(q.length>720||/[\n]/u.test(q))return null;
+ const phrase=foldSource(q).replace(/[?!.]+$/u,'').trimEnd(),metric=explicitMetric(phrase);
+ // These closed grammars own the WHOLE request and consume no catalogue operands.
+ // In particular a quantified ranking is an operation, not a literal category name.
+ // A partial/negated/compound question does not gain execution authority here.
+ if(analyticalReadSpec(phrase,date)||metric&&(!metric.tail||isExactPeriodLiteral(metric.tail,date)))return 'no_entity_operands' as const;
+ return namedReportFrame(phrase,date);
+}
 export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:EntityOffer[]=[],legacy=false,
  task=legacy?null:ledgerOperationFrame(env.question,env.date)):ScopePlan|ScopeQuestion|OperationBindings|null{
+ if(task==='no_entity_operands')return null;
  const candidate=maybeEntityRead(env.question)&&(!legacy||head.test(env.question));
  if(!task&&!candidate&&!ledgerNamedEvidenceSignal(env.question))return null;
  const d=directory(env,x),full=candidate&&!task?segment(env.question,env,d,legacy):null,complete=!!full;
@@ -322,7 +333,12 @@ function matchesLockedRead(plan:ScopePlan,q:Extract<import('../../../packages/an
 export function proveSpecializedLedger(plan:ScopePlan,env:Environment,state:State){
  if(plan.complete||state.pending||state.running||state.failure||env.ledgerPartialRoles?.length||
     env.question!==plan.bindings.question||!isDeepStrictEqual(env.readEntityBindings,plan.bindings))return null;
- const source=localAnalysisIntent(env.question,state,env.date);
+ const analysis=localAnalysisIntent(env.question,state,env.date);
+ const metric=explicitMetric(foldSource(env.question).replace(/[?!.]+$/u,'').trimEnd())?.metric;
+ const other=!analysis&&metric?localReportIntent(env,state):null;
+ // A literal metric can have named scope. Certify the same metric and all of the
+ // explicitly bound entity filters; never silently substitute the entity's role.
+ const source=analysis??(other?.action==='read'&&other.parameters.metric===metric?other:null);
  if(!source||source.action!=='read'||source.binding.mode!=='new')return null;
  try{
   const verified=bindLedgerRead({relevance:'financial',intent:source},plan,env,state);

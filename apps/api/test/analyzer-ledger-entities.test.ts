@@ -169,3 +169,40 @@ test('two explicitly named analytical operands are never collapsed to a single g
  const p=compileTask(state,current,i).preparation;assert.ok(p.status==='ready'&&p.task.kind==='read_report');
  assert.deepEqual(p.task.queries.map(t=>[t.query.filter.categoryIds,t.query.filter.from]),[[[catalog.categories[0]!.id],'2026-10-01'],[[catalog.categories[1]!.id],'2026-11-01']]);
 });
+
+test('measure syntax is not an implicit category: period-only, scoped, and explicitly named homonyms',async()=>{
+ const {ledgerOperationFrame}=await import('../src/analyzer-ledger-entities.ts');
+ const {localReportIntent}=await import('../../../packages/analyzer/src/next/local-report.ts');
+ const labels=[{id:id(70),name:'Банковские услуги',role:'expense' as const,parentId:null},{id:id(71),name:'Комиссии',role:'expense' as const,parentId:id(70)},{id:id(72),name:'Возвраты',role:'expense' as const,parentId:null}];
+ const cs={...catalog,categories:[...catalog.categories,...labels]};
+ for(const [name,metric] of [['комиссии','fees'],['возвраты','refunds']] as const){
+  const e={...env,question:'Покажи '+name+' за октябрь 2026',catalog:cs};
+  assert.equal(ledgerOperationFrame(e.question,e.date),'no_entity_operands');assert.equal(planLedgerEntities(e,x),null);
+  const it=localReportIntent(e,state);assert.ok(it?.action==='read');const p=compileTask(state,e,it).preparation;
+  assert.ok(p.status==='ready'&&p.task.kind==='read');assert.equal(p.task.node.query.metric,metric);assert.deepEqual(p.task.node.query.filter,{from:'2026-10-01',through:'2026-10-31'});
+ }
+ for(const q of ['Покажи «Комиссии» за октябрь 2026','Покажи расходы по подкатегории «Комиссии» за октябрь 2026']){
+  const e={...env,question:q,catalog:cs},p=planLedgerEntities(e,x);assert.ok(p?.status==='ready'&&p.complete);
+  assert.deepEqual(p.entries[0]!.ref.value,{categoryIds:[id(70)],subcategoryIds:[id(71)]});assert.equal(p.intent.parameters.metric,'expenses');
+ }
+ const q='Покажи комиссии по категории «Продукты» за октябрь 2026',e={...env,question:q,catalog:cs};
+ const s=planLedgerEntities(e,x);assert.ok(s?.status==='ready'&&!s.complete);assert.deepEqual(s.bindings.items.map(b=>b.value),[{categoryIds:[catalog.categories[0]!.id]}]);
+ const sp=proveSpecializedLedger(s,{...e,readEntityBindings:s.bindings},state);assert.ok(sp);assert.equal(sp.proof.node.query.metric,'fees');assert.deepEqual(sp.proof.node.query.filter,{from:'2026-10-01',through:'2026-10-31',categoryIds:[catalog.categories[0]!.id]});
+ for(const extra of [' кроме возвратов',' или за ноябрь','; переведи деньги']){
+  assert.notEqual(ledgerOperationFrame(q+extra,e.date),'no_entity_operands');assert.equal(proveSpecializedLedger(s,{...e,question:q+extra,readEntityBindings:s.bindings},state),null);
+ }
+});
+
+test('a quantified ranking is an analytical operation, but a quoted identical name remains an entity',async()=>{
+ const {ledgerOperationFrame}=await import('../src/analyzer-ledger-entities.ts');
+ const {localReportIntent}=await import('../../../packages/analyzer/src/next/local-report.ts');
+ const name='3 крупнейшие категории',cs={...catalog,categories:[...catalog.categories,{...catalog.categories[0]!,id:id(73),name}]};
+ const prefix='Какая доля всех расходов приходится на ',suffix=' за январь 2025';
+ const e={...env,question:prefix+name+suffix,catalog:cs};
+ assert.equal(ledgerOperationFrame(e.question,e.date),'no_entity_operands');assert.equal(planLedgerEntities(e,x),null);
+ const it=localReportIntent(e,state);assert.ok(it?.action==='read');const p=compileTask(state,e,it).preparation;
+ assert.ok(p.status==='ready'&&p.task.kind==='read');assert.equal(p.task.node.query.options?.topN,3);assert.equal(p.task.node.query.grouping,'category');assert.equal(p.task.node.query.filter.categoryIds,undefined);
+ const quote={...e,question:prefix+'«'+name+'»'+suffix};const named=planLedgerEntities(quote,x);assert.ok(named?.status==='operands');
+ assert.deepEqual(named.bindings.items.map(b=>b.value),[{categoryIds:[id(73)]}]);
+ for(const extra of [' без Сбера',' или за октябрь','; удали запись'])assert.notEqual(ledgerOperationFrame(e.question+extra,e.date),'no_entity_operands');
+});
