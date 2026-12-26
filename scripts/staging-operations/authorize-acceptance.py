@@ -110,7 +110,7 @@ def main():
             raise SystemExit("STAGING_CAMPAIGN_OPERATOR_INVALID")
         controller.directory_chain(candidate.parent)
         raw=controller.private_file(candidate,120000)
-        if hashlib.sha256(raw).hexdigest() != "02a1afbbda43b368041727cf4e2aa7d569e23a0752e768b5c9e778e06d3a1969":
+        if hashlib.sha256(raw).hexdigest() != "9956ec91ebac3f0f6813c340b4d2c79649739e55735acaa8d683c460193e5bcc":
             raise SystemExit("STAGING_CAMPAIGN_OPERATOR_CHANGED")
         operator=load("bounded_campaign",candidate)
         operator.validate_native_child(Path(parameter),Path(extra[0]),permit,settings["sourceSha256"],staging)

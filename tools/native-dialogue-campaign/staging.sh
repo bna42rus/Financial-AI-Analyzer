@@ -13,10 +13,10 @@ case "${1:-}" in
  *) echo 'Explicit --preflight, --prepare-free, --report or --run --max-rub N --confirm public-model-dialogues-v1 required' >&2; exit 2;;
 esac
 d=$(sudo mktemp -d /run/cashneuro-dialogue.XXXXXXXX)
-trap 'sudo rm -f -- "$d/operator.py" "$d/owner-grant.json" "$d/authorizer.py"; sudo rmdir -- "$d"' EXIT
+trap 'sudo rm -f -- "$d/operator.py" "$d/owner-grant.json" "$d/authorizer.py" "$d/worker.py"; sudo rmdir -- "$d"' EXIT
 git -C "$repo" show "$tool_sha:tools/native-dialogue-campaign/operator.py" | sudo tee "$d/operator.py" >/dev/null
 sudo chmod 600 "$d/operator.py"
-printf '%s  %s\n' 02a1afbbda43b368041727cf4e2aa7d569e23a0752e768b5c9e778e06d3a1969 "$d/operator.py" | sudo sha256sum -c --status
+printf '%s  %s\n' 9956ec91ebac3f0f6813c340b4d2c79649739e55735acaa8d683c460193e5bcc "$d/operator.py" | sudo sha256sum -c --status
 if [[ $1 == --run || $1 == --recover-timezone || $1 == --resume-campaign ]]; then
  # sudo and all interactive descendants run in the actual foreground, never
  # on the left of a pipeline. The sidecar later materializes the private JSONL.
@@ -29,8 +29,12 @@ if [[ $1 == --run || $1 == --recover-timezone || $1 == --resume-campaign ]]; the
   # Verify the currently installed *and* replacement bytes before atomic installation.
   auth=/usr/local/lib/cashneuro-staging-operations-v1/scripts/staging-operations/authorize-acceptance.py
   git -C "$repo" show "$tool_sha:scripts/staging-operations/authorize-acceptance.py" | sudo tee "$d/authorizer.py" >/dev/null
-  printf '%s  %s\n' 8739d6c17f9e2b8301ada27f82ca83720d52c836651e2a85c9d02a20e182bff6 "$d/authorizer.py" | sudo sha256sum -c --status
-  sudo /usr/bin/python3 -IB - "$auth" "$d/authorizer.py" 629b123af3272fd032542370c9af9d34d4f3b13f5d2f096f52bd88ada43094f9 8739d6c17f9e2b8301ada27f82ca83720d52c836651e2a85c9d02a20e182bff6 <<'INSTALL'
+  printf '%s  %s\n' 9ee96ee6e57c987e89d55c9a4a7e38db15749e13d81e90b239a41072c873bcef "$d/authorizer.py" | sudo sha256sum -c --status
+  worker=/usr/local/lib/cashneuro-staging-operations-v1/scripts/staging-operations/paid.py
+  git -C "$repo" show "$tool_sha:scripts/staging-operations/paid.py" | sudo tee "$d/worker.py" >/dev/null
+  printf '%s  %s\n' cd0ce5bf1d6340a36a13e4d34f6fd21b7b13d5ae835ad705cf73c7c5c9d3447f "$d/worker.py" | sudo sha256sum -c --status
+  install_one() {
+  sudo /usr/bin/python3 -IB - "$@" <<'INSTALL'
 import hashlib,os,stat,sys,tempfile
 from pathlib import Path
 dst,src=map(Path,sys.argv[1:3])
@@ -53,6 +57,9 @@ if applied==old:
 if checked(dst)!=new:raise SystemExit('NATIVE_TOOL_INSTALL_FAILED')
 print('BOUNDED_STAGING_AUTHORIZER_READY',flush=True)
 INSTALL
+  }
+  install_one "$auth" "$d/authorizer.py" 8739d6c17f9e2b8301ada27f82ca83720d52c836651e2a85c9d02a20e182bff6 9ee96ee6e57c987e89d55c9a4a7e38db15749e13d81e90b239a41072c873bcef
+  install_one "$worker" "$d/worker.py" c5de0811e19b0c5b6ba095e57cdc84c68bbd404bd0879fe31b499456137cedb7 cd0ce5bf1d6340a36a13e4d34f6fd21b7b13d5ae835ad705cf73c7c5c9d3447f
   echo "Отчёт после окончания: $out. Общий предел 100 ₽. Дополнительный ввод для групп не нужен."
  else echo "Отчёт после окончания: $out. Подтверждай только показанные группы в этом терминале."; fi
  rc=0

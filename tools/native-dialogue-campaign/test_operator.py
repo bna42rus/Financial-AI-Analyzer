@@ -16,7 +16,7 @@ class Tests(unittest.TestCase):
     from unittest.mock import Mock,call
     def st(p,**fields):return dict(sha=m.SHA,phase=p,paidCalls=0,**fields)
     tool=Mock();tool.root_request.side_effect=[st('missing'),st('queued'),st('missing'),st('running',completedBatches=1,batches=7),st('passed',checks=2220)]
-    with patch.object(m.time,'sleep'),patch.object(m,'show'):self.assertEqual(m.free_gate(tool)['phase'],'passed')
+    with patch.object(m.time,'sleep'),patch.object(m,'calendar_wait',return_value=0),patch.object(m,'show'):self.assertEqual(m.free_gate(tool)['phase'],'passed')
     self.assertEqual(tool.root_request.call_args_list.count(call('offline start '+m.SHA)),1)
     for p in ['passed','blocked','interrupted']:
         tool=Mock();tool.root_request.return_value=st(p)

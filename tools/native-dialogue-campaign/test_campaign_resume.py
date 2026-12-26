@@ -8,7 +8,7 @@ def mod(path,name):
 m=mod(P,'cn_campaign');a=mod(P.resolve().parents[2]/'scripts/staging-operations/authorize-acceptance.py','cn_authorizer')
 class Campaign(unittest.TestCase):
  def setUp(self):
-    self.addCleanup(patch.stopall)
+    self.addCleanup(patch.stopall);patch.object(m,'PREVIOUS_SHA',m.SHA).start()
     self.cases=m.load_catalog(P.resolve().parents[2]);self.owners={'empty_workspace':'a','goal_history':'b','standard_ledger':'c'}
     ids=lambda:str(uuid.uuid4());first,second,run=ids(),ids(),ids()
     patch.object(m,'REJECT_RUN_HASH',m.digest(first.encode())).start();patch.object(m,'RESUME_RUN_HASH',m.digest(run.encode())).start()

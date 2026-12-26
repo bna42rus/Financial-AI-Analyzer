@@ -5,7 +5,7 @@ class Entry(unittest.TestCase):
  def test_owner_command_no_additional_inputs_private_report(self):
     with tempfile.TemporaryDirectory() as temp:
         t=Path(temp);tool='a'*40
-        git=t/'git';git.write_text('#!/bin/sh\ncase "$3" in rev-parse) echo '+tool+';; merge-base) :;; show) case "$4" in *authorize-acceptance.py) cat '+shlex.quote(str(P.parents[1]/'scripts/staging-operations/authorize-acceptance.py'))+';; *operator.py) cat '+shlex.quote(str(P/'operator.py'))+';; *) exit 88;; esac;; *) exit 89;; esac\n');git.chmod(0o700)
+        git=t/'git';git.write_text('#!/bin/sh\ncase "$3" in rev-parse) echo '+tool+';; merge-base) :;; show) case "$4" in *authorize-acceptance.py) cat '+shlex.quote(str(P.parents[1]/'scripts/staging-operations/authorize-acceptance.py'))+';; *paid.py) cat '+shlex.quote(str(P.parents[1]/'scripts/staging-operations/paid.py'))+';; *operator.py) cat '+shlex.quote(str(P/'operator.py'))+';; *) exit 88;; esac;; *) exit 89;; esac\n');git.chmod(0o700)
         sudo=t/'sudo';sudo.write_text('''#!/bin/sh
 set -eu
 case "$1" in

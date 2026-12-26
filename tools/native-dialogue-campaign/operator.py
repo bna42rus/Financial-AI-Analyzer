@@ -19,7 +19,9 @@ import time
 import uuid
 from decimal import Decimal
 
-SHA='76b1295011de6d0201d6d1fd2c45a6a7bb7a5e93'
+PREVIOUS_SHA='76b1295011de6d0201d6d1fd2c45a6a7bb7a5e93'
+SHA='5b0f49b6241c7a9bbb42c9f8471511e52d51d9be'
+CARRY_ATOMS=1064352400
 PACK='public-model-dialogues-v1'
 ROOT=Path('/srv/cashneuro/staging/backend-releases')/SHA
 OPS=Path('/usr/local/lib/cashneuro-staging-operations-v1')
@@ -76,7 +78,11 @@ def next_job(cases,closed,remaining):
     pending=[s for s in cases if s['id'] not in closed]
     maxturns=min(25,remaining//PER_TURN)
     if not pending:return []
-    first=next((s for s in pending if len(s['turns'])<=maxturns),None)
+    eligible=[s for s in pending if len(s['turns'])<=maxturns]
+    if SHA!=PREVIOUS_SHA:
+        prior={ds:sum(c['id'] in closed for c in cases if c['dataset']==ds) for ds in ('empty_workspace','standard_ledger','goal_history')}
+        eligible.sort(key=lambda c:prior[c['dataset']])
+    first=next(iter(eligible),None)
     require(first is not None,'NEXT_WHOLE_DIALOGUE_WORST_CASE_EXCEEDS_BALANCE')
     job=[];size=0
     for s in pending:
@@ -401,8 +407,8 @@ def analyze_job(cases,job,draft,evidence,log,report,docs,rows,dbrows):
              'ok':not any(f['check']==c['id'] and f['path']==c['path'] for f in r.get('failedAssertions',[]))})
         actual.append({'scenario':s['id'],'turn':i,'requestId':req,'question':t['text'],'status':r['status'],
          'expectedStatus':t['status'],'actualStatus':result.get('status'),'answerText':pretty(a.get('text')),
-         'code':r.get('code'),'failureClass':r.get('failureClass'),'failedAssertions':r.get('failedAssertions',[]),'checks':checks,
-         'expectedRoute':t['route'],'observedRoute':r['actualRoute'],'originalRouteMatches':r['originalRouteOk'],
+         'code':r.get('code'),'failureClass':r.get('failureClass'),'failedAssertions':r.get('failedAssertions',[]),'checks':checks,**({'wordingCriterion':r.get('wordingCriterion'),'originalYieldLiteral':r.get('originalYieldLiteral')} if r.get('wordingCriterion') else {}),
+         'expectedRoute':t['route'],'observedRoute':r['actualRoute'],'reviewRisk':r.get('reviewRisk'),'conditionProof':r.get('conditionProof'),'originalRouteMatches':r['originalRouteOk'],
          'nativeModelOutput':[model_fields(c) for c in doc['calls']],'calls':r['calls'],'inputTokens':r['inputTokens'],'outputTokens':r['outputTokens'],
          'ms':r['ms'],'spentRub':rub(int(r['spentAtoms'])),'heldRub':'0'})
         if r['status']=='FAIL':failed_at=s['id'];closed[s['id']]='FAIL'
@@ -434,7 +440,7 @@ def environment():
     settings=json.loads(safe_file(ACCOUNTING,65536));validate_price(settings)
     return ctl,pf,db,settings
 def state_summary(st):
-    closed={};spent=0;turns=[]
+    closed={};spent=st.get('previousSettledAtoms',0);turns=[]
     for j in st['jobs']:
         if j['phase']!='finished':continue
         r=j['result'];require(not (set(closed)&set(r['closed'])),'DUPLICATE_SCENARIO_RECEIPT')
@@ -447,7 +453,7 @@ def status(st,cases):
        'attemptedTurns':len(attempted),'passedTurns':sum(r['status']=='PASS' for r in turns),'failedTurns':sum(r['status']=='FAIL' for r in turns),'dependentTurnsNotSent':sum(r['status']=='BLOCKED_DEPENDENCY' for r in turns),
        'serverOnlyTurns':sum(r['calls']==0 for r in attempted),'modelTurns':sum(r['calls']>0 for r in attempted),'modelCalls':sum(r['calls'] for r in turns),
        'modelExpectedButLocalTurns':sum(r['expectedRoute']!='server' and r['calls']==0 for r in attempted),'modelCoverage':'OBSERVED' if any(r['calls'] for r in turns) else 'NO_PROVIDER_EXERCISED',
-       'settledRubReconciled':rub(spent),'totalRequestMs':sum(r['ms'] for r in attempted),'inputTokens':sum(r['inputTokens'] for r in attempted),'outputTokens':sum(r['outputTokens'] for r in attempted),
+       'priorReleaseSettledRub':rub(st.get('previousSettledAtoms',0)),'thisReleaseSettledRub':rub(spent-st.get('previousSettledAtoms',0)),'settledRubReconciled':rub(spent),'totalRequestMs':sum(r['ms'] for r in attempted),'inputTokens':sum(r['inputTokens'] for r in attempted),'outputTokens':sum(r['outputTokens'] for r in attempted),
        'capRub':rub(st['cap']),'pendingJob':next(({'run':j['run'],'phase':j['phase'],'quoteRub':rub(j['quote'])} for j in st['jobs'] if j['phase']!='finished'),None),
        'failures':[{'case':r['scenario'],'turn':r['turn'],'reason':r['code'] or r['failureClass']} for r in attempted if r['status']=='FAIL'],'formalAcceptance':False,'attestedPreclaimRejections':[j['result']['preclaimRejection'] for j in st['jobs'] if j['phase']=='finished' and 'preclaimRejection' in j['result']]}
     return v
@@ -494,6 +500,10 @@ def external_overlap(cases,known_runs):
 RESUME_RUN_HASH='5529d5d5d5c36d18812ffa582a936011a9f57a35dbef2e9787d71b5238cf552f'
 CAMPAIGN_TTL=6*3600
 def campaign_origins(st):
+    if SHA!=PREVIOUS_SHA:
+        require(st.get('previousSettledAtoms')==CARRY_ATOMS and st.get('sha')==SHA and st.get('cap')==100*10**9 and st.get('pack')==PACK
+         and st.get('manifest')==MANIFEST and re.fullmatch('[a-f0-9]{64}',st.get('transfer','')),'PAID_CAMPAIGN_TRANSFER_REQUIRED')
+        return
     js=st['jobs']
     require(st['pack']==PACK and st['sha']==SHA and st['manifest']==MANIFEST and st['cap']==100*10**9
        and len(js)>=3 and digest(js[0]['run'].encode())==REJECT_RUN_HASH and js[0]['phase']=='finished'
@@ -507,6 +517,43 @@ def grant_record(st,owners,evidence,source,pid,now):
 def grant_check(g,st,owners,evidence,source,pid,now):
     require(type(g.get('expires')) is int and now<g['expires']<=now+CAMPAIGN_TTL and
       g==grant_record(st,owners,evidence,source,pid,g['expires']-CAMPAIGN_TTL),'CAMPAIGN_AUTHORITY_CHANGED_OR_EXPIRED')
+def carried_budget(db,owners,cases):
+    old=STATE.parent/PREVIOUS_SHA
+    b=safe_file(old/('retired-for-'+SHA+'.json'),16384);v=json.loads(b);history=safe_file(old/'campaign.json',12_000_000);st=json.loads(history)
+    require(v.get('version')=='cashneuro-campaign-transfer/1' and v.get('manifest')==MANIFEST and v.get('oldSha')==st.get('sha')==PREVIOUS_SHA
+     and v.get('nextSha')==SHA and v.get('spentAtoms')==CARRY_ATOMS and v.get('heldAtoms')==0 and v.get('campaignSha256')==digest(history)
+     and v.get('evidenceSha256')==st['evidence']==digest(safe_file(old/'offline.json')) and st['cap']==100*10**9,'TRANSFER_EVIDENCE_CHANGED')
+    by_id={s['id']:s for s in cases};total=0;count=0;old_ids=set()
+    for j in st['jobs']:
+        run=j['run'];draft=json.loads(safe_file(old/run/'draft.json',16384))
+        ids={r['id'] for r in draft['requests']};owner=owners[by_id[j['ids'][0]]['dataset']]
+        require(draft.get('runId')==run and draft['userId']==owner and len(ids)==len(draft['requests']) and not old_ids.intersection(ids)
+         and all(str(uuid.UUID(i))==i for i in ids) and safe_file(PERMITS/('paused-'+run),16)==b'1\n','PRIOR_SCOPE_OR_GRANT_CHANGED');old_ids.update(ids)
+        charged=safe_cost(bill_rows(db,run),owner,ids);total+=charged
+        if j['phase']=='finished':
+            require(charged==j['result']['spentAtoms'] and digest(safe_file(JOBS/run/'http.log',8_000_000))==j['result']['nativeLogSha256'],'PRIOR_NATIVE_COST_CHANGED')
+        else:
+            require(j['phase']=='start_requested' and j['run']==v['pendingRun'] and len(ids)==v['notDispatched']==7 and charged==0,'PRIOR_PENDING_SCOPE_CHANGED')
+            absent_worker(run);empty_admission(db,list(ids),run);count+=1
+    require(count==1 and total==CARRY_ATOMS,'PRIOR_COST_OR_PENDING_CHANGED');return digest(b),total,old_ids
+
+def wait_login_headroom(db,owner,required=3):
+    # The ordinary API admits five sign-ins per owner in a fixed 300s window.
+    # A sliding window over successful sign-ins with a 10s margin is conservative.
+    # Failed/unrecorded requests can still surface as HTTP 429 -> bounded cooldown.
+    require(1<=required<=5,'LOGIN_BUDGET_INVALID')
+    q="SELECT coalesce(ceil(extract(epoch from (x.created_at+interval '310 seconds'-clock_timestamp())))::int,0) FROM (SELECT (SELECT created_at FROM identity.security_event WHERE user_id="+as_text(owner)+" AND action='password_login' AND created_at>clock_timestamp()-interval '310 seconds' ORDER BY created_at DESC OFFSET "+str(5-required)+" LIMIT 1) AS created_at)x"
+    for _ in range(4):
+        delay=int(sql(db,q));require(-1<=delay<=311,'LOGIN_CLOCK_INVALID')
+        if delay<=0:return
+        show({'phase':'WAITING_FOR_LOGIN_WINDOW','seconds':delay+1,'paidCallsAdded':0});time.sleep(delay+1)
+    raise ValueError('LOGIN_WINDOW_BUSY_NO_SEND')
+def authorization_result(args):
+    a=subprocess.run(args,env=ENV,cwd='/',stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=240)
+    out=a.stdout.decode('utf8','replace')
+    if a.returncode==0:return
+    allow=re.findall(r'(?m)^((?:PREFLIGHT|STAGING|ROUTING|AI_COST)_[A-Z_0-9]{2,90})$',out)
+    raise ValueError(allow[-1] if allow else 'NATIVE_AUTHORIZATION_FAILED')
 def announce_grant(st,owners,evidence,source):
     require(sys.stdin.isatty() and os.geteuid()==0,'FOREGROUND_OWNER_REQUIRED')
     grant=grant_record(st,owners,evidence,source,os.getpid(),int(time.time()))
@@ -558,7 +605,11 @@ def validate_native_child(draft_path,evidence_path,permit,source,staging):
     owners={ds:owner_for(db,pf.dataset_account(ds)) for ds in ('standard_ledger','empty_workspace','goal_history')}
     require(len(set(owners.values()))==3 and cfg['sourceSha256']==source and st['evidence']==evidence,'OWNER_OR_EVIDENCE_CHANGED')
     g=json.loads(safe_file(here.parent/'owner-grant.json',4096));grant_check(g,st,owners,evidence,source,ppid,int(time.time()))
-    cases=load_catalog(ROOT);external_overlap(cases,{j['run'] for j in st['jobs']})
+    cases=load_catalog(ROOT)
+    if SHA!=PREVIOUS_SHA:
+        tr,carry,prior_ids=carried_budget(db,owners,cases)
+        require(st['transfer']==tr and st['previousSettledAtoms']==carry and not prior_ids.intersection(r['id'] for r in permit['requests']),'PRIOR_SPEND_OR_IDS_CHANGED')
+    external_overlap(cases,{j['run'] for j in st['jobs']})
     verify_known_finished(st,db,owners,cases);no_holds(db,owners)
     desc=json.loads(safe_file(draft_path.with_name('job-'+run+'.json'),16384))
     ids=prove_group(st,cases,st['jobs'][-1],permit,desc,owners,source,evidence)
@@ -578,7 +629,7 @@ def failed_before_worker(unit):
      and v.get('MainPID')=='0' and not any(unit in row.split() for row in command(['/usr/bin/systemctl','list-jobs','--no-legend','--no-pager','--full']).decode().splitlines()) and re.fullmatch('[a-f0-9]{32}',v.get('InvocationID','')),'NATIVE_START_FAILURE_NOT_PROVED')
     require(v.get('DropInPaths')=='' and v.get('FragmentPath') in ('/etc/systemd/system/cashneuro-staging-paid@.service','/usr/lib/systemd/system/cashneuro-staging-paid@.service')
      and digest(safe_file(Path(v['FragmentPath']),8192))=='68aff0e1ce562b246eff12ad457cd540c8c5e86cafb93d428a6151b9cf754c45'
-     and digest(safe_file(OPS/'scripts/staging-operations/paid.py',65536))=='c5de0811e19b0c5b6ba095e57cdc84c68bbd404bd0879fe31b499456137cedb7','NATIVE_CHECKPOINT_ORDER_NOT_VERIFIED')
+     and digest(safe_file(OPS/'scripts/staging-operations/paid.py',65536))==('c5de0811e19b0c5b6ba095e57cdc84c68bbd404bd0879fe31b499456137cedb7' if SHA==PREVIOUS_SHA else 'cd0ce5bf1d6340a36a13e4d34f6fd21b7b13d5ae835ad705cf73c7c5c9d3447f'),'NATIVE_CHECKPOINT_ORDER_NOT_VERIFIED')
     return v['InvocationID']
 def reconcile_unstarted(st,meta,ctl,db,pf,cases,j,draft,owners,evidence,source):
     run=j['run'];unit='cashneuro-staging-paid@'+run+'.service';work=STATE/run
@@ -593,7 +644,11 @@ def reconcile_unstarted(st,meta,ctl,db,pf,cases,j,draft,owners,evidence,source):
         empty_admission(db,ids,run);no_holds(db,owners)
         paused=PERMITS/('paused-'+run)
         expired=dt.datetime.now(dt.timezone.utc)>=dt.datetime.fromisoformat(draft['expiresAt'])
-        require(not j.get('retriedPrestart'),'REPEATED_START_FAILURE_REQUIRES_DIAGNOSIS')
+        if j.get('retriedPrestart'):raise ValueError('REPEATED_START_FAILURE_REQUIRES_DIAGNOSIS')
+        if SHA!=PREVIOUS_SHA:
+            lines=command(['/usr/bin/journalctl','--no-pager','-o','cat','--lines=30','_SYSTEMD_INVOCATION_ID='+invocation]).decode(errors='replace').splitlines()
+            codes=[l for l in lines if re.fullmatch(r'(?:STAGING|ROUTING|AI_COST|PREFLIGHT)_[A-Z_0-9]{2,90}',l)]
+            require(codes and codes[-1]=='PREFLIGHT_HTTP_SIGN_IN_RATE_LIMITED',codes[-1] if codes else 'UNKNOWN_WORKER_PRESTART_NO_RETRY')
         if expired:
             require(ctl.root_request('paid pause '+run).get('phase')=='paused' and safe_file(paused,16)==b'1\n','OLD_GRANT_STILL_OPEN')
             absent_worker(run);empty_admission(db,ids,run)
@@ -601,7 +656,7 @@ def reconcile_unstarted(st,meta,ctl,db,pf,cases,j,draft,owners,evidence,source):
             atomic_json(work/'closed-prestart.json',proof);j.update(phase='finished',result={'closed':{},'turns':[],'spentAtoms':0,'calls':0,'prestartNoDispatch':proof})
         else:
             require(not os.path.lexists(paused) and not j.get('retriedPrestart'),'REPEATED_START_FAILURE_REQUIRES_DIAGNOSIS')
-            j.update(phase='approved',retriedPrestart=invocation)
+            j.update(phase='approved',retriedPrestart=invocation,loginAfter=int(time.time())+311 if SHA!=PREVIOUS_SHA else 0)
         atomic_json(meta,st);show({'phase':'EXPIRED_UNSENT_GRANT_CLOSED' if expired else 'VERIFIED_NO_DISPATCH_REUSE_EXACT_PERMIT','run':run,'permitted':len(ids),'sent':0,'spentRub':'0'})
 
 def run_campaign(args,cases,ctl,pf,db,settings,limit):
@@ -640,6 +695,11 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
         for ds in ('standard_ledger','empty_workspace','goal_history'):
             acc=pf.dataset_account(ds);accounts[ds]=acc;owners[ds]=owner_for(db,acc)
         require(len(set(owners.values()))==3,'DATASET_OWNERS_NOT_DISTINCT')
+        if SHA!=PREVIOUS_SHA:
+            require(args.resume_campaign and limit==100*10**9,'BOUNDED_RELEASE_APPROVAL_REQUIRED')
+            tr,carry,_=carried_budget(db,owners,cases)
+            require((not st['jobs'] and 'transfer' not in st or st.get('transfer')==tr and st.get('previousSettledAtoms')==carry),'TRANSFER_CHANGED')
+            st.update(transfer=tr,previousSettledAtoms=carry);atomic_json(meta,st)
         if args.recover_timezone:
             require(limit==100*10**9 and st['jobs'] and digest(st['jobs'][0]['run'].encode())==REJECT_RUN_HASH,'RECOVERY_IS_ONE_EXISTING_RUN_ONLY')
             if st['jobs'][0]['phase']!='finished':
@@ -681,7 +741,7 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
                 except ValueError:show(status(st,cases));raise
                 ds=group[0]['dataset'];ensure_seal(pf,ds,False)
                 recent=max((x.get('startedAt',0) for x in st['jobs']),default=0)
-                gap=125 if authority else 35
+                gap=1 if authority and SHA!=PREVIOUS_SHA else 125 if authority else 35
                 time.sleep(min(gap,max(0,gap-(time.time()-recent))))
                 used=int(sql(db,'SELECT count(*) FROM finance.analyzer_chat WHERE user_id='+as_text(owners[ds])))
                 require(0<=used<=100-len(group),'CHAT_SLOTS_INSUFFICIENT_NO_DELETION')
@@ -705,8 +765,19 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
                     require(not (JOBS/run).exists(),'INCOMPLETE_AUTHORIZATION_RECONCILE')
                     require(dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(draft['expiresAt']),'DRAFT_EXPIRED_NO_SEND')
                     role=['approve-campaign-child',str(folder/'draft.json'),str(ep),str(Path(__file__).absolute())] if authority else ['approve',str(folder/'draft.json'),str(ep)]
-                    a=subprocess.run(['/usr/bin/python3','-IB',str(OPS/'scripts/staging-operations/authorize-acceptance.py'),*role],env=ENV,cwd='/')
-                    require(a.returncode==0,'OWNER_DID_NOT_APPROVE')
+                    cmd=['/usr/bin/python3','-IB',str(OPS/'scripts/staging-operations/authorize-acceptance.py'),*role]
+                    if authority:
+                        wait_login_headroom(db,owners[ds])
+                        try:authorization_result(cmd)
+                        except ValueError as exc:
+                            if str(exc)!='PREFLIGHT_HTTP_SIGN_IN_RATE_LIMITED' or j.get('authCooldownUsed'):raise
+                            require(not os.path.lexists(pp) and not os.path.lexists(JOBS/run),'INCOMPLETE_AUTHORIZATION_RECONCILE')
+                            empty_admission(db,[r['id'] for r in draft['requests']],run);no_holds(db,owners)
+                            j['authCooldownUsed']=True;atomic_json(meta,st);show({'phase':'WAIT_AUTH_RATE_LIMIT','seconds':311});time.sleep(311)
+                            require(dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(draft['expiresAt']),'DRAFT_EXPIRED_NO_SEND')
+                            wait_login_headroom(db,owners[ds]);authorization_result(cmd)
+                    else:
+                        a=subprocess.run(cmd,env=ENV,cwd='/');require(a.returncode==0,'OWNER_DID_NOT_APPROVE')
                 require(json.loads(safe_file(pp,16384))==draft and json.loads(safe_file(JOBS/run/'job.json',16384))==json.loads(safe_file(folder/('job-'+run+'.json'),16384))
                         and digest(safe_file(JOBS/run/'evidence.json'))==evidence_id,'PUBLISHED_PERMIT_CHANGED')
                 j['phase']='approved';atomic_json(meta,st)
@@ -716,6 +787,11 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
             if j['phase']=='approved':
                 require(ctl.root_request('paid status '+run)['phase']=='approved','NATIVE_STATE_REQUIRES_RECONCILIATION')
                 require(dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(draft['expiresAt']),'PERMIT_EXPIRED_NO_SEND')
+                if authority and SHA!=PREVIOUS_SHA:
+                    wait=max(0,j.get('loginAfter',0)-int(time.time()));require(wait<=312,'LOGIN_CLOCK_INVALID')
+                    if wait:show({'phase':'WAIT_WORKER_RATE_LIMIT','seconds':wait});time.sleep(wait)
+                    wait_login_headroom(db,owners[ds],2)
+                    require(dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(draft['expiresAt']),'PERMIT_EXPIRED_NO_SEND')
                 j['phase']='start_requested';j['startedAt']=int(time.time());atomic_json(meta,st)
                 start=ctl.root_request('paid start '+run);require(start['phase'] in ('queued','running'),'NATIVE_START_NOT_CONFIRMED')
             if j['phase']=='start_requested':
@@ -746,12 +822,22 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
                 pause=ctl.root_request('paid pause '+run);require(pause['phase']=='paused' and (PERMITS/('paused-'+run)).is_file(),'OLD_GRANT_STILL_OPEN')
                 require(safe_cost(bill_rows(db,run),owners[ds],{r['id'] for r in draft['requests']})==j['result']['spentAtoms'],'FINAL_COST_CHANGED')
                 j['phase']='finished';atomic_json(meta,st);output_job(j)
+def calendar_wait(now):
+    from zoneinfo import ZoneInfo
+    local=now.astimezone(ZoneInfo('Europe/Moscow'));day=local.date()+dt.timedelta(days=1)
+    left=(dt.datetime.combine(day,dt.time(),tzinfo=local.tzinfo)-local).total_seconds()
+    return int(left)+2 if 0<left<=5400 else 0
 def free_gate(ctl):
     # At most one explicit start for this invocation; never retry a blocked or
     # interrupted gate, never accept an earlier SHA or a fresh empty checkpoint.
     read=lambda:ctl.root_request('offline status '+SHA)
     state=read();started=state.get('phase')=='missing'
-    if started:state=ctl.root_request('offline start '+SHA)
+    if started:
+        delay=calendar_wait(dt.datetime.now(dt.timezone.utc))
+        if delay:
+            show({'phase':'WAIT_EXACT_GATE_MOSCOW_CALENDAR','seconds':delay,'paidCalls':0});time.sleep(delay)
+            state=read();started=state.get('phase')=='missing'
+        if started:state=ctl.root_request('offline start '+SHA)
     deadline=time.monotonic()+5400;previous=None;queued=time.monotonic()
     while True:
         require(state.get('sha')==SHA and type(state.get('paidCalls')) is int and state['paidCalls']==0,'FREE_GATE_IDENTITY_CHANGED')
@@ -769,6 +855,7 @@ def main():
     ap.add_argument('--max-rub');ap.add_argument('--confirm');args=ap.parse_args()
     args.run=args.run or args.recover_timezone or args.resume_campaign
     require((args.run and args.max_rub and args.confirm==PACK) or (not args.run and not args.confirm and not args.max_rub),'EXPLICIT_MODE_AND_CAP_REQUIRED')
+    if args.run and SHA!=PREVIOUS_SHA:require(args.resume_campaign and args.max_rub=='100','NEW_RELEASE_REQUIRES_BOUNDED_COMMAND')
     # --plan only needs local, hash-verified fixture bytes; standalone Timeweb operator uses ROOT.
     if args.plan:
         cases=load_catalog(ROOT if ROOT.is_dir() else Path(__file__).resolve().parents[2]);show(summary(cases));return 0
