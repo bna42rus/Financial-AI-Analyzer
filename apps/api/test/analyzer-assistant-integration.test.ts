@@ -622,6 +622,27 @@ test('single diagnostic: genuine staging HTTP and PostgreSQL charge, exact owner
    assert.deepEqual(pick.json().operationIds.map((id:string)=>sealed.labels.indexOf(id)+1).sort((a:number,b:number)=>a-b),labels);
    assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM commerce.ai_cost_reservation WHERE request_id=$1',[grant.request])).rows[0].n,0);
   }
+  // Ordinary staging endpoint, independent frozen oracles, and separately selected
+  // PostgreSQL operation IDs. Exercise each named report frame, not only the bad phrase.
+  {
+   const {parseAcceptanceFixture,evaluateChecks,acceptanceValueAt}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
+   const f=parseAcceptanceFixture(await readFile(new URL('../../../docs/architecture/analyzer-v2/fixtures/standard-ledger-analytical-comparison.json',import.meta.url),'utf8'));
+   const cases=f.scenarios.filter(s=>/^(?:expense-category-share|expense-subcategory-breakdown|expenses-two-accounts|expenses-two-categories|independent-expense-slices)-/u.test(s.id));
+   assert.equal(cases.length,20);
+   for(const c of cases){
+    await pg.owner.query('TRUNCATE identity.rate_limit'); // independent synthetic scenario
+    const turn=c.turns[0]!,{v,used}=await diagnostic(turn.text);
+    assert.equal(v.result.status,turn.status,c.id+': '+JSON.stringify(v.answer));assert.equal(used,0,c.id);assert.equal(v.result.replayed,false);
+    assert.deepEqual(evaluateChecks(v,turn.checks),[],c.id);
+    for(const {path,labels} of [...(turn.sectionSelections??[]),...(turn.selection?[{path:'answer.query',labels:turn.selection}]:[])]){
+     const q=acceptanceValueAt(v,path) as {metric:string;filter:Record<string,unknown>};
+     const pick=await post('/finance/operations-selection',{generation:seal.generation,revision:seal.revision,query:{filter:{...q.filter,metric:q.metric}}});
+     assert.equal(pick.statusCode,200,pick.body);
+     assert.deepEqual(pick.json().operationIds.map((id:string)=>sealed.labels.indexOf(id)+1).sort((a:number,b:number)=>a-b),labels,c.id);
+    }
+    assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM commerce.ai_cost_reservation WHERE request_id=$1',[grant.request])).rows[0].n,0,c.id);
+   }
+  }
   // The failed live structural request used a model-supplied object for period and amount.
   // Never rely on the model's serialization or silently accept normalized thresholds: every
   // source operand can be certified before provider dispatch (including direction and cents).

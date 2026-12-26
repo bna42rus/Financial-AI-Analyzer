@@ -100,7 +100,7 @@ function quotedRead(phrase:string,env:Environment){
 /** The question can request a derived fact over two already validated
  * read results. Scopes and units are verified again by the presenter. */
 export function ledgerReportDerivation(question:string):'ratio'|'difference'|null{
- const phrase=foldSource(question);
+ const phrase=foldSource(question).replace(/"[^"\n]*"/gu,' ');
  const share=/(?:дол[яиюе]|какая часть|какой процент|сколько процентов)/u.test(phrase)&&/расход|трат|бюджет/u.test(phrase);
  const difference=/(?:разниц|насколько (?:больше|меньше)|на сколько)/u.test(phrase);
  return share?'ratio':difference?'difference':null;
@@ -204,35 +204,64 @@ export function proveAmountReadSource(env:Environment){
  return {intent,quote:amounts[0]!.expression};
 }
 
-/** Each operand has its own literal entity and calendar proof. Never
- * interpret unrecognized trailing conditions as part of a known period. */
-function scopedComparison(phrase:string,env:Environment):ReadIntent|Extract<Intent,{action:'report'}>|null{
- const category=(name:string)=>{try{
-  const c=env.catalog.categories;
-  const item=c[sourceNameIndex('categories',name,env.question,c.map(x=>x.name))];
-  return item&&(!('hidden'in item)||item.hidden!==true)&&['expense','both'].includes(item.role)?item:null;
- }catch(error){if(error instanceof TypeError)return null;throw error;}};
- const account=(name:string)=>{try{return env.catalog.accounts[sourceNameIndex('accounts',name,env.question,env.catalog.accounts.map(x=>x.name))]??null;}
-  catch(error){if(error instanceof TypeError)return null;throw error;}};
+/** Closed named report grammar, before directory lookup. Each operand belongs to
+ * its own read; in particular a denominator with a cleared category has no name slot.
+ * A syntax match alone does NOT authorize a read. */
+type NamedOperand={field:'categories'|'accounts';expression:string};
+type NamedFrame={reads:ReadIntent[];operands:NamedOperand[];report:boolean;rootOnly?:true;distinct?:true};
+const frame=(reads:ReadIntent[],report:boolean,flags:{rootOnly?:true;distinct?:true}={}):NamedFrame=>({
+ reads,report,...flags,operands:reads.flatMap(r=>r.parameters.conditions.flatMap(c=>
+  c.op==='set'&&(c.field==='categories'||c.field==='accounts')?[{field:c.field,expression:c.expression}]:[])),
+});
+export function namedReportFrame(phrase:string,date:string):NamedFrame|null{
  const share=/^(?:какую долю (?:всех|общих) расходов занимает|покажи долю (?:всех|общих) расходов по категории|какая доля (?:всех|общих) расходов приходится на) ("[^"]{1,160}"|[\p{L}\p{N} -]{1,160}?) ((?:за|с|в) .+)$/u.exec(phrase);
- if(share&&category(share[1]!)&&isExactPeriodLiteral(share[2]!,env.date)){
+ if(share&&isExactPeriodLiteral(share[2]!,date)){
   const period=setPeriod(share[2]!);
-  return report([baseRead('expenses',[period,{field:'categories',op:'set',expression:share[1]!}]),
-   baseRead('expenses',[period,{field:'categories',op:'clear'}])]);
+  return frame([baseRead('expenses',[period,{field:'categories',op:'set',expression:share[1]!}]),
+   baseRead('expenses',[period,{field:'categories',op:'clear'}])],true);
  }
  const children=/^(?:разбей|покажи) расходы по подкатегориям категории ("[^"]{1,160}"|[\p{L}\p{N} -]{1,160}?) ((?:за|с|в) .+)$/u.exec(phrase);
- if(children&&category(children[1]!)?.parentId===null&&isExactPeriodLiteral(children[2]!,env.date))
-  return baseRead('expenses',[setPeriod(children[2]!),{field:'categories',op:'set',expression:children[1]!}],{},'subcategory');
+ if(children&&isExactPeriodLiteral(children[2]!,date))
+  return frame([baseRead('expenses',[setPeriod(children[2]!),{field:'categories',op:'set',expression:children[1]!}],{},'subcategory')],false,{rootOnly:true});
  const pair=/^(?:сравни|сопоставь) расходы по (категориям|счетам) ("[^"]{1,160}") и ("[^"]{1,160}") ((?:за|с|в) .+?)(?:[.;] (?:покажи|нужна) разниц(?:у|а) в рублях)?$/u.exec(phrase);
- if(pair&&isExactPeriodLiteral(pair[4]!,env.date)){
-  const field=pair[1]==='категориям'?'categories':'accounts',resolve=field==='categories'?category:account;
-  const a=resolve(pair[2]!),b=resolve(pair[3]!);
-  if(!a||!b||a.id===b.id||field==='categories'&&/[.;] (?:покажи|нужна) разниц/u.test(phrase))return null;
-  return report([pair[2]!,pair[3]!].map(expression=>baseRead('expenses',[setPeriod(pair[4]!),{field,op:'set',expression}])));
+ if(pair&&isExactPeriodLiteral(pair[4]!,date)){
+  const field=pair[1]==='категориям'?'categories':'accounts';
+  if(field==='categories'&&/[.;] (?:покажи|нужна) разниц/u.test(phrase))return null;
+  return frame([pair[2]!,pair[3]!].map(expression=>baseRead('expenses',[setPeriod(pair[4]!),{field,op:'set',expression}])),true,{distinct:true});
  }
  const slices=/^(?:сравни|сопоставь) расходы по категории ("[^"]{1,160}") ((?:за|с|в) .+?) и (?:по категории )?("[^"]{1,160}") ((?:за|с|в) .+)$/u.exec(phrase);
- if(slices&&category(slices[1]!)&&category(slices[3]!)&&isExactPeriodLiteral(slices[2]!,env.date)&&isExactPeriodLiteral(slices[4]!,env.date))
-  return report([[slices[1]!,slices[2]!],[slices[3]!,slices[4]!]].map(([expression,period])=>baseRead('expenses',[setPeriod(period!),{field:'categories',op:'set',expression:expression!}])));
+ if(slices&&isExactPeriodLiteral(slices[2]!,date)&&isExactPeriodLiteral(slices[4]!,date))
+  return frame([[slices[1]!,slices[2]!],[slices[3]!,slices[4]!]].map(([expression,period])=>baseRead('expenses',[setPeriod(period!),{field:'categories',op:'set',expression:expression!}])),true);
+ return null;
+}
+/** Resolve only the declared operands, against the current owner's catalogue.
+ * The wire or a heuristic name mention cannot construct this server-side frame. */
+export function resolveNamedReportFrame(op:NamedFrame,env:Environment):ReadIntent|Extract<Intent,{action:'report'}>|null{
+ const ids=new Set<string>(),original=new Map<string,string>();
+ for(const {field,expression} of op.operands){
+  try{
+   const rows=env.catalog[field];
+   // Use the very same owner-scoped selection offered on the previous turn.
+   // Bind only the condition which owns this source literal, never a sibling read.
+   const binds=env.readEntityBindings?.question===env.question?env.readEntityBindings.items.filter(v=>
+    v.field===field&&foldSource(v.expression)===expression&&env.question.includes(v.expression)):[];
+   if(binds.length>1)return null;
+   const binding=binds[0],value=binding?.value;
+   const wanted=field==='accounts'?value?.accountIds:value?.subcategoryIds??value?.categoryIds;
+   const row=binding?wanted?.length===1?rows.find(r=>r.id===wanted[0]):undefined:
+    rows[sourceNameIndex(field,expression,env.question,rows.map(r=>r.name))];
+   if(!row||'role' in row&&(!['expense','both'].includes(row.role)||'hidden' in row&&row.hidden===true||op.rootOnly&&row.parentId!==null)||op.distinct&&ids.has(row.id))return null;
+   if(binding)original.set(field+'\0'+expression,binding.expression);
+   ids.add(row.id);
+  }catch(error){if(error instanceof TypeError)return null;throw error;}
+ }
+ const reads=op.reads.map(r=>({...r,parameters:{...r.parameters,conditions:r.parameters.conditions.map(c=>
+  c.op==='set'?{...c,expression:original.get(c.field+'\0'+c.expression)??c.expression}:c)}}));
+ return op.report?report(reads):reads[0]!;
+}
+function scopedComparison(phrase:string,env:Environment):ReadIntent|Extract<Intent,{action:'report'}>|null{
+ const op=namedReportFrame(phrase,env.date);
+ if(op)return resolveNamedReportFrame(op,env);
  const mean=/^(?:сравни|сопоставь) среднюю сумму покупки (.+?) и (.+)$/u.exec(phrase);
  if(mean&&isExactPeriodLiteral(mean[1]!,env.date)&&isExactPeriodLiteral(mean[2]!,env.date)){
   try{

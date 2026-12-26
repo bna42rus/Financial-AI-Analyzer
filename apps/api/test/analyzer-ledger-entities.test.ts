@@ -123,3 +123,49 @@ test('real model savings plan and full local grammar share proof of ALL operands
  assert.equal(proveSpecializedLedger(scope,{...current,question:e.question+' и переведи остаток'},state),null);
  assert.equal(proveSpecializedLedger({...scope,locked:[...scope.locked,{field:'metric',quote:'доходы',value:'income'}]},current,state),null);
 });
+
+test('operation syntax is not an owner lookup; a share binds the category to exactly one read',async()=>{
+ const {localReportIntent,ledgerReportDerivation}=await import('../../../packages/analyzer/src/next/local-report.ts');
+ const op='Долю общих расходов',special={...catalog.categories[0]!,id:id(77),name:op};
+ const cs={...catalog,categories:[...catalog.categories,special]};
+ for(const [text,expected] of [
+  ['Покажи долю общих расходов по категории «Продукты» за ноябрь 2026',catalog.categories[0]!.id],
+  ['Какую долю всех расходов занимает «Такси» за октябрь 2026?',catalog.categories[1]!.id],
+  ['Какая доля всех расходов приходится на «Долю общих расходов» за ноябрь 2026?',id(77)],
+ ] as const){
+  const e={...env,question:text,catalog:cs};
+  const scope=planLedgerEntities(e,x);assert.ok(scope?.status==='operands',text);
+  assert.deepEqual(scope.bindings.items.map(b=>b.value),[{categoryIds:[expected]}]);
+  const current={...e,readEntityBindings:scope.bindings},it=localReportIntent(current,state);assert.ok(it?.action==='report');
+  const p=compileTask(state,current,it).preparation;assert.ok(p.status==='ready'&&p.task.kind==='read_report');
+  const [lhs,rhs]=p.task.queries;assert.deepEqual(lhs!.query.filter.categoryIds,[expected]);
+  assert.equal(rhs!.query.filter.categoryIds,undefined);assert.equal(lhs!.query.filter.from,rhs!.query.filter.from);assert.equal(lhs!.query.filter.through,rhs!.query.filter.through);
+ }
+ const regular=planLedgerEntities({...env,catalog:cs,question:'Покажи расходы по категории «Долю общих расходов» за ноябрь 2026'},x);
+ assert.ok(regular?.status==='ready'&&regular.complete);assert.deepEqual(regular.entries[0]!.ref.value,{categoryIds:[id(77)]});
+ assert.equal(ledgerReportDerivation('Сравни расходы по категориям «Долю общих расходов» и «Такси» за ноябрь 2026'),null);
+});
+test('unknowns ask for the actual operand; no broadened calculation for extra boolean clauses, duplicate names or incomplete lookup',async()=>{
+ const {localReportIntent}=await import('../../../packages/analyzer/src/next/local-report.ts');
+ const q='Покажи долю общих расходов по категории «Продукты» за ноябрь 2026';
+ const near=planLedgerEntities({...env,question:q.replace('Продукты','Продуктв')},x);assert.ok(near?.status==='ask');
+ assert.match(near.text,/Продуктв/u);assert.ok(near.options.some(o=>o.label.includes('Продукты')));
+ const typo={...env,question:q.replace('Продукты','Продуктв')},chosen=planLedgerEntities(typo,x,[near.options[0]!]);
+ assert.ok(chosen?.status==='operands');const bound={...typo,readEntityBindings:chosen.bindings},it=localReportIntent(bound,state);
+ assert.ok(it?.action==='report');const p=compileTask(state,bound,it).preparation;assert.ok(p.status==='ready'&&p.task.kind==='read_report');
+ assert.deepEqual(p.task.queries[0]!.query.filter.categoryIds,[catalog.categories[0]!.id]);assert.equal(p.task.queries[1]!.query.filter.categoryIds,undefined);
+ const dup={...env,question:q,catalog:{...catalog,categories:[...catalog.categories,{...catalog.categories[0]!,id:id(77)}]}};
+ assert.equal(planLedgerEntities(dup,x)?.status,'ask');assert.equal(planLedgerEntities({...env,question:q,ledgerPartialRoles:['categories']},x)?.status,'ask');
+ for(const question of [q+' без Сбера',q+' или за декабрь',q+'; переведи деньги',q.replace('по категории','не по категории')]){
+  assert.notEqual(planLedgerEntities({...env,question},x)?.status,'operands',question);
+  assert.notEqual(localReportIntent({...env,question},state)?.action,'report',question);
+ }
+});
+test('two explicitly named analytical operands are never collapsed to a single global category',async()=>{
+ const {localReportIntent}=await import('../../../packages/analyzer/src/next/local-report.ts');
+ const question='Сравни расходы по категории «Продукты» за октябрь 2026 и по категории «Такси» за ноябрь 2026',e={...env,question};
+ const s=planLedgerEntities(e,x);assert.ok(s?.status==='operands');const current={...e,readEntityBindings:s.bindings};
+ const i=localReportIntent(current,state);assert.ok(i?.action==='report');
+ const p=compileTask(state,current,i).preparation;assert.ok(p.status==='ready'&&p.task.kind==='read_report');
+ assert.deepEqual(p.task.queries.map(t=>[t.query.filter.categoryIds,t.query.filter.from]),[[[catalog.categories[0]!.id],'2026-10-01'],[[catalog.categories[1]!.id],'2026-11-01']]);
+});

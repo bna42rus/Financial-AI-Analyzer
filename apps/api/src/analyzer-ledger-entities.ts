@@ -8,10 +8,11 @@ import {dictionaryMerchant} from '../../../packages/finance-core/src/merchant-di
 import {resolveLexeme} from '../../../packages/analyzer/src/next/lexicon.ts';
 import {safeText} from '../../../packages/privacy/src/text.ts';
 import {intentVersion,parseIntent,type ConditionEdit,type SimpleIntent} from '../../../packages/analyzer/src/next/intent.ts';
+import {namedReportFrame} from '../../../packages/analyzer/src/next/local-report.ts';
 import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
 import {compileTask,type Environment,type State} from '../../../packages/analyzer/src/next/tasks.ts';
 import {literalReadFilter} from '../../../packages/analyzer/src/next/read-filters.ts';
-import {foldSource,sourceNameIndex} from '../../../packages/analyzer/src/next/source-literals.ts';
+import {foldSource,sourceNameIndex,namedSourceSpans} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {isExactPeriodLiteral,periodExpression,periodFacts} from '../../../packages/analyzer/src/next/period.ts';
 import {amountMeaning,equivalentAmountBound} from '../../../packages/analyzer/src/next/amount-bound-evidence.ts';
 import {isDeepStrictEqual} from 'node:util';
@@ -222,12 +223,21 @@ function partialLiterals(q:string,date:string):Clause[]{
 }
 export type ScopePlan={status:'ready';complete:boolean;intent:Read;entries:Entry[];directory:Directory;locked:LedgerFact[];hints:Record<string,unknown>;bindings:NonNullable<Environment['readEntityBindings']>};
 export type ScopeQuestion={status:'ask';text:string;options:EntityOffer[]};
-export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:EntityOffer[]=[],legacy=false):ScopePlan|ScopeQuestion|null{
+// An operation owns the grammatical space outside its typed operands. Do not invent
+// a global single-read scope for a report or feed a numerator to its denominator.
+type OperationBindings={status:'operands';bindings:ScopePlan['bindings']};
+export const ledgerOperationFrame=(q:string,date:string)=>q.length<=720&&!/[\n]/u.test(q)?
+ namedReportFrame(foldSource(q).replace(/[?!.]+$/u,'').trimEnd(),date):null;
+export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:EntityOffer[]=[],legacy=false,
+ task=legacy?null:ledgerOperationFrame(env.question,env.date)):ScopePlan|ScopeQuestion|OperationBindings|null{
  const candidate=maybeEntityRead(env.question)&&(!legacy||head.test(env.question));
- if(!candidate&&!ledgerNamedEvidenceSignal(env.question))return null;
- const d=directory(env,x),full=candidate?segment(env.question,env,d,legacy):null,complete=!!full;
- const declared=full?[]:declaredEntities(env.question);
- const s=full??{metric:(/доход|заработ/iu.test(head.exec(env.question)?.[0]??'')?'income':'expenses') as 'income'|'expenses',clauses:declared.length?[...declared,...partialLiterals(env.question,env.date)]:[]};
+ if(!task&&!candidate&&!ledgerNamedEvidenceSignal(env.question))return null;
+ const d=directory(env,x),full=candidate&&!task?segment(env.question,env,d,legacy):null,complete=!!full;
+ const spans=task?namedSourceSpans(env.question):[];
+ const operands=task?.operands.filter((c,i,all)=>all.findIndex(v=>v.field===c.field&&v.expression===c.expression)===i)
+  .map(({field,expression})=>({field,expression:spans.find(s=>foldSource(s.text)===expression)?.text??expression}));
+ const declared=full||task?[]:declaredEntities(env.question);
+ const s:{metric:'income'|'expenses';clauses:Clause[]}=full??{metric:(/доход|заработ/iu.test(head.exec(env.question)?.[0]??'')?'income':'expenses') as 'income'|'expenses',clauses:operands??(declared.length?[...declared,...partialLiterals(env.question,env.date)]:[])};
  if(!s.clauses.length)return null;
  const cache:NameCache=new Map(),entries:Entry[]=[],conditions:ConditionEdit[]=[];
  for(const [index,c] of s.clauses.entries()){
@@ -252,7 +262,7 @@ export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:Enti
    const options=ranked.filter(r=>ranked.filter(other=>other.field===r.field&&clean(other.label)===clean(r.label)).length===1).slice(0,3).map((r,i)=>({clause:index,literal:c.expression,field:r.field,id:r.id,label:roleLabel(r),reply:'Выбираю вариант '+(i+1)+' · '+ticket}));
    return {status:'ask',text:(partial?'Не удалось однозначно проверить все совпадения':hits.length?'Подходит несколько записей':'Точного совпадения нет')+' для «'+c.expression.replace(/^(?:«(.+)»|"(.+)")$/u,(_m,a:string|undefined,b:string|undefined)=>a??b??'')+'». '+(options.length?(ranked.length>options.length?'Показаны ближайшие варианты. Выберите запись или укажите точное название в новом вопросе.':'Какую запись использовать?'):'Уточните тип и точное название записи.')+' Без подтверждения условия не изменены.',options};
   }
-  const ref=hits[0]!;if(entries.some(e=>e.ref.field===ref.field))return {status:'ask',text:'В запросе несколько значений одной роли. Уточните, как их объединить.',options:[]};
+  const ref=hits[0]!;if(!task&&entries.some(e=>e.ref.field===ref.field))return {status:'ask',text:'В запросе несколько значений одной роли. Уточните, как их объединить.',options:[]};
   entries.push({clause:c,ref});conditions.push({field:ref.field,op:'set',expression:c.expression});
  }
  let verifiedMetric=s.metric;
@@ -262,6 +272,7 @@ export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:Enti
   verifiedMetric=category.role==='income'?'income':'expenses';
  }
  const bindings={question:env.question,items:entries.map(e=>({field:e.ref.field,expression:e.clause.expression,value:e.ref.value}))};
+ if(task)return {status:'operands',bindings};
  const hints:Record<string,unknown>={scope:complete?'complete':'partial',matched:entries.map(e=>({field:e.ref.field,quote:e.clause.expression}))};
  // Optional small dictionaries; private parties and merchants are never bulk exported.
  for(const field of ['categories','bank','accounts'] as const){const xs=d.rows.filter(r=>r.field===field);

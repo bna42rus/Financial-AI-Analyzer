@@ -33,11 +33,11 @@ import {eventExpenseDialogue} from '../../../packages/analyzer/src/next/event-ex
 import {localCalculatorIntent,localCalculatorClarification,localNaturalBudgetScenario,localExplicitCalculatorIntent,structuredEditSignal} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {localLoanIntent,localComposedLoanClarification} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {localLoanGroupIntent} from '../../../packages/analyzer/src/next/loan-group.ts';
-import {localReportIntent,localComposedReadClarification} from '../../../packages/analyzer/src/next/local-report.ts';
+import {localReportIntent,resolveNamedReportFrame,localComposedReadClarification} from '../../../packages/analyzer/src/next/local-report.ts';
 import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
 import {bankProductLookupQuestion,bankLookupOutOfScopeText} from '../../../packages/analyzer/src/next/market-only-scope.ts';
 import {localSourceIntent} from '../../../packages/analyzer/src/next/local-source.ts';
-import {ledgerNamedEvidenceSignal,maybeEntityRead,planLedgerEntities,bindLedgerRead,type ExtraEntities,type EntityOffer} from './analyzer-ledger-entities.ts';
+import {ledgerNamedEvidenceSignal,ledgerOperationFrame,maybeEntityRead,planLedgerEntities,bindLedgerRead,type ExtraEntities,type EntityOffer} from './analyzer-ledger-entities.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {conceptDialogue} from '../../../packages/analyzer/src/next/concept-dialogue.ts';
 import {courtesyText} from '../../../packages/analyzer/src/next/courtesy.ts';
@@ -156,21 +156,22 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   // A source-span affordance must not suppress a complete existing local grammar.
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
   const initialState=hasRoute?null:session.snapshot();
-  // Only an ordinary fresh single-ledger read is eligible. No proposal, loan, implicit edit, or
+  // Only an ordinary standalone ledger read or a closed report frame is eligible. No proposal, loan, implicit edit, or
   // signed recognition/statement route is converted into a different task.
   let extra:ExtraEntities|undefined;
   const names=async()=>extra??=await additional!.entityNames!(localText);
-  const roleScope=additional?.entityNames&&!freshCheckpoint.pending&&!freshCheckpoint.running&&!freshCheckpoint.failure&&(maybeEntityRead(localText)||ledgerNamedEvidenceSignal(localText))&&
-   localText===env.question?planLedgerEntities(env,await names(),affirmed,hasRoute):null;
+  const namedOperation=!hasRoute&&localText===env.question?ledgerOperationFrame(localText,env.date):null;
+  const roleScope=additional?.entityNames&&!freshCheckpoint.pending&&!freshCheckpoint.running&&!freshCheckpoint.failure&&(namedOperation||maybeEntityRead(localText)||ledgerNamedEvidenceSignal(localText))&&
+   localText===env.question?planLedgerEntities(env,await names(),affirmed,hasRoute,namedOperation):null;
   if(roleScope?.status==='ask'){
    await authorize();recordRoutingTime();
    if(roleScope.options.length)session.rememberLedgerEntityChoice({question:env.question,request:env.requestId,revision:env.dataRevision,access:env.accessRevision,global:env.global.revision,date:env.date,until:Date.now()+900000,selected:affirmed,options:roleScope.options});
    return ask('TASK_ENTITY_CHOICE_REQUIRED',roleScope.text,roleScope.options);
   }
-  if(env.ledgerPartialRoles?.length&&(!roleScope||roleScope.status==='ready'&&!roleScope.complete)){await authorize();return ask('TASK_ENTITY_CATALOG_SCOPE_REQUIRED','Справочник слишком велик для такого запроса. Укажите тип и полное название нужной записи; расчёт по неполной выборке не выполнен.');}
+  if(env.ledgerPartialRoles?.length&&(!roleScope||roleScope.status!=='ready'||!roleScope.complete)){await authorize();return ask('TASK_ENTITY_CATALOG_SCOPE_REQUIRED','Справочник слишком велик для такого запроса. Укажите тип и полное название нужной записи; расчёт по неполной выборке не выполнен.');}
   if(affirmed.length&&!roleScope){await authorize();return ask('TASK_ENTITY_CHOICE_STALE','Условия изменились. Повторите исходный запрос.');}
   const scoped=roleScope?.status==='ready'?roleScope:null;
-  if(scoped)env={...env,readEntityBindings:scoped.bindings};
+  if(roleScope)env={...env,readEntityBindings:roleScope.bindings};
   if(initialState&&bankProductLookupQuestion(localText,initialState)){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
    const result:TurnResult={status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null},replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
@@ -454,6 +455,13 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const directLocal=fresh?scenarioLocal:scenarioLocal??budgetLocal??goalLocal??scopedLocal??composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state,true)??localLedgerEvidenceIntent(localText)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??scalarContextIntent(state,localText)??localChangeIntent(localText,state,env.catalog):null);
   const localProof=state&&!fresh&&!revisionTask&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
   const priorLocal=correction&&'intent'in correction?correction.intent:refreshLocal??explicitCalculatorLocal??(fresh?freshLocal??undefined:scenarioLocal??(switchRequest?switchLocal??undefined:revisionTask?revisionLocal??undefined:savedObligations?.kind==='calculation'?savedObligations.intent:registryTask?undefined:(!pendingGoal&&!goalRequestSignal(localText)||goalLocal||budgetLocal||scopedLocal)?directLocal??localProof?.intent:undefined));
+  if(roleScope?.status==='operands'&&namedOperation){
+   const expected=resolveNamedReportFrame(namedOperation,env);
+   if(!expected||!isDeepStrictEqual(priorLocal,expected)){
+    await authorize();recordRoutingTime();
+    return ask('TASK_READ_SCOPE_CONFLICT','Не удалось подтвердить выбранные записи для каждого раздела расчёта. Проверьте названия и типы записей.');
+   }
+  }
   // Never run an unverified local read that might have ignored explicitly identified names.
   const preferComplete=scoped?.complete&&!hasRoute&&(!priorLocal||priorLocal.action==='read')&&
     (affirmed.length||priorLocal?.action==='read'||!freshCheckpoint.active&&!freshCheckpoint.history.length||!freshCheckpoint.pending&&/^(?:покажи|посчитай|выведи|расходы|доходы|траты)\s/iu.test(localText));

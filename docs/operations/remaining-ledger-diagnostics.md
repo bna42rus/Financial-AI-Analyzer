@@ -55,3 +55,7 @@ integrity failure or insufficient full reserve stops. Ordinary verified failures
 Do not start a parallel operator. A repeated command without --resume only reports.
 For an interruption, inspect `--report remaining-public-ledger-v1` before deciding on a
 resume with the identical flags/cap and lineage; never delete a journal to get a new send.
+
+### Final targeted share retest (from 6d94d2c9)
+
+All 347 diagnostic scenarios were attempted, spanning two releases; one share of total expenses still requested an entity named after the operation itself. The one-case operator `scripts/retest-staging-ledger-share.sh` first reads the existing installed campaign report and reconciles the exact earlier 346 successes, failed request and combined 0.54280484 RUB. It accepts only the expected active predecessor. It then uses the standard protected staging upgrade and the existing explicit diagnostic selector for that **one** scenario on the new SHA. The per-request admission ceiling is 2.22520192 RUB, inside the original cumulative 10 RUB cap. Passing requires a genuinely server-only receipt, zero spend, unchanged dataset and every original predicate. No prior chats, receipts or daily-backup configuration are removed or rewritten; the new diagnostic chat remains available. A carried historical result is not current-SHA acceptance.
