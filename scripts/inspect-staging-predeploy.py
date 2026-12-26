@@ -57,7 +57,7 @@ def report():
     incident = private_status(STATE / 'last-failure.json')
     backup = private_status(STATE / 'backup-staging.json')
     operation = incident.get('operation')
-    if not isinstance(operation, str) or not re.fullmatch(r'(?:backup|restore-test):(staging|production)|scheduled:(?:production|journal|restore-production|restore-staging|watchdog)', operation):
+    if not isinstance(operation, str) or not re.fullmatch(r'backup:staging:daily|(?:backup|restore-test):(staging|production)|scheduled:(?:production|journal|restore-production|restore-staging|watchdog)', operation):
         operation = None
     try:
         with os.scandir(STATE / 'work' / 'staging') as work:

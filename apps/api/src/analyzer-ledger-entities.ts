@@ -8,6 +8,7 @@ import {dictionaryMerchant} from '../../../packages/finance-core/src/merchant-di
 import {resolveLexeme} from '../../../packages/analyzer/src/next/lexicon.ts';
 import {safeText} from '../../../packages/privacy/src/text.ts';
 import {intentVersion,parseIntent,type ConditionEdit,type SimpleIntent} from '../../../packages/analyzer/src/next/intent.ts';
+import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
 import {compileTask,type Environment,type State} from '../../../packages/analyzer/src/next/tasks.ts';
 import {literalReadFilter} from '../../../packages/analyzer/src/next/read-filters.ts';
 import {foldSource,sourceNameIndex} from '../../../packages/analyzer/src/next/source-literals.ts';
@@ -233,7 +234,12 @@ export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:Enti
   if(c.field==='amount'||c.field==='period'||c.field==='kind'){conditions.push({field:c.field,op:'set',expression:c.expression});continue;}
   const typed=c.field==='untyped'?null:c.field;
   const pool=d.rows.filter(r=>(!typed||typed===r.field)&&(!c.child||!!r.value.subcategoryIds));
-  let hits=pool.filter(r=>exact(r,c.expression,env,cache));
+  // Within each candidate role, a literal owner label outranks a dictionary alias.
+  // Never use that preference to disambiguate *between* roles (e.g. bank vs store),
+  // truncate an incomplete directory, or auto-select an approximate spelling.
+  const key=clean(c.expression),literal=legacy?[]:pool.filter(r=>clean(r.name)===key||clean(r.label)===key);
+  const preferred=new Set(literal.map(r=>r.field));
+  let hits=[...literal,...pool.filter(r=>!preferred.has(r.field)&&exact(r,c.expression,env,cache))];
   const affirmed=selected.find(o=>o.clause===index&&o.literal===c.expression);
   if(affirmed)hits=pool.filter(r=>r.id===affirmed.id&&r.field===affirmed.field&&roleLabel(r)===affirmed.label);
   const partial=x.overflow&&(!typed||typed==='merchant'||typed==='bank')||!!env.ledgerPartialRoles?.some(r=>!typed||typed===r);
@@ -244,7 +250,7 @@ export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:Enti
    // Stable request selector using letters only: browser privacy redaction may mask UUID digit runs.
    const ticket=env.requestId.replaceAll('-','').replace(/[0-9a-f]/gu,c=>String.fromCharCode(97+parseInt(c,16)));
    const options=ranked.filter(r=>ranked.filter(other=>other.field===r.field&&clean(other.label)===clean(r.label)).length===1).slice(0,3).map((r,i)=>({clause:index,literal:c.expression,field:r.field,id:r.id,label:roleLabel(r),reply:'Выбираю вариант '+(i+1)+' · '+ticket}));
-   return {status:'ask',text:(partial?'Не удалось однозначно проверить все совпадения':hits.length?'Подходит несколько записей':'Точного совпадения нет')+' для «'+c.expression+'». '+(options.length?(ranked.length>options.length?'Показаны ближайшие варианты. Выберите запись или укажите точное название в новом вопросе.':'Какую запись использовать?'):'Уточните тип и точное название записи.')+' Без подтверждения условия не изменены.',options};
+   return {status:'ask',text:(partial?'Не удалось однозначно проверить все совпадения':hits.length?'Подходит несколько записей':'Точного совпадения нет')+' для «'+c.expression.replace(/^(?:«(.+)»|"(.+)")$/u,(_m,a:string|undefined,b:string|undefined)=>a??b??'')+'». '+(options.length?(ranked.length>options.length?'Показаны ближайшие варианты. Выберите запись или укажите точное название в новом вопросе.':'Какую запись использовать?'):'Уточните тип и точное название записи.')+' Без подтверждения условия не изменены.',options};
   }
   const ref=hits[0]!;if(entries.some(e=>e.ref.field===ref.field))return {status:'ask',text:'В запросе несколько значений одной роли. Уточните, как их объединить.',options:[]};
   entries.push({clause:c,ref});conditions.push({field:ref.field,op:'set',expression:c.expression});
@@ -278,20 +284,41 @@ export function proveCompleteLedger(plan:ScopePlan,env:Environment,state:State){
  try{
   const c=compileTask(state,env,plan.intent),p=c.preparation;
   if(p.status!=='ready'||p.task.kind!=='read')return null;
-  const q=p.task.node.query,f=q.filter as Record<string,unknown>;
+  const q=p.task.node.query;
   if(q.metric!==plan.intent.parameters.metric||q.grouping!=='none'||q.comparison!=='none')return null;
-  for(const entry of plan.entries)if(!Object.entries(entry.ref.value).every(([k,v])=>isDeepStrictEqual(f[k],v)))return null;
+  return matchesLockedRead(plan,q)?c:null;
+ }catch{return null;}
+}
+function matchesLockedRead(plan:ScopePlan,q:Extract<import('../../../packages/analyzer/src/next/tasks.ts').Prepared,{kind:'read'}>['node']['query']){
+  const f=q.filter as Record<string,unknown>;
+  if(plan.locked.some(fact=>fact.field==='metric'&&q.metric!==fact.value))return false;
+  for(const entry of plan.entries)if(!Object.entries(entry.ref.value).every(([k,v])=>isDeepStrictEqual(f[k],v)))return false;
   for(const fact of plan.locked){
-   if(fact.field==='period'&&!Object.entries(fact.value as Record<string,string>).every(([k,v])=>f[k]===v))return null;
-   if(fact.field==='kind'&&f.kind!==fact.value)return null;
+   if(fact.field==='period'&&!Object.entries(fact.value as Record<string,string>).every(([k,v])=>f[k]===v))return false;
+   if(fact.field==='kind'&&f.kind!==fact.value)return false;
    if(fact.field==='amount'){
-    const a=amountMeaning(fact.quote,true);if(!a||f.amountBasis!=='absolute_operation')return null;
+    const a=amountMeaning(fact.quote,true);if(!a||f.amountBasis!=='absolute_operation')return false;
     const min=a.kind==='gt'?String(BigInt(a.low)+1n):['gte','eq','range'].includes(a.kind)?a.low:null;
     const max=a.kind==='lt'?String(BigInt(a.low)-1n):['lte','eq'].includes(a.kind)?a.low:a.kind==='range'?a.high:null;
-    if(min!=null&&f.amountFrom!==min||max!=null&&f.amountThrough!==max)return null;
+    if(min!=null&&f.amountFrom!==min||max!=null&&f.amountThrough!==max)return false;
    }
   }
-  return c;
+  return true;
+}
+/** Only an independent grammar covering the WHOLE original question can supply
+ * the terms absent from a partial entity proof. Recompile it with the owner's
+ * bindings; sharing labels alone never licenses broader or invented calculations. */
+export function proveSpecializedLedger(plan:ScopePlan,env:Environment,state:State){
+ if(plan.complete||state.pending||state.running||state.failure||env.ledgerPartialRoles?.length||
+    env.question!==plan.bindings.question||!isDeepStrictEqual(env.readEntityBindings,plan.bindings))return null;
+ const source=localAnalysisIntent(env.question,state,env.date);
+ if(!source||source.action!=='read'||source.binding.mode!=='new')return null;
+ try{
+  const verified=bindLedgerRead({relevance:'financial',intent:source},plan,env,state);
+  if(!verified)return null;
+  const compiled=compileTask(state,env,verified.intent),p=compiled.preparation;
+  if(p.status!=='ready'||p.task.kind!=='read'||p.task.parent!==null||!matchesLockedRead(plan,p.task.node.query))return null;
+  return {source,intent:verified.intent,compiled,proof:p.task};
  }catch{return null;}
 }
 /** A received model can use another grammatical case / role, or omit a constraint.

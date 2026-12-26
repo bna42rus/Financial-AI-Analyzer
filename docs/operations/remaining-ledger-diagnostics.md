@@ -38,3 +38,20 @@
 Критерии ответа и маршрута сценария остаются неизменными. В режиме `--collect-all` несовпадение маршрута/ответа сохраняется как FAIL; оно не является неопределённым списанием. Если штатный классификатор не нашёл класс маршрута, оператор отдельно сверяет конкретные id запроса/чата/эпоху, исходный вопрос, диагностический проект, завершённую задачу, отсутствие предложения, количество сообщений, хэш квитанции, фазу и тип фактически полученного ответа, модель, слот, резерв и оплаченные токены. Только обычный маршрут без модели или один подтверждённый вызов GPT-OSS допускает продолжение. При неопределённой доставке, резерве, смене владельца/данных, сильной модели, восстановительном/втором вызове или несогласованном доказательстве продолжения нет. Это не меняет FAIL на PASS.
 
 Для перехода с ace4f435 используется отдельное явное разрешение `--retest-on-new-sha-from ace4f435a4fe218b1547571161a04823d6a4876f` на повтор **одного** исправленного первого случая. Оператор на новом релизе требует прежний манифест из 347 случаев, тот же совокупный лимит и ровно один старый полностью оплаченный FAIL первого вопроса, без второго старого случая или незакрытой оплаты. Проверяет сохранённый результат и текущую квитанцию из PostgreSQL. Ничего в старом чате или журнале не переписывает и не удаляет. Цена прежней попытки вычитается из потолка ДО нового старта: если было 0,2710901 ₽ при общем лимите 10 ₽, остаётся 9,7289099 ₽. При возобновлении нового прогона потолок и старое доказательство должны совпадать. Старый FAIL не засчитывается как результат нового SHA; 346 остальных ранее не отправлялись.
+
+### Verified continuation from 58f41623
+The pinned 347-case manifest is unchanged. The base 58f41623e87959d4637d82c518e84c459b199499
+actually processed 175 cases: 173 passed, 2 failed, 172 never ran. The earlier ace4f435
+charged 0.27109010 RUB and the 58f41623 run charged 0.27171474 RUB. The operator reads
+the immutable case journals and archive snapshots (retired chats), cross-checks the live
+commercial state, verifies the final still-present diagnostic receipt and the earlier parent
+run. It never writes, deletes, replays or upgrades the status of an old chat. The new
+plan explicitly retries the two failures, then runs the 172 untested ones. Historical
+passes are reported on the old SHA, never current formal acceptance. The 10-RUB ceiling
+includes all three releases. A failed semantic review can record exactly one received,
+settled, safely scoped weak call plus one timed reviewer *denied before reservation*;
+it remains a FAIL, not a second paid call. Any uncertain dispatch/hold, scope change,
+integrity failure or insufficient full reserve stops. Ordinary verified failures accumulate.
+Do not start a parallel operator. A repeated command without --resume only reports.
+For an interruption, inspect `--report remaining-public-ledger-v1` before deciding on a
+resume with the identical flags/cap and lineage; never delete a journal to get a new send.

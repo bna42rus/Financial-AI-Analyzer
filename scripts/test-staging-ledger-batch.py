@@ -178,6 +178,23 @@ class Tests(unittest.TestCase):
             for k in path[:-1]:part=part[k]
             part[path[-1]]=val
             self.assertIsNone(m.failed_execution_route(d,j,r,quote),path)
+        # The staging API recorded the reviewer it refused before reserving or sending.
+        # Keep the original FAIL while certifying one paid transport, never two or unknown.
+        failed={'status':'failed','code':'SEMANTIC_REVIEW_FAILED','replayed':False}
+        d=copy.deepcopy(doc);d['task']['reply']={'result':failed};rr=d['receipt']['result'];rr['result']=failed
+        rr['timings'].update(reviewDecision='model_review',failureCode='SEMANTIC_REVIEW_FAILED')
+        rr['timings']['calls'].append({'phase':'check_changes','reserved':False,'model':mdl,'contract':'cashneuro-next-review/1'})
+        self.assertEqual(m.failed_execution_route(d,j,r,quote),'weak_one')
+        for change in ['reserved','dispatch','receipt','unknownModel','reason','unknownCost','absentCode']:
+            omit=copy.deepcopy(d);tim=omit['receipt']['result']['timings']
+            if change=='reserved':tim['calls'][1]['reserved']=True
+            if change=='dispatch':omit['commercial']['dispatch'].append({'state':'completed','step':'assistant_1','usage':'reported'})
+            if change=='receipt':omit['receipt']['calls'].append({'phase':'check_changes','state':'received'})
+            if change=='unknownModel':tim['calls'][1]['model']='different'
+            if change=='reason':tim['routeReason']='recovery'
+            if change=='unknownCost':omit['commercial']['cost'].append({'state':'unknown'})
+            if change=='absentCode':tim.pop('failureCode')
+            self.assertIsNone(m.failed_execution_route(omit,j,r,quote),change)
         with tempfile.TemporaryDirectory() as tmp:
             work=Path(tmp);fake=types.SimpleNamespace(WORK=work,safe=lambda *a,**kw:None,billing=lambda *args:b)
             pk=hashlib.sha256(json.dumps([m.PREDECESSOR,m.CATALOG,ids],separators=(',',':')).encode()).hexdigest()
@@ -218,4 +235,43 @@ class Tests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'COMMERCIAL_EVIDENCE_CHANGED'):m.archived_billing(fake,None,recovered)
                 m.archive_path(fake,j).write_text('tampered')
                 with self.assertRaisesRegex(ValueError,'ARCHIVE_DIGEST_CHANGED'):m.archived(fake,recovered)
+    def test_exact_175_campaign_only_two_retests_and_172_unseen_old_data_immutable(self):
+        import json,tempfile,types,hashlib,copy
+        from decimal import Decimal
+        from unittest.mock import patch
+        ids=m.choose(m.REMAINING,oracle({'op':'list'}));cases=oracle({'op':'plan','ids':ids});prior=m.COLLECTION_SOURCE;pk=m.campaign_plan(prior,ids)
+        old={'sha':m.PREDECESSOR,'case':ids[0],'requestId':str(m.uuid.uuid4()),'runId':str(m.uuid.uuid4()),'settledAtoms':'271090100','remainingAtoms':'9728909900'}
+        cap=10**10;quote=2225201920
+        with tempfile.TemporaryDirectory() as dir:
+            work=Path(dir);docs={};last=cases[174]['id'];self.assertEqual(last,'savings-explicit-net-baseline')
+            owner='synthetic';m1=types.SimpleNamespace(WORK=work,safe=lambda *a,**kw:None,sql=lambda *a:owner,billing=lambda c,s,e,j:j['result']['totals'])
+            (work/('batch-'+pk+'.json')).write_text(json.dumps({'sha':prior,'ids':ids,'cap':str(cap),'carry':old,'quote':str(quote),'catalog':m.CATALOG,'collectAll':True,'retireCreated':True}))
+            def jp(id):return work/(prior+'-'+id+'.json')
+            for c in cases[:175]:
+                id=c['id'];p= id==last;cost='0.27171474' if p else '0';j={k:str(m.uuid.uuid4()) for k in ('request','run','chat','chatEpoch')}
+                j.update(case=id,sha=prior,plan=pk,quote=str(quote),user=owner)
+                b={'receiptVerified':True,'providerExercised':p,'modelCalls':int(p),'settledRub':cost,'heldRub':'0','finalConfiguredCostRub':cost}
+                r={'status':'FAIL' if id in m.COLLECTION_RETEST else 'PASS','ok':id not in m.COLLECTION_RETEST,'case':id,'requestId':j['request'],'runId':j['run'],'fixture':c['fixture'],'fixtureSha256':c['sha'],
+                    'question':c['expected']['text'],'checks':[{'ok':True}],'datasetUnchanged':True,'freshReply':True,'noProposal':True,'observedRoute':'unclassified' if p else 'server','totals':b}
+                ch={'id':j['chat'],'epoch':j['chatEpoch']};body={'chatId':j['chat'],'chatEpoch':j['chatEpoch'],'text':r['question']}
+                docs[id]={'chat':ch,'task':{'id':j['request'],'project':'staging/diagnostic/'+j['run'],'body':body,'state':'completed'},'taskCount':1,'messageCount':1,'receiptHash':'d'*64,'message':{'id':j['request'],'question':r['question'],'answer':{}}}
+                j['result']=r
+                if not p:j.update(archive='d'*64,retired=True)
+                jp(id).write_text(json.dumps(j))
+            def hist():return m.verified_history(m1,types.SimpleNamespace(account=None),{},'test@invalid',cases,quote,prior,cap)
+            with patch.object(m,'carry_single_failure',return_value=old),patch.object(m,'archived_billing',side_effect=lambda u,c,j:(j['result']['totals'],True)),patch.object(m,'archived',side_effect=lambda u,j:docs[j['case']]),patch.object(m,'snapshot',side_effect=lambda u,c,j:json.dumps(docs[j['case']])),patch.object(m,'failed_execution_route',return_value='server') as guard:
+                before={p.name:p.read_bytes() for p in work.iterdir()};h=hist();self.assertEqual(h['settledAtoms'],'542804840');self.assertEqual(h['remainingAtoms'],'9457195160')
+                self.assertEqual(len(h['historicalPassed']),173);self.assertEqual(len(set(ids)-set(h['historicalPassed'])),174);self.assertEqual(set(h['retest']),m.COLLECTION_RETEST)
+                self.assertEqual(before,{p.name:p.read_bytes() for p in work.iterdir()});self.assertTrue(guard.called)
+                extra=jp(ids[175]);extra.write_text('{}')
+                with self.assertRaisesRegex(ValueError,'CASE_SET_CHANGED'):hist()
+                extra.unlink()
+                with patch.object(m,'failed_execution_route',return_value=None):
+                    with self.assertRaisesRegex(ValueError,'FAILED_ROUTE_UNPROVED'):hist()
+                bad=json.loads(jp(last).read_bytes());bad['result']['totals']['finalConfiguredCostRub']=None;jp(last).write_text(json.dumps(bad))
+                with self.assertRaisesRegex(ValueError,'BILLING_CHANGED'):hist()
+                jp(last).write_bytes(before[jp(last).name])
+                docs[last]['chat']['epoch']='wrong'
+                with self.assertRaisesRegex(ValueError,'SCOPE_CHANGED'):hist()
+                summary={'totals':{'finalConfiguredCostRub':'0.01'}};m.historical_summary(summary,h,cap);self.assertEqual(Decimal(summary['combinedConfirmedRub']),Decimal('0.55280484'))
 if __name__=='__main__':unittest.main()

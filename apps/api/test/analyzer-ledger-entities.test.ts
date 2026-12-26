@@ -1,10 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {planLedgerEntities,bindLedgerRead,proveCompleteLedger} from '../src/analyzer-ledger-entities.ts';
+import {planLedgerEntities,bindLedgerRead,proveCompleteLedger,proveSpecializedLedger} from '../src/analyzer-ledger-entities.ts';
 import {paidLedgerReplies,paidLedgerQuestion} from './fixtures/grounded-ledger-receipts.ts';
 import {catalog,id,scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {compileTask,emptyState} from '../../../packages/analyzer/src/next/tasks.ts';
-import {certifyStandaloneAmountRead} from '../src/analyzer-next-verification.ts';
+import {certifyStandaloneAmountRead,independentlyVerified} from '../src/analyzer-next-verification.ts';
 const env={scope,requestId:id(75),date:'2026-12-25',global:{revision:0,filter:{},touched:{}},catalog,dataRevision:'1',accessRevision:'1',question:paidLedgerQuestion};
 const x={banks:['tbank','sber','Учебный банк'],merchants:['Лавка','Учебный магазин'],overflow:false},state=emptyState(scope);
 test('both complete paid receipts previously fail, new scope independently proves all four filters',()=>{
@@ -99,4 +99,27 @@ test('fronted dates, joined positive roles, inflected names and separate per-pur
   const e={...env,question:text},p=planLedgerEntities(e,x);
   assert.ok(p?.status!=='ready'||!p.complete||!proveCompleteLedger(p,{...e,readEntityBindings:p.bindings},state),text);
  }
+});
+
+test('a unique literal owned child outranks a dictionary synonym, never a conflicting literal or partial catalogue',()=>{
+ const name='Рестораны и кафе',q='Покажи расходы по категории «'+name+'» за ноябрь 2026';
+ const cat=(id0:number,name:string,parentId:string|null)=>({id:id(id0),name,parentId,role:'expense' as const});
+ const cs=[cat(71,'Еда вне дома',null),cat(72,name,id(71))],e={...env,question:q,catalog:{...catalog,categories:cs}};
+ const v=planLedgerEntities(e,x);assert.ok(v?.status==='ready');assert.deepEqual(v.bindings.items[0]?.value,{categoryIds:[id(71)],subcategoryIds:[id(72)]});
+ const dupe=planLedgerEntities({...e,catalog:{...e.catalog,categories:[...cs,cat(73,name,null)]}},x);assert.equal(dupe?.status,'ask');
+ assert.equal(planLedgerEntities({...e,ledgerPartialRoles:['categories']},x)?.status,'ask');
+});
+test('real model savings plan and full local grammar share proof of ALL operands, not only category and period',()=>{
+ const e={...env,question:'За октябрь 2026 посчитай экономию, если сократить расходы по категории «Продукты» на 15%'};
+ const scope=planLedgerEntities(e,x);assert.ok(scope?.status==='ready'&&!scope.complete);
+ const current={...e,readEntityBindings:scope.bindings},p=proveSpecializedLedger(scope,current,state);assert.ok(p);
+ const raw={relevance:'financial',intent:{version:'cashneuro-intent-prototype/1',action:'read',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},
+  parameters:{metric:'expenses',grouping:'category',comparison:null,conditions:[{op:'set',field:'period',expression:'За октябрь 2026'},{op:'set',field:'categories',expression:'«Продукты»'}],options:{purpose:'savings',reductionPercent:15}}}};
+ const agrees=(v:unknown)=>{try{const bound=bindLedgerRead(v,scope,current,state);return !!bound&&independentlyVerified(state,current,compileTask(state,current,bound.intent),p.proof);}catch{return false;}};
+ assert.ok(agrees(raw));
+ for(const options of [{},{purpose:'savings'},{purpose:'savings',reductionPercent:16}])assert.equal(agrees({...raw,intent:{...raw.intent,parameters:{...raw.intent.parameters,options}}}),false);
+ for(const quote of ['За ноябрь 2026','За октябрь 2025']){const other=structuredClone(raw);other.intent.parameters.conditions[0]!.expression=quote;assert.equal(agrees(other),false);}
+ assert.equal(agrees({relevance:'unrelated',intent:null}),false);
+ assert.equal(proveSpecializedLedger(scope,{...current,question:e.question+' и переведи остаток'},state),null);
+ assert.equal(proveSpecializedLedger({...scope,locked:[...scope.locked,{field:'metric',quote:'доходы',value:'income'}]},current,state),null);
 });

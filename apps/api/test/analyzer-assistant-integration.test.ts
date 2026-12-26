@@ -610,6 +610,18 @@ test('single diagnostic: genuine staging HTTP and PostgreSQL charge, exact owner
    const response=await post(url,body2,hdr);assert.equal(response.statusCode,200,response.body);
    return {v:response.json(),ch,used:calls-count};
   };
+  // Prefer one exact owned child, not an alias of its parent. All amounts are
+  // independently checked against the unchanged standard synthetic purchase rows.
+  for(const [q,total,labels] of [
+   ['Покажи расходы по категории «Рестораны и кафе» за ноябрь 2026','120000',[16]],
+   ['За октябрь 2026 посчитай экономию, если сократить расходы по категории «Продукты» на 15%','400000',[1,3]]
+  ] as const){
+   const {v,used}=await diagnostic(q);assert.equal(v.result.status,'completed',JSON.stringify(v));assert.equal(used,0);assert.equal(v.answer.analysis.value,total);
+   if(labels.length===2){assert.equal(v.answer.query.options.reductionPercent,15);assert.equal(v.answer.analysis.savings[0].savingMinor,'60000');}
+   const pick=await post('/finance/operations-selection',{generation:seal.generation,revision:seal.revision,query:{filter:{...v.answer.query.filter,metric:'expenses'}}});
+   assert.deepEqual(pick.json().operationIds.map((id:string)=>sealed.labels.indexOf(id)+1).sort((a:number,b:number)=>a-b),labels);
+   assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM commerce.ai_cost_reservation WHERE request_id=$1',[grant.request])).rows[0].n,0);
+  }
   // The failed live structural request used a model-supplied object for period and amount.
   // Never rely on the model's serialization or silently accept normalized thresholds: every
   // source operand can be certified before provider dispatch (including direction and cents).

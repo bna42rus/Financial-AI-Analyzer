@@ -1,0 +1,43 @@
+{
+  "base": "9d6cbcca8e5436ee6b9bc8389bd13d3cb4d158da",
+  "new": {
+    "cashneuro-ops.py": "c30edcf8ba7fc7ed2a6c9c1314a7fdcf06e1b76bce3357dc8a012788737038de",
+    "cashneuro_ops/__init__.py": "a9f824ac868cb83ba8adf91b7c59c4bb27e1c2e60e86d57d950f6d9d21cd71eb",
+    "cashneuro_ops/backups.py": "f4839e9062c615b335b244bd18b5d98ddb081cd4475643e99948a05321f097c7",
+    "cashneuro_ops/capacity.py": "345bcb87029354cb23a780429c932a9acb32f1639e928ff5b0849c45c7dc1215",
+    "cashneuro_ops/cli.py": "cd2008836ed931ec3831ba5e3e01ececf9df503b97ddb7a7361158d64c959408",
+    "cashneuro_ops/common.py": "a6314e3585a98b6064798327b008aed2615b8c6f0a07954d0c6f0462cc35e0dc",
+    "cashneuro_ops/diagnostics.py": "d7c5e15ac887e0be443652285656e62838c587d67f403726fb1fc76de66d951c",
+    "cashneuro_ops/installation.py": "00cca6b85195ce9adfd91c9ef42b33ea8f6ce59d4dd7be0b09be2248ec760cae",
+    "cashneuro_ops/releases.py": "55c8ce977e00e38924d575e7dac022f571ad84da1fea4eccbdf959f19f772cec",
+    "cashneuro_ops/sizing.py": "5db7b90081b4d2a0023e8f7764966f1aa5c6b32b06aed253823577270555e0e3",
+    "diagnose-assistant-post-staging.py": "7aa41df12661f7ff4782386bddfe900ffec914f48d279cf32c85210253d67e2b",
+    "reconcile-assistant-reservation-staging.py": "19230fcc78620f702ab19332ec2694235e202f7730f555a5558045b9cd80d13c",
+    "source/apps/api/src/analyzer-cost.ts": "23b9175447183175ca8a791ef44684b5cd9bd7a77a9d32f925329a36b6be3fcf",
+    "source/apps/api/src/customer-ai-budget.ts": "1e937dd8b66a0bb30b405828171f2b440466c538f23e72a4c3e3b477217d27bb",
+    "source/package.json": "689cebb4b9a4b8339b438ab1ba96bf374c598a1d0235cc84fa00b3a08b4d7555",
+    "source/packages/analyzer/src/cost.ts": "fcd6ac1d85f80efeeae1c09f9650144202535411fdcfcfba6716db4c4a65157e",
+    "source/packages/finance-core/src/model.ts": "e9d3eee85a0083a8f89f26ec0e625d0cedc93c2166d54e36c1ef6b5e5d5cbbae",
+    "source/packages/finance-core/src/money.ts": "560eb2f7bfd9d665c17a9623e3125af4e5ea407553e27873af24f8e93926b559"
+  },
+  "old": {
+    "cashneuro-ops.py": "c30edcf8ba7fc7ed2a6c9c1314a7fdcf06e1b76bce3357dc8a012788737038de",
+    "cashneuro_ops/__init__.py": "a9f824ac868cb83ba8adf91b7c59c4bb27e1c2e60e86d57d950f6d9d21cd71eb",
+    "cashneuro_ops/backups.py": "6687bc5aeb554030b29176504cb4aa4ea6c400592e2b64a3785487c34ecc16e8",
+    "cashneuro_ops/capacity.py": "345bcb87029354cb23a780429c932a9acb32f1639e928ff5b0849c45c7dc1215",
+    "cashneuro_ops/cli.py": "06e8e999db49c3956174a7ba28451677869ae2a96f01db4e9542401ff51f0f19",
+    "cashneuro_ops/common.py": "a6314e3585a98b6064798327b008aed2615b8c6f0a07954d0c6f0462cc35e0dc",
+    "cashneuro_ops/diagnostics.py": "d7c5e15ac887e0be443652285656e62838c587d67f403726fb1fc76de66d951c",
+    "cashneuro_ops/installation.py": "00cca6b85195ce9adfd91c9ef42b33ea8f6ce59d4dd7be0b09be2248ec760cae",
+    "cashneuro_ops/releases.py": "55c8ce977e00e38924d575e7dac022f571ad84da1fea4eccbdf959f19f772cec",
+    "cashneuro_ops/sizing.py": "5db7b90081b4d2a0023e8f7764966f1aa5c6b32b06aed253823577270555e0e3",
+    "diagnose-assistant-post-staging.py": "7aa41df12661f7ff4782386bddfe900ffec914f48d279cf32c85210253d67e2b",
+    "reconcile-assistant-reservation-staging.py": "19230fcc78620f702ab19332ec2694235e202f7730f555a5558045b9cd80d13c",
+    "source/apps/api/src/analyzer-cost.ts": "23b9175447183175ca8a791ef44684b5cd9bd7a77a9d32f925329a36b6be3fcf",
+    "source/apps/api/src/customer-ai-budget.ts": "1e937dd8b66a0bb30b405828171f2b440466c538f23e72a4c3e3b477217d27bb",
+    "source/package.json": "689cebb4b9a4b8339b438ab1ba96bf374c598a1d0235cc84fa00b3a08b4d7555",
+    "source/packages/analyzer/src/cost.ts": "fcd6ac1d85f80efeeae1c09f9650144202535411fdcfcfba6716db4c4a65157e",
+    "source/packages/finance-core/src/model.ts": "e9d3eee85a0083a8f89f26ec0e625d0cedc93c2166d54e36c1ef6b5e5d5cbbae",
+    "source/packages/finance-core/src/money.ts": "560eb2f7bfd9d665c17a9623e3125af4e5ea407553e27873af24f8e93926b559"
+  }
+}

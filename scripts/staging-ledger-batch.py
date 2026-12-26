@@ -249,30 +249,44 @@ def confirmed_atoms(b,quote):
     except (ValueError,TypeError,KeyError,ArithmeticError):return None
 
 
-def failed_execution_route(doc,j,r,quote):
+def failed_execution_route(doc,j,r,quote,rejected=None):
     """Prove how the call actually completed, NOT whether its product interpretation was right.
     Accept only the independently stored final synthetic request, one confirmed primary weak
     understanding (or none), and checked arithmetic. This never changes the original verdict."""
+    def refuse(code):
+        if rejected is not None:rejected.append(code)
+        return None
     b=r.get('totals') or {}
-    if confirmed_atoms(b,quote) is None or r.get('status')!='FAIL' or not all(r.get(k) is True for k in ('datasetUnchanged','noProposal','freshReply')):return None
+    if confirmed_atoms(b,quote) is None or r.get('status')!='FAIL' or not all(r.get(k) is True for k in ('datasetUnchanged','noProposal','freshReply')):return refuse('FAIL_RECEIPT_OR_SCOPE_UNCONFIRMED')
     t=doc.get('task') or {};msg=doc.get('message') or {};ch=doc.get('chat') or {};body=t.get('body') or {};answer=msg.get('answer')
     if not (t.get('id')==j['request']==msg.get('id') and t.get('project')=='staging/diagnostic/'+j['run'] and t.get('state')=='completed' and
             re.fullmatch('[a-f0-9]{64}',t.get('grant') or '') and re.fullmatch('[a-f0-9]{64}',doc.get('receiptHash') or '') and
             ch.get('id')==body.get('chatId')==j['chat'] and ch.get('epoch')==body.get('chatEpoch')==j['chatEpoch'] and
             body.get('text')==msg.get('question')==r.get('question') and doc.get('taskCount')==doc.get('messageCount')==1 and
-            isinstance(answer,dict) and 'proposal' not in answer and msg.get('action') is None):return None
+            isinstance(answer,dict) and 'proposal' not in answer and msg.get('action') is None):return refuse('FAIL_CHAT_OWNER_SCOPE_OR_WRITE_UNCONFIRMED')
     receipt=doc.get('receipt') or {};timing=(receipt.get('result') or {}).get('timings') or {};com=doc.get('commercial') or {}
     calls=receipt.get('calls');traces=timing.get('calls');costs=com.get('cost');ds=com.get('dispatch');n=b['modelCalls']
+    # A refused *before-dispatch* semantic reviewer is timed by observed(). It is
+    # not a second transport or a payment. Accept exactly the shape reproduced
+    # through the ordinary staging API, never an unknown/reserved second call.
+    if isinstance(traces,list) and len(traces)==2 and n==1:
+        extra=traces[1];failed=(t.get('reply') or {}).get('result') or {}
+        if not (isinstance(extra,dict) and extra.get('phase')=='check_changes' and extra.get('reserved') is False
+                and extra.get('model')=='openai/gpt-oss-120b' and extra.get('contract')=='cashneuro-next-review/1'
+                and timing.get('reviewDecision')=='model_review' and timing.get('failureCode')=='SEMANTIC_REVIEW_FAILED'
+                and failed.get('status')=='failed' and failed.get('code')=='SEMANTIC_REVIEW_FAILED' and failed.get('replayed') is False
+                and (receipt.get('result') or {}).get('result')==failed):return refuse('FAIL_REVIEW_DISPATCH_NOT_EXCLUDED')
+        traces=traces[:1]
     if (timing.get('routeReason') or receipt.get('route') or not all(isinstance(xs,list) and len(xs)==n for xs in (calls,traces,costs))
-         or not isinstance(ds,list) or any(row.get('state')!='completed' for row in ds)):return None
-    if n==0:return 'server' if timing.get('route')=='server' and not ds else None
+         or not isinstance(ds,list) or any(row.get('state')!='completed' for row in ds)):return refuse('FAIL_TRANSPORT_COUNT_OR_RECOVERY_UNCONFIRMED')
+    if n==0:return 'server' if timing.get('route')=='server' and not ds else refuse('FAIL_LOCAL_ROUTE_UNCONFIRMED')
     trace=traces[0];call=calls[0];cost=costs[0];model='openai/gpt-oss-120b'
     if (timing.get('route')!='primary' or trace.get('phase')!='understand' or trace.get('model')!=model or trace.get('reserved') is not True
          or call.get('state')!='received' or call.get('phase')!='understand' or call.get('transport') or call.get('code') or 'value' not in call
          or cost.get('project')!=t['project'] or cost.get('step')!='assistant_0' or cost.get('model')!=model or cost.get('quoted')!=model
          or cost.get('state')!='settled' or cost.get('reserved')!=str(quote) or cost.get('spent')!=str(confirmed_atoms(b,quote))
          or cost.get('input')!=b.get('inputTokens') or cost.get('output')!=b.get('outputTokens')
-         or len(ds)!=1 or ds[0].get('step')!='assistant_0' or ds[0].get('usage')!='reported'):return None
+         or len(ds)!=1 or ds[0].get('step')!='assistant_0' or ds[0].get('usage')!='reported'):return refuse('FAIL_PRIMARY_COST_OR_TRANSPORT_UNCONFIRMED')
     return 'weak_one'
 
 
@@ -310,7 +324,7 @@ def run_collection(cases,one,prior,cap,quote,collect,pause=lambda:None,started=l
             if started(case['id']):rows.append({'case':case['id'],'status':'STOP_NO_RETRY','code':code,'totals':None,'elapsedMs':None})
             return rows,code
         rows.append(r);charge=confirmed_atoms(r.get('totals'),quote)
-        if charge is None or not collection_safe(r,quote):return rows,r.get('code') or 'RECEIPT_SCOPE_OR_ROUTE_GUARD'
+        if charge is None or not collection_safe(r,quote):return rows,r.get('routeProofBlocker') or r.get('code') or 'RECEIPT_SCOPE_OR_ROUTE_GUARD'
         # Release only the *verified* unused amount; unknown/held never becomes zero.
         spent+=charge
         if r['status']!='PASS' and not collect:return rows,'FIRST_FAILURE'
@@ -324,7 +338,7 @@ def batch_summary(ids,rows,reason):
             'checksEvaluated':sum(len(r.get('checks') or []) for r in rows),
             'checksPassed':sum(sum(1 for c in r.get('checks') or [] if c.get('ok') is True) for r in rows),
             'checksFailed':sum(sum(1 for c in r.get('checks') or [] if c.get('ok') is False) for r in rows),
-            'failures':[{'case':r['case'],'status':r.get('status'),'code':r.get('code'),'failedChecks':[c.get('check') for c in r.get('checks',[]) if not c.get('ok')]} for r in fail],
+            'failures':[{'case':r['case'],'status':r.get('status'),'code':r.get('code') or next(iter((r.get('diagnosis') or {}).get('codes') or []),None),'failedChecks':[c.get('check') for c in r.get('checks',[]) if not c.get('ok')]} for r in fail],
             'notRun':[i for i in ids if i not in done],'totals':totals(rows),'formalAcceptance':False}
 
 
@@ -352,7 +366,7 @@ def archived(m,j):
     require(p.stat().st_size<=10000000,'ARCHIVE_TOO_LARGE')
     raw=p.read_bytes()
     require(hashlib.sha256(raw).hexdigest()==j.get('archive'),'ARCHIVE_DIGEST_CHANGED')
-    v=json.loads(raw);require(v['sha']==LIVE and v['case']==j['case'] and v['plan']==j['plan'] and v['request']==j['request'] and
+    v=json.loads(raw);require(v['sha']==j['sha'] and v['case']==j['case'] and v['plan']==j['plan'] and v['request']==j['request'] and
         v['run']==j['run'] and v['result']==j['result'] and hashlib.sha256(v['snapshot'].encode()).hexdigest()==j['snapshot'],'ARCHIVE_IDENTITY_CHANGED')
     return json.loads(v['snapshot'])
 
@@ -431,22 +445,88 @@ def carry_single_failure(m,cost,settings,email,ids,quote,from_sha,owner_cap):
     require(n+quote<=owner_cap,'NEXT_FULL_RESERVE_EXCEEDS_CAP')
     return {'sha':from_sha,'case':ids[0],'requestId':j['request'],'runId':j['run'],'settledAtoms':str(n),'remainingAtoms':str(owner_cap-n)}
 
+# Earlier PASS is diagnostic evidence on its actual SHA, never a PASS of LIVE.
+COLLECTION_SOURCE='58f41623e87959d4637d82c518e84c459b199499'
+COLLECTION_RETEST={'november-cafe','savings-explicit-net-baseline'}
+def campaign_plan(sha,ids):
+    return hashlib.sha256(json.dumps([sha,CATALOG,ids],separators=(',',':')).encode()).hexdigest()
+
+def verified_history(m,cost,settings,email,cases,quote,from_sha,cap):
+    ids=[c['id'] for c in cases]
+    require(from_sha==COLLECTION_SOURCE and len(ids)==347 and len(set(ids))==347 and cap==10**10,'CAMPAIGN_SCOPE_CHANGED')
+    old=carry_single_failure(m,cost,settings,email,ids,quote,PREDECESSOR,cap)
+    pk=campaign_plan(from_sha,ids)
+    path=m.WORK/('batch-'+pk+'.json');m.safe(path,private=True);meta=json.loads(path.read_bytes())
+    require(meta=={'sha':from_sha,'ids':ids,'cap':str(cap),'carry':old,'quote':str(quote),'catalog':CATALOG,
+                   'collectAll':True,'retireCreated':True},'CAMPAIGN_ANCESTRY_CHANGED')
+    expected=cases[:175]
+    require({p.name for p in m.WORK.glob(from_sha+'-*.json')}=={from_sha+'-'+c['id']+'.json' for c in expected},'CAMPAIGN_CASE_SET_CHANGED')
+    users=m.sql(cost.account,"BEGIN READ ONLY; SELECT user_id FROM commerce.account_directory WHERE status='active' AND lower(email)=convert_from(decode('"+email.encode().hex()+"','hex'),'UTF8'); ROLLBACK;").splitlines()
+    require(len(users)==1 and bool(re.fullmatch('[A-Za-z0-9_-]{1,256}',users[0])),'CAMPAIGN_OWNER_CHANGED')
+    total=int(old['settledAtoms']);done=[];fails=[];samples=[];seen={old['requestId'],old['runId']}
+    for c in expected:
+        id=c['id'];p=m.WORK/(from_sha+'-'+id+'.json');m.safe(p,private=True);j=json.loads(p.read_bytes());r=j.get('result') or {}
+        require(j.get('sha')==from_sha and j.get('case')==r.get('case')==id and j.get('plan')==pk and j.get('quote')==str(quote)
+                and j.get('user')==users[0] and j.get('request')==r.get('requestId') and j.get('run')==r.get('runId') and r.get('fixture')==c['fixture']
+                and r.get('fixtureSha256')==c['sha'] and r.get('question')==c['expected']['text']
+                and all(v not in seen and str(uuid.UUID(v))==v for v in (j['request'],j['run'],j['chat'])) and len({j['request'],j['run'],j['chat']})==3,'CAMPAIGN_JOURNAL_CHANGED')
+        seen.update((j['request'],j['run'],j['chat']))
+        if j.get('archive'):
+            b,gone=archived_billing(m,cost,j);require(gone and j.get('retired') is True,'CAMPAIGN_PRIOR_RETIREMENT_UNCONFIRMED')
+            doc=archived(m,j)
+        else:
+            require(id=='savings-explicit-net-baseline' and not j.get('retired'),'CAMPAIGN_PRIOR_ARCHIVE_MISSING')
+            b=m.billing(cost,settings,email,j);doc=json.loads(snapshot(m,cost,j))
+        t=doc.get('task') or {};ch=doc.get('chat') or {};msg=doc.get('message') or {};body=t.get('body') or {}
+        require(t.get('id')==j['request']==msg.get('id') and t.get('project')=='staging/diagnostic/'+j['run'] and t.get('state')=='completed'
+                and ch.get('id')==body.get('chatId')==j['chat'] and ch.get('epoch')==body.get('chatEpoch')==j['chatEpoch']
+                and doc.get('taskCount')==doc.get('messageCount')==1 and body.get('text')==msg.get('question')==r['question']
+                and isinstance(msg.get('answer'),dict) and 'proposal' not in msg['answer'] and msg.get('action') is None
+                and b==r.get('totals') and all(r.get(k) is True for k in ('noProposal','datasetUnchanged','freshReply')),'CAMPAIGN_RECEIPT_SCOPE_CHANGED')
+        n=confirmed_atoms(b,quote);require(n is not None,'CAMPAIGN_BILLING_CHANGED')
+        if id in COLLECTION_RETEST:
+            reason=[]
+            if r.get('status')!='FAIL' or failed_execution_route(doc,j,r,quote,reason) is None:
+                printj({'priorCase':id,'blockedBy':next(iter(reason),'CAMPAIGN_FAILED_ROUTE_UNPROVED'),'paidCalls':0})
+                raise ValueError('CAMPAIGN_FAILED_ROUTE_UNPROVED')
+            fails.append(id)
+        else:
+            require(r.get('status')=='PASS' and r.get('ok') is True and r.get('checks') and all(x.get('ok') is True for x in r['checks'])
+                    and r.get('observedRoute')=='server' and n==0,'CAMPAIGN_PREVIOUS_PASS_CHANGED')
+            done.append(id)
+        total+=n;samples.append([id,j['request'],j['run'],j.get('archive'),doc['receiptHash'],n])
+    require(set(fails)==COLLECTION_RETEST and len(done)==173 and total==542804840,'CAMPAIGN_PRIOR_RESULT_OR_COST_CHANGED')
+    return {'sha':from_sha,'ancestor':old,'settledAtoms':str(total),'remainingAtoms':str(cap-total),'retest':fails,'historicalPassed':done,
+            'evidenceSha256':hashlib.sha256(json.dumps(samples,separators=(',',':')).encode()).hexdigest()}
+
+def historical_summary(summary,carry,cap):
+    earlier=Decimal(carry['settledAtoms'])/10**9;fresh=summary['totals']['finalConfiguredCostRub']
+    summary.update(priorSettledRub=str(earlier),combinedConfirmedRub=str(earlier+Decimal(fresh)) if fresh is not None else None,combinedOwnerCapRub=rub(cap))
+    if 'historicalPassed' in carry:
+        summary.update(historicalPassSha=carry['sha'],historicalPassed=len(carry['historicalPassed']),explicitRetests=carry['retest'],
+                       campaignScenarios=347,currentReleaseCases=347-len(carry['historicalPassed']))
+    return summary
+
 def execute():
     ap=argparse.ArgumentParser(description=__doc__);op=ap.add_mutually_exclusive_group(required=True)
-    op.add_argument('--run',metavar='PRESET_OR_CASE_IDS');op.add_argument('--report',metavar='PRESET_OR_CASE_IDS');op.add_argument('--list',action='store_true')
+    op.add_argument('--run',metavar='PRESET_OR_CASE_IDS');op.add_argument('--report',metavar='PRESET_OR_CASE_IDS');op.add_argument('--list',action='store_true');op.add_argument('--check-continuation',action='store_true',help='Read-only verification of the known earlier 175-case campaign before staging requests.')
     ap.add_argument('--max-rub');ap.add_argument('--confirm-run');ap.add_argument('--collect-all',action='store_true',
         help='Continue after verified product assertion failures, never after integrity/billing/route uncertainty.')
     ap.add_argument('--resume',action='store_true',help='Only unjournaled cases; use the same total cap, not a new allowance.')
     ap.add_argument('--retire-created-test-chats',action='store_true',help='Only newly issued temporary synthetic chats of this exact batch, after an archived complete result and known bill.')
     ap.add_argument('--retest-on-new-sha-from',metavar='PREVIOUS_SHA',help='Explicitly retest the first old FAIL, not other completed cases, after revalidating and charging its old receipt against the SAME total cap.')
+    ap.add_argument('--continue-campaign-from',metavar='PREVIOUS_SHA',help='Retest two proved faults and run 172 untested cases, charging both previous releases.')
     args=ap.parse_args()
+    require(not args.check_continuation or args.continue_campaign_from==COLLECTION_SOURCE and not any((args.collect_all,args.resume,args.confirm_run,args.retire_created_test_chats,args.retest_on_new_sha_from)),'CAMPAIGN_CHECK_FLAGS_INVALID')
+    require(not args.continue_campaign_from or INSTALLED and args.continue_campaign_from==COLLECTION_SOURCE and not args.retest_on_new_sha_from and
+            (args.check_continuation or args.run==REMAINING and args.collect_all and args.retire_created_test_chats),'CAMPAIGN_FLAGS_INVALID')
     require(not args.retest_on_new_sha_from or INSTALLED and args.collect_all and args.retire_created_test_chats and args.run==REMAINING,'CARRY_SCOPE_DENIED')
     require(not args.retire_created_test_chats or INSTALLED and args.collect_all and args.run==REMAINING,'RETIREMENT_SCOPE_DENIED')
     m=core();m.active(LIVE);os.umask(0o077)
     if args.list:
         require(not args.max_rub and not args.confirm_run and not args.resume and not args.collect_all,'READ_ONLY_FLAGS_REQUIRED')
         printj({'catalogSha256':CATALOG,'cases':node(ROOT,{'op':'list'}),'supplementalDiagnostics':[PROMPT_ID],'paidCalls':0});return 0
-    selector=args.run or args.report
+    selector=REMAINING if args.check_continuation else args.run or args.report
     require(not args.report or (not args.resume and not args.collect_all and not args.max_rub and not args.confirm_run),'READ_ONLY_FLAGS_REQUIRED')
     ids=choose(selector,node(ROOT,{'op':'list'}) if selector==REMAINING else None);cases=cases_for(selector,ids,ROOT,node)
     require([c['id'] for c in cases]==ids,'CATALOG_MISMATCH')
@@ -454,17 +534,29 @@ def execute():
     require(conf.stat().st_size<=65536,'INVALID_CONFIGURATION')
     settings=json.loads(conf.read_bytes());quote=m.rate_quote(settings)
     plan_key=hashlib.sha256(json.dumps([LIVE,CATALOG,ids],separators=(',',':')).encode()).hexdigest()
-    m.WORK.mkdir(mode=0o700,exist_ok=True);m.safe(m.WORK,True,True)
+    if not args.check_continuation:m.WORK.mkdir(mode=0o700,exist_ok=True)
+    m.safe(m.WORK,True,True)
     batch=m.WORK/('batch-'+plan_key+'.json');jp=lambda id:m.WORK/(LIVE+'-'+id+'.json')
     ops=m.load(ROOT/'scripts/staging-ssh-preflight.py');cost=m.load(ROOT/'scripts/diagnose-analyzer-cost-staging.py')
     a=ops.dataset_account('standard_ledger');email=a['email']
-    with os.fdopen(os.open(m.WORK/'lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600),'r+') as lock:
+    with os.fdopen(os.open(m.WORK/'lock',(os.O_RDONLY if args.check_continuation else os.O_RDWR|os.O_CREAT)|os.O_NOFOLLOW,0o600),'r' if args.check_continuation else 'r+') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         prior=[];pending_retire=[];existing=batch.exists();meta={}
         if existing:
             m.safe(batch,private=True);meta=json.loads(batch.read_bytes())
             require(meta.get('sha')==LIVE and meta.get('ids')==ids and meta.get('catalog')==CATALOG and meta.get('quote')==str(quote),'BATCH_IDENTITY_CHANGED')
         require(not (args.report or args.resume) or existing,'BATCH_NOT_FOUND')
+        full_ids=ids
+        campaign=None
+        if args.continue_campaign_from or args.report and (meta.get('carry') or {}).get('sha')==COLLECTION_SOURCE:
+            carry_cap=int(meta['cap']) if args.report else cap_atoms(args.max_rub,quote,len(ids),True)
+            campaign=verified_history(m,cost,settings,email,cases,quote,COLLECTION_SOURCE,carry_cap)
+            if existing:require(meta.get('carry')==campaign,'CARRY_ORIGINAL_RECEIPT_REQUIRED')
+            skip=set(campaign['historicalPassed']);cases=[c for c in cases if c['id'] not in skip];ids=[c['id'] for c in cases]
+            require(len(ids)==174 and not any(jp(id).exists() for id in skip),'CAMPAIGN_PRIOR_PASS_RESEND_DENIED')
+            if args.check_continuation:
+                printj({'status':'READY','readOnly':True,'paidCalls':0,'priorSHA':campaign['sha'],'historicalPass':len(skip),'retest':campaign['retest'],
+                        'neverRun':len(ids)-len(campaign['retest']),'toRun':len(ids),'priorSettledRub':rub(int(campaign['settledAtoms'])),'remainingCapRub':rub(int(campaign['remainingAtoms']))});return 0
         for id in ids:
             if not jp(id).exists():continue
             m.safe(jp(id),private=True);j=json.loads(jp(id).read_bytes())
@@ -486,13 +578,15 @@ def execute():
             for r in prior:printj(r)
             final=batch_summary(ids,prior,('PREVIOUS_INCOMPLETE_NO_RESEND' if len(prior)!=len(ids) else None))
             if pending_retire:final.update(batchStatus='STOP',stopReason='ARCHIVE_OR_RETIREMENT_PENDING',pendingRetirement=[j['case'] for j in pending_retire])
+            if meta.get('carry'):historical_summary(final,meta['carry'],int(meta['cap']))
             printj({**final,'status':'PREVIOUS_BATCH_NO_RESEND'});return 0 if final['batchStatus']=='PASS' else 1
         require(sys.stdin.isatty() and args.confirm_run==selector,'EXPLICIT_OPERATOR_APPROVAL_REQUIRED')
         cap=cap_atoms(args.max_rub,quote,len(ids),len(ids)>3 or args.collect_all)
         old_plan=hashlib.sha256(json.dumps([PREDECESSOR,CATALOG,ids],separators=(',',':')).encode()).hexdigest()
-        if LIVE!=PREDECESSOR and selector==REMAINING and (m.WORK/('batch-'+old_plan+'.json')).exists():
+        if LIVE not in (PREDECESSOR,COLLECTION_SOURCE) and selector==REMAINING and (m.WORK/('batch-'+campaign_plan(COLLECTION_SOURCE,full_ids)+'.json')).exists():require(campaign is not None,'EXPLICIT_CAMPAIGN_CONTINUATION_REQUIRED')
+        if campaign is None and LIVE!=PREDECESSOR and selector==REMAINING and (m.WORK/('batch-'+old_plan+'.json')).exists():
             require(args.retest_on_new_sha_from==PREDECESSOR,'EXPLICIT_CARRY_AND_RETEST_REQUIRED')
-        carry=carry_single_failure(m,cost,settings,email,ids,quote,args.retest_on_new_sha_from,cap) if args.retest_on_new_sha_from else None
+        carry=campaign or (carry_single_failure(m,cost,settings,email,ids,quote,args.retest_on_new_sha_from,cap) if args.retest_on_new_sha_from else None)
         if existing:require(meta.get('carry')==carry,'CARRY_ORIGINAL_RECEIPT_REQUIRED')
         if existing:require(meta.get('cap')==str(cap) and meta.get('collectAll',False)==args.collect_all and meta.get('retireCreated',False)==args.retire_created_test_chats,'RESUME_MUST_USE_ORIGINAL_TOTAL_CAP_AND_MODE')
         if any(not collection_safe(r,quote) for r in prior):
@@ -505,7 +599,7 @@ def execute():
             require(h.get('result') and settled.get('finalConfiguredCostRub') is not None and
                     Decimal(settled.get('heldRub','1'))==0,'PREVIOUS_DIAGNOSTIC_NEEDS_RECONCILIATION')
         available=cap-int(carry['settledAtoms']) if carry else cap
-        if carry:printj({'earlierCaseExplicitlyRetested':carry['case'],'priorSettledRub':rub(int(carry['settledAtoms'])),'newRunCeilingRub':rub(available),'combinedOwnerCapRub':rub(cap)})
+        if carry:printj({'earlierCaseExplicitlyRetested':carry.get('retest',carry.get('case')),'priorSettledRub':rub(int(carry['settledAtoms'])),'newRunCeilingRub':rub(available),'combinedOwnerCapRub':rub(cap)})
         printj({'kind':'diagnostic_only_NOT_ACCEPTANCE','sha':LIVE,'catalogSha256':CATALOG,'cases':ids,
           'ownerCapRub':rub(cap),'maximumConfiguredRub':rub(min(available,quote*len(ids))),'retireCreatedTestChats':args.retire_created_test_chats,'oneFullReserveRub':rub(quote),'collectFunctionalFailures':args.collect_all,'previouslyJournaled':len(prior),'maxCalls':len(ids),'maxPerCase':1,'stopAtFirstFailure':not args.collect_all})
         # Verify/rebind only an existing exact synthetic snapshot. Never seed.
@@ -537,7 +631,7 @@ def execute():
             seal=sealed();summary=sess.request('/finance/summary',{'compact':True});ctx=sess.request('/finance/analyzer-context',{'generation':summary['generation']})
             require(seal['generation']==summary['generation'] and seal['revision']==summary['revision'] and ctx.get('filter')=={},'WRONG_SCOPE')
             permit_dir=m.PERMITS;permit_dir.mkdir(mode=0o755,exist_ok=True);m.safe(permit_dir,True);os.chmod(permit_dir,0o755)
-            if not existing:m.write(batch,{'sha':LIVE,'ids':ids,'cap':str(cap),'carry':carry,'quote':str(quote),'catalog':CATALOG,'collectAll':args.collect_all,'retireCreated':args.retire_created_test_chats},exclusive=True)
+            if not existing:m.write(batch,{'sha':LIVE,'ids':full_ids,'cap':str(cap),'carry':carry,'quote':str(quote),'catalog':CATALOG,'collectAll':args.collect_all,'retireCreated':args.retire_created_test_chats},exclusive=True)
             if args.retire_created_test_chats:
                 require(shutil.disk_usage(m.WORK).free>=256*1024**2,'ARCHIVE_DISK_HEADROOM_REQUIRED')
                 for j0 in pending_retire:retire_archived(m,cost,sess,j0 if j0.get('archive') else save_evidence(m,cost,j0,jp),jp,seal,settings)
@@ -594,7 +688,9 @@ def execute():
                 finally:
                     if issued:permit.unlink(missing_ok=True)
                 if res['status']=='FAIL' and res.get('observedRoute')=='unclassified':
-                    try:res['verifiedExecutionRoute']=failed_execution_route(json.loads(snapshot(m,cost,j)),j,res,quote)
+                    try:
+                        rejected=[];res['verifiedExecutionRoute']=failed_execution_route(json.loads(snapshot(m,cost,j)),j,res,quote,rejected)
+                        if rejected:res['routeProofBlocker']=rejected[0]
                     except (KeyError,ValueError,TypeError,AttributeError):res['verifiedExecutionRoute']=None
                 j={**j,'result':res};m.write(jp(id),j);printj(res)
                 if args.retire_created_test_chats and collection_safe(res,quote):
@@ -606,9 +702,7 @@ def execute():
                 return res
             rows,reason=run_collection(cases,one,prior,available,quote,args.collect_all,pace,lambda id:jp(id).exists())
             final=batch_summary(ids,rows,reason)
-            if carry:
-                settled=final['totals']['finalConfiguredCostRub'];old=Decimal(carry['settledAtoms'])/10**9
-                final.update(priorSettledRub=str(old),combinedConfirmedRub=str(old+Decimal(settled)) if settled is not None else None,combinedOwnerCapRub=rub(cap))
+            if carry:historical_summary(final,carry,cap)
             m.write(m.WORK/('summary-'+plan_key+'.json'),final);printj(final)
             return 0 if final['batchStatus']=='PASS' else 1
         finally:

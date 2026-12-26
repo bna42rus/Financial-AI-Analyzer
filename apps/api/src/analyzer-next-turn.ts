@@ -1,4 +1,4 @@
-import {mentionedLedgerNames,ledgerContextSignal,proveCompleteLedger} from './analyzer-ledger-entities.ts';
+import {mentionedLedgerNames,ledgerContextSignal,proveCompleteLedger,proveSpecializedLedger} from './analyzer-ledger-entities.ts';
 import {gapText,hasPromptPolicy,normalizeDelta,readGap,resolveGap,type Gap} from './analyzer-prompt-policy.ts';
 import {compactUnderstandingProtocol,normalizeUnderstandingWire,weakRepairInstruction} from './analyzer-next-compact.ts';
 import type {WireIssue,WireNormalization} from './analyzer-next-compact.ts';
@@ -459,7 +459,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     (affirmed.length||priorLocal?.action==='read'||!freshCheckpoint.active&&!freshCheckpoint.history.length||!freshCheckpoint.pending&&/^(?:покажи|посчитай|выведи|расходы|доходы|траты)\s/iu.test(localText));
   const complete=preferComplete&&scoped?proveCompleteLedger(scoped,env,session.snapshot()):null;
   if(preferComplete&&!complete){await authorize();return ask('TASK_READ_SCOPE_CONFLICT','Не удалось подтвердить все условия запроса одновременно. Проверьте период, область и границы суммы; более широкую выборку не считал.');}
-  const local=complete&&scoped?scoped.intent:scoped&&!scoped.complete&&priorLocal?.action==='read'?undefined:priorLocal;
+  const specialized=scoped&&!scoped.complete&&!hasRoute?proveSpecializedLedger(scoped,env,session.snapshot()):null;
+  const authoritative=specialized&&isDeepStrictEqual(priorLocal,specialized.source)?specialized:null;
+  const local=complete&&scoped?scoped.intent:scoped&&!scoped.complete&&priorLocal?.action==='read'?authoritative?.intent:priorLocal;
   recordRoutingTime();
   if(localOnly!==null&&!local){
    await authorize();
@@ -471,9 +473,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   let model:AssistantModel|undefined;
   const weakModel=()=>model??=getModel();
   let selectedPreparation:{intent:Intent;compiled:CompiledTask}|undefined=
-   complete&&scoped?{intent:scoped.intent,compiled:complete}:composed?{intent:composed.intent,compiled:composed.compiled}:localProof?{intent:localProof.intent,compiled:localProof.compiled}:undefined;
+   complete&&scoped?{intent:scoped.intent,compiled:complete}:authoritative??(composed?{intent:composed.intent,compiled:composed.compiled}:localProof?{intent:localProof.intent,compiled:localProof.compiled}:undefined);
   let proof:ReturnType<typeof proveLocalTask>|undefined=state?localProof:undefined;
-  const serverProof=()=>{if(proof===undefined)proof=proveLocalTask(session.snapshot(),env);return proof?.proof??null;};
+  const serverProof=()=>{if(specialized)return specialized.proof;if(proof===undefined)proof=proveLocalTask(session.snapshot(),env);return proof?.proof??null;};
   const normalize=(raw:unknown)=>{
    if(!raw||typeof raw!=='object'||!Object.hasOwn(raw,'action'))return raw;
    const normalized=restoreBareUnderstanding(raw,session.snapshot(),env,serverProof());
