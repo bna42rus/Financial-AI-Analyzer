@@ -19,7 +19,7 @@ import time
 import uuid
 from decimal import Decimal
 
-SHA='88afab69271abe489514e708f3a9df12c2530cb6'
+SHA='133137790e020f55e5df289a790c4b489870e416'
 PACK='public-model-dialogues-v1'
 ROOT=Path('/srv/cashneuro/staging/backend-releases')/SHA
 OPS=Path('/usr/local/lib/cashneuro-staging-operations-v1')
@@ -480,6 +480,22 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
                 pause=ctl.root_request('paid pause '+run);require(pause['phase']=='paused' and (PERMITS/('paused-'+run)).is_file(),'OLD_GRANT_STILL_OPEN')
                 require(safe_cost(bill_rows(db,run),owners[ds],{r['id'] for r in draft['requests']})==j['result']['spentAtoms'],'FINAL_COST_CHANGED')
                 j['phase']='finished';atomic_json(meta,st);output_job(j)
+def free_gate(ctl):
+    # At most one explicit start for this invocation; never retry a blocked or
+    # interrupted gate, never accept an earlier SHA or a fresh empty checkpoint.
+    read=lambda:ctl.root_request('offline status '+SHA)
+    state=read();started=state.get('phase')=='missing'
+    if started:state=ctl.root_request('offline start '+SHA)
+    deadline=time.monotonic()+5400;previous=None;queued=time.monotonic()
+    while True:
+        require(state.get('sha')==SHA and type(state.get('paidCalls')) is int and state['paidCalls']==0,'FREE_GATE_IDENTITY_CHANGED')
+        phase=state.get('phase');require(phase in ('queued','missing','running','interrupted','blocked','passed'),'FREE_GATE_STATUS_UNKNOWN')
+        progress=(phase,state.get('completedBatches'),state.get('batches'))
+        if previous!=progress:show({'freeGate':state,'modelRequests':0});previous=progress
+        if phase in ('interrupted','blocked','passed'):return state
+        if phase=='missing' and (not started or time.monotonic()-queued>=90):return state
+        if time.monotonic()>=deadline:return state
+        time.sleep(10);state=read()
 def main():
     sys.dont_write_bytecode=True;os.umask(0o077)
     ap=argparse.ArgumentParser(description=__doc__);mode=ap.add_mutually_exclusive_group(required=True)
@@ -491,9 +507,7 @@ def main():
         cases=load_catalog(ROOT if ROOT.is_dir() else Path(__file__).resolve().parents[2]);show(summary(cases));return 0
     ctl,pf,db,settings=environment();cases=load_catalog(ROOT)
     if args.preflight or args.prepare_free:
-        v=summary(cases);v['offline']=ctl.root_request('offline status '+SHA);v['datasets']={}
-        if args.prepare_free and v['offline']['phase']=='missing':
-            v['offline']=ctl.root_request('offline start '+SHA)
+        v=summary(cases);v['offline']=free_gate(ctl) if args.prepare_free else ctl.root_request('offline status '+SHA);v['datasets']={}
         for ds in ('empty_workspace','standard_ledger','goal_history'):
             account=pf.dataset_account(ds);u=owner_for(db,account);used=int(sql(db,'SELECT count(*) FROM finance.analyzer_chat WHERE user_id='+as_text(u)))
             try:

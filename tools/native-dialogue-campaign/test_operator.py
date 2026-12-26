@@ -12,6 +12,19 @@ sp=importlib.util.spec_from_file_location('cn_dialogue',P);m=importlib.util.modu
 class Tests(unittest.TestCase):
  def setUp(self):
     self.catalog=m.load_catalog(P.resolve().parents[2])
+ def test_gate_starts_exact_missing_once_and_never_reruns_or_pays(self):
+    from unittest.mock import Mock,call
+    def st(p,**fields):return dict(sha=m.SHA,phase=p,paidCalls=0,**fields)
+    tool=Mock();tool.root_request.side_effect=[st('missing'),st('queued'),st('missing'),st('running',completedBatches=1,batches=7),st('passed',checks=2220)]
+    with patch.object(m.time,'sleep'),patch.object(m,'show'):self.assertEqual(m.free_gate(tool)['phase'],'passed')
+    self.assertEqual(tool.root_request.call_args_list.count(call('offline start '+m.SHA)),1)
+    for p in ['passed','blocked','interrupted']:
+        tool=Mock();tool.root_request.return_value=st(p)
+        with patch.object(m,'show'):self.assertEqual(m.free_gate(tool)['phase'],p)
+        tool.root_request.assert_called_once_with('offline status '+m.SHA)
+    for change in ({'sha':'f'*40},{'paidCalls':1}):
+        tool=Mock();tool.root_request.return_value={**st('passed'),**change}
+        with self.assertRaisesRegex(ValueError,'IDENTITY'):m.free_gate(tool)
  def test_pins_and_disjoint_model_candidates(self):
     s=m.summary(self.catalog,100*10**9);self.assertEqual((s['scenarios'],s['turns'],s['dialogues'],s['modelExpectedTurns']),(40,159,36,41))
     self.assertFalse(any(c['dataset']=='standard_ledger' and len(c['turns'])==1 for c in self.catalog))
