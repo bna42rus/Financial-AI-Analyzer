@@ -1,12 +1,12 @@
 import {foldSource} from './source-literals.ts';
-import {goalEvidence,goalRequestSignal,moneyFields,simpleGoalOpening} from './goal-context.ts';
+import {goalEvidence,goalRequestSignal,moneyFields,simpleGoalOpening,foreignGoalUnit} from './goal-context.ts';
 import type {GoalParameters} from './goal-context.ts';
 import {uncoveredSource,normalizedClause} from './condition-coverage.ts';
 
 const schedule=/^(?:(?:подскажи(?:те)?|посчитай(?:те)?|рассчитай(?:те)?)[,:]?\s+)?(?:сколько (?:мне |нам )?(?:(?:нужно|можно|надо|могу) )?(?:откладывать|откладывать в месяц|откладывать ежемесячно|отложить в месяц)|(?:какой|посчитай) ежемесячный взнос|(?:через сколько|когда) (?:я |мы )?(?:накоплю|накопим|достигну цели))$/u;
 export function goalConditions(question:string){
  const q=foldSource(question);
- if(q.length>1000||!goalRequestSignal(question))return null;
+ if(q.length>1000||foreignGoalUnit(q)||!goalRequestSignal(question))return null;
  const facts=goalEvidence(question),fields=new Set<string>();
  if(!facts.length)return null;for(const fact of facts){if(fields.has(fact.field))return null;fields.add(fact.field);}
  // Reject a numeric literal assigned to two different money roles.
@@ -15,7 +15,7 @@ export function goalConditions(question:string){
  const spans=facts.map(f=>({start:f.start,end:f.end}));
  const heading=/^(?:хочу|хотим|планирую|нужно) накопить на [^,;.!?]+(?=[,;.!?])/u.exec(q);
  const named=heading?simpleGoalOpening(heading[0])?.purpose:null;
- if(heading&&(!named||/(?:\\bUSD\\b|евро|доллар|рубл|процент|инфляц|кредит|валют|комисси|ежегодн|налог)/iu.test(named)))return null;
+ if(heading&&(!named||/(?:рубл|процент|инфляц|кредит|валют|комисси|ежегодн|налог)/iu.test(named)))return null;
  if(heading&&named)spans.push({start:0,end:heading[0].length});
  const fragments=uncoveredSource(q,spans);if(!fragments)return null;
  const rest=fragments.flatMap(v=>v.split(/[;.!?,]+/u)).map(normalizedClause).filter(Boolean);

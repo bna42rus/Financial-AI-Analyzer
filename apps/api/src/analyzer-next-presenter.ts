@@ -469,6 +469,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(code==='TASK_COMPOSITION_CONTEXT_CHANGED')return unavailable('С момента уточнения изменились данные, доступ, дата или фильтры. Для безопасного пересчёта начните новую задачу с актуальными условиями (например, «Новый расчёт: …»).',code,true);
  if(code==='TASK_COMPOSITION_CLARIFICATION_REQUIRED'||code==='TASK_COMPOSITION_CLARIFICATION_INVALID')
   return unavailable('Составной расчёт ожидает недостающие параметры указанного ранее раздела. Укажите их с единицами измерения. Для другой задачи начните с «Новый вопрос:». Сохранённые условия не изменены.',code,true);
+ if(code==='TASK_GOAL_RUBLES_REQUIRED')return unavailable('План накоплений считается в рублях. Какую сумму в рублях использовать вместо указанной иностранной валюты? Остальные условия не изменены.',code,true);
  if(code==='TASK_GOAL_FIELD_CONFLICT'||code==='TASK_GOAL_ROLE_EVIDENCE'||code==='TASK_GOAL_CLARIFICATION_REQUIRED'||code==='TASK_GOAL_SCOPE_UNRESOLVED')return unavailable('Не удалось однозначно связать число с вашей целью или условиями. Назовите параметр явно, например «уже накоплено …», «на жизнь … в месяц». Уже подтверждённые условия не изменены.',code,true);
  if(code==='TASK_LOAN_INTEREST_TREATMENT_REQUIRED')return unavailable(interestTreatmentMessage,code,true);
  if(code==='TASK_GOAL_BUDGET_SCOPE_REQUIRED')return unavailable('Для оценки всего бюджета снимите дополнительные фильтры по счетам, категориям и другим условиям. Исходная цель сохранена.',code,true);

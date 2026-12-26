@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {provedGoalOpening,goalConditions,independentlyBoundGoal} from '../src/next/goal-condition-proof.ts';
+import {mergeGoal,simpleGoalOpening} from '../src/next/goal-context.ts';
 import {uncoveredSource,stripRetainedFields} from '../src/next/condition-coverage.ts';
 import {durationSensitivity} from '../../../scripts/analyzer-duration-oracle.ts';
 const question='Хочу накопить 875321 рублей, на жизнь 51700 рублей, уже накоплено 152000 рублей, зарплата 97600 рублей, сколько можно откладывать?';
@@ -24,4 +25,14 @@ test('span coverage rejects crossed spans; retained fields may not collide with 
 test('duration wording equivalence requires bond price sensitivity, never the isolated word rates',()=>{
  assert.equal(durationSensitivity('Дюрация показывает, насколько цена облигации чувствительна к изменению рыночных процентных ставок.'),true);
  for(const text of ['Срок погашения и процентные ставки.','Цена облигации не зависит от изменения ставок.','При росте доходности цена растет. Цена облигации реагирует на изменение ставок.','Чувствительность купона к изменению ставок.'])assert.equal(durationSensitivity(text),false);
+});
+
+test('a currency in a free-form goal name cannot turn unconverted amounts into rubles',()=>{
+ for(const currency of ['USD','EUR','CHF','долларах','€']){
+  for(const start of ['Хочу накопить на','Коплю на']){
+   const name='дом в '+currency,q=start+' '+name+', цель 1000000, зарплата 100000, сколько откладывать?';
+   assert.equal(provedGoalOpening(q),null);assert.equal(independentlyBoundGoal(q,{purpose:name,edits:[]}),false);
+   assert.equal(simpleGoalOpening(start+' '+name),null);assert.throws(()=>mergeGoal({purpose:name,edits:[]},q),/TASK_GOAL_RUBLES_REQUIRED/);
+  }
+ }
 });

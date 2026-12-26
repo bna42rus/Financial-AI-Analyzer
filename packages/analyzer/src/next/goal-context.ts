@@ -31,8 +31,16 @@ export const goalParametersSchema=closed({purpose:{anyOf:[text,{type:'null'}]},e
 /** Closed, standalone request for a saving goal. Purpose is open vocabulary;
  * price, contribution and horizon must have distinct, literal grammatical roles.
  * Never use a price as a down payment or a term as a historical window. */
+// The goal calculator only operates in RUB. A free-form purpose must not
+// silently absorb a foreign currency qualifier and turn its numbers into RUB.
+const nonRubleCodes=new Set<string>(Intl.supportedValuesOf('currency').filter(x=>x!=='RUB'));
+export function foreignGoalUnit(q:string){
+ const folded=foldSource(q);
+ return /[$€£¥₴₿₺₾₹₩₸]|(?<!\p{L})(?:доллар\p{L}*|евро|юан\p{L}*|тенге|фунт\p{L}*|гривн\p{L}*|рупи\p{L}*|иен\p{L}*)(?!\p{L})/u.test(folded)||
+  [...folded.matchAll(/(?<![a-z])([a-z]{3})(?![a-z])/gu)].some(x=>nonRubleCodes.has(x[1]!.toUpperCase()));
+}
 export function simpleGoalOpening(question:string):GoalParameters|null{
- const q=question.trim().replace(/[.!?]+$/u,'').trimEnd();if(q.length>220)return null;
+ const q=question.trim().replace(/[.!?]+$/u,'').trimEnd();if(q.length>220||foreignGoalUnit(q))return null;
  const h=/^(?:(?:подскажите|подскажи),?\s+)?(?:как\s+(?:(?:мне|нам|лучше|можно)\s+){0,2}(?:накопить|собрать|отложить)|(?:хочу|хотим|планирую|нужно)\s+накопить)\s+на\s+(.+)$/iu.exec(q);
  if(!h)return null;let rest=h[1]!;const edits:GoalEdit[]=[];
  for(let i=0;i<2;i++){
@@ -183,7 +191,7 @@ function uniqueEvidence(question:string){
  return facts;
 }
 export function mergeGoal(params:GoalParameters,question:string,previous?:GoalDraft):GoalDraft{
- const q=foldSource(question);
+ const q=foldSource(question);if(foreignGoalUnit(q))throw new TypeError('TASK_GOAL_RUBLES_REQUIRED');
  if(previous&&params.purpose===null&&!params.edits.length){
   const patch=simpleAnswer(question,previous);if(patch){const next=structuredClone(previous);
    if(patch.field==='monthly'){if(next.monthlyPledge&&!equal('initialRubles',next.monthlyPledge.amountRubles,patch.value))throw new TypeError('TASK_GOAL_FIELD_CONFLICT');next.monthlyPledge={amountRubles:String(patch.value),quote:patch.quote};}
