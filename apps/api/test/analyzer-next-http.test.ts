@@ -5252,11 +5252,11 @@ async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,empty
     if(['alternative-free-numbered','alternative-free-unnumbered'].includes(c.acceptance.scenario)){
      const sections=payload.answer?.report?.sections;
      assert.equal(payload.result?.status,'completed');
-     assert.equal(wireBytes.length-wireBefore,2);assert.ok(wireBytes[wireBefore]!>0&&wireBytes[wireBefore]!<=98304);
+     assert.equal(wireBytes.length-wireBefore,0);assert.equal(calls+strongCalls-before,0);
      assert.equal(sections[0].calculation.endingMinor,'10000000');
      assert.equal(sections[1].calculation.metrics.find((m:any)=>m.metricId==='ending').value,'11268251');
      assert.deepEqual(sections[1].calculation.input.additions,[]);
-     t.diagnostic('ALTERNATIVE_WIRE '+JSON.stringify({case:c.name,requestBytes:wireBytes[wireBefore],reviewBytes:wireBytes[wireBefore+1],endingsMinor:['10000000','11268251'],simulated:true}));
+     t.diagnostic('ALTERNATIVE_WIRE '+JSON.stringify({case:c.name,requestBytes:0,reviewBytes:0,endingsMinor:['10000000','11268251'],simulated:true}));
     }
     const billing=(await pg.owner.query("SELECT step AS slot,state,quoted_model_version AS model,reported_model_version AS \"reportedModel\",settled_atoms::text AS spent,reported_input_tokens AS input,reported_output_tokens AS output,reserved_atoms::text AS reserved FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step",[b.id])).rows;
     const heldAtoms=billing.filter(r=>['reserved','unknown'].includes(r.state)).reduce((n,r)=>n+BigInt(r.reserved),0n).toString();

@@ -1,3 +1,4 @@
+import {provedSavedComparison} from '../../../packages/analyzer/src/next/saved-scenario-comparison.ts';
 import {independentlyBoundGoal,goalConditions} from '../../../packages/analyzer/src/next/goal-condition-proof.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {calculatorFieldLabel} from '../../../packages/analyzer/src/next/local-calculators.ts';
@@ -8,7 +9,7 @@ import type {Understanding} from '../../../packages/analyzer/src/next/workflow.t
 import type {CompiledTask,State} from '../../../packages/analyzer/src/next/tasks.ts';
 import {calculatorRublesMinor} from '../../../packages/analyzer/src/calculators.ts';
 export type ReviewRisk='dependent_graph'|'alternative_assignment'|'formula_semantics'|'scope_comparison'|'proposal_effect'|'source_terms'|'source_role_collision'|'referenced_scope'|'concept_explanation'|'compound_scope'|'grouping_vs_filter'|'exclusion_scope'|'compounding_vs_contribution'|'terminal_scope_conflict';
-type Decision={kind:'proved';rule:'source_goal_roles_v1'|'source_calculator_edits_v1'}|{kind:'review';reason:ReviewRisk}|{kind:'clarify';field:'reference'|'task'|'dependency'|'unit';quote:string|null};
+type Decision={kind:'proved';rule:'source_goal_roles_v1'|'source_calculator_edits_v1'|'saved_pair_metric_v1'|'fresh_operand_terms_v1'}|{kind:'review';reason:ReviewRisk}|{kind:'clarify';field:'reference'|'task'|'dependency'|'unit';quote:string|null};
 // The interpreter may choose the active calculator and segment named changes.
  // Check each unit-bearing literal with its registered parser, and independently
  // verify ALL unedited state fields against the active same-scope parent.
@@ -62,7 +63,18 @@ export function conditionRoute(q:string,s:State,r:Understanding,c:CompiledTask|n
  if(graphSignal&&i?.action==='report'&&(i.parameters.steps.some(st=>st.after.length||st.bindings.length)||i.parameters.revision))return review('dependent_graph');
  if(graphSignal&&i?.action==='report'&&i.parameters.steps.length>1)return review('alternative_assignment');
  if(i?.action==='calculate'&&i.parameters.calculator==='financial_expression'&&/(?:формул|процент|дол[яию]|округл|раздели|умнож|вычти|[+*/×÷−=%]|минус|плюс|разниц)/u.test(text))return review('formula_semantics');
- if(i?.action==='compare'||i?.action==='read'&&(i.parameters.groupFilter||i.parameters.rowSelection||i.parameters.comparison&&i.parameters.comparison!=='none'))return review('scope_comparison');
+ if(i?.action==='compare'){
+  if(provedSavedComparison(q,s,i,t))return {kind:'proved',rule:'saved_pair_metric_v1'};
+  const ids=i.parameters.scenarios;
+  if(ids.length>1&&new Set(ids).size===ids.length&&s.history.some(x=>x.kind==='read'&&ids.includes(x.handle))&&/(?:категори|счет|расход|доход|период|эти|предыдущ)/u.test(text))return review('scope_comparison');
+  // A results-only comparison of references to a single saved report and its
+  // children can require a semantic scope decision; numbers alone are not risk.
+  if(ids.length>=2&&new Set(ids).size===ids.length&&p?.status==='ready'&&
+   ids.every(h=>/^(t[1-9]\d*)_v[1-9]\d*$/u.test(h)&&s.history.some(a=>a.handle===h.split('_')[0]&&a.kind==='composed_report'))&&
+   /(?:вариант|сценари|результат)/u.test(text))return review('referenced_scope');
+  return {kind:'clarify',field:'reference',quote:null};
+ }
+ if(i?.action==='read'&&(i.parameters.groupFilter||i.parameters.rowSelection||i.parameters.comparison&&i.parameters.comparison!=='none'))return review('scope_comparison');
  if(i?.action==='propose'&&/(?:добав|измен|исправ|переимен|объедин|постав|назнач|установ|убер|исключ|комментар|созда|предлож|замени)/u.test(text))return review('proposal_effect');
  if((i?.action==='source'||i?.action==='contract')&&/(?:ставк|услови|тариф|договор|курс|инфляц|источник|рыночн|ипотек|облигаци)/u.test(text))return review('source_terms');
  if(i?.action==='goal'&&/(?:ипотек|первоначальн|цен[ау] (?:квартиры|покупки)|до налогов)/u.test(text))return review('source_role_collision');

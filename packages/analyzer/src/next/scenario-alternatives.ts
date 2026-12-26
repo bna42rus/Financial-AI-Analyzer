@@ -94,6 +94,11 @@ export function scenarioRequest(question:string):ScenarioRequest|null{
  if(rev)return {kind:'revise',index:rev[1]?Number(rev[1])-1:null,body:q.length<=1000?rev[2]! :''};
  const select=/^(?:выбери(?:те)?|возьми(?:те)?|покажи(?:те)?|пересчитай(?:те)?)\s+(?:(?:(?:вариант|сценарий)\s+(\d+))|(?:(первый|второй|третий|четвертый|пятый|шестой)\s+(?:вариант|сценарий)))(?: отдельно)?(?:\s*:\s*(.+))?$/u.exec(q);
  if(select)return {kind:'select',index:q.length<=1000?ordinal(select[1]??select[2]!)-1:-1,body:select[3]??''};
+ // Price, liquidity, goal horizon etc. already have independent comparable
+ // descriptors. Reuse those descriptors rather than guessing a common unit
+ // or mapping a word like "лучше" to an unrelated higher number.
+ const rankedPair=/^(?:сравни(?:те)?|сопоставь(?:те)?) (?:эти |оба |два предыдущих |последние два )(?:варианта|сценария|варианты|сценарии) (по [^.!?;,]+?)(?:[.!?;,] ?(?:какая разница|сколько составляет разница|покажи разницу)| и (?:на сколько|покажи разницу))$/u.exec(q);
+ if(rankedPair)return {kind:'rank',criterion:scenarioCriteriaFromPhrase(rankedPair[1]!)};
  const ranking=/^сравни(?:те)? (?:эти |сохраненные )?(?:варианты|сценарии) (по [^:]+)$/u.exec(q);
  if(ranking)return {kind:'rank',criterion:scenarioCriteriaFromPhrase(ranking[1]!)};
  const recent=/^сравни(?:те)? (?:последние (два|три|четыре|пять|[2-5])|(два|три|четыре|пять|[2-5]) последних) (?:расчета|расчетов|сценария|сценариев)(?: (по [^:]+)| без выбора победителя)?$/u.exec(q);
@@ -202,7 +207,7 @@ export function scenarioPlan(state:State,question:string):ScenarioPlan|null{
  if(req.kind==='rank'){
   if(!active||!req.criterion||state.failedComposition?.graph.alternatives)return conflict;
   const inputs=savedScenarioInputs(active);
-  if(!inputs||inputs.length<2||inputs.length>5)return conflict;
+  if(!inputs||inputs.length<2||inputs.length>5||/(?:оба|два предыдущих|последние два) (?:варианта|сценария)/iu.test(question)&&inputs.length!==2)return conflict;
   const intent:Intent={version:intentVersion,action:'report',binding:{mode:'new'},presentation,parameters:{steps:inputs.map((input,i)=>({key:'v'+(i+1),after:[],bindings:[],intent:calculateIntent(input,[],active.handle+'_v'+(i+1))}))}};
   return {kind:'group',inputs,intent,parent:active.handle,edited:[],revision:false,criterion:req.criterion};
  }

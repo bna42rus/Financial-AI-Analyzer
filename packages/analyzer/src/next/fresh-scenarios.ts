@@ -1,3 +1,4 @@
+import {fundingOperand} from './funding-operand.ts';
 /** Explicit independent alternatives, including a new empty chat. The
  * header, common conditions and numbered spans are separately checked.
  * A semicolon within a field is not a new variant. No generated source spans. */
@@ -148,12 +149,15 @@ function localUnlabelledParts(state:State,question:string):FreshScenarioRequest|
 export function localFreshChild(state:State,body:string):Extract<SimpleIntent,{action:'calculate'}>|null{
  // No inherited state, financial operations or goals are available here.
  const isolated:State={...state,history:[],active:null,pending:null,running:null,failure:null};
- const child=localLoanIntent(body,isolated)??localCalculatorIntent(body,isolated);
+ const child=fundingOperand(body)?.intent??localLoanIntent(body,isolated)??localCalculatorIntent(body,isolated);
  return child?.action==='calculate'&&child.binding.mode==='new'?child:null;
+}
+export function consistentFreshReferences(parts:FreshScenarioRequest['parts']){
+ const facts=parts.map(p=>fundingOperand(p.body));return facts.every((f,i)=>!f?.repeated||i>0&&f.initial!==null&&facts[i-1]?.initial===f.initial);
 }
 export function localFreshScenarioIntent(state:State,question:string):Intent|null{
  const req=freshScenarioRequest(question)??localUnlabelledParts(state,question);
- if(!req||state.pending||state.running)return null;
+ if(!req||state.pending||state.running||!consistentFreshReferences(req.parts))return null;
  const children=req.parts.map(p=>localFreshChild(state,p.body));
  if(children.some(c=>!c))return null;
  return {version:intentVersion,action:'report',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},

@@ -1,3 +1,4 @@
+import {fundingOperand} from './funding-operand.ts';
 import {explicitBankRole} from './read-filters.ts';
 import {compileGroupFilter} from '../group-filter.ts';
 import {localSavingsReviewPlan,validateSavingsReviewResult,validateSavingsPlanSnapshot,freshSavingsFollowup,freshSavingsPlanSection,freshSavingsGraphClauses,freshSavingsReviewSteps,savingsReviewSourceSteps,resolveFreshSavingsReviewSource,selectedSavingsProjection} from './savings-followup.ts';
@@ -14,7 +15,7 @@ import {explicitCapitalFields} from './composition-fact-registry.ts';
 import {sameScalar} from './clarification-scalars.ts';
 import {resolveContextEdits,matchesContextEdits} from './local-calculators.ts';
 import {scenarioRequest,scenarioPlan,scenarioSections,scenarioKey,scenarioVariant,independentScenario,savedScenarioInputs} from './scenario-alternatives.ts';
-import {freshScenarioSignal,freshScenarioCandidate,localFreshChild,freshChildParameters} from './fresh-scenarios.ts';
+import {consistentFreshReferences,freshScenarioSignal,freshScenarioCandidate,localFreshChild,freshChildParameters} from './fresh-scenarios.ts';
 import type {ScenarioCriterionSelection} from './fresh-scenarios.ts';
 import {compatibleSwitchRequest,compatibleSwitchPlan,validatesCompatibleSwitch} from './compatible-calculation.ts';
 import {preservesScalarContext} from './scalar-context.ts';
@@ -1076,7 +1077,7 @@ export function prepareTask(state:State,env:Environment,raw:unknown):Preparation
 function prepareFreshScenarios(state:State,env:Environment,intent:Intent):Preparation{
  const request=intent.action==='report'?freshScenarioCandidate(env.question,intent.parameters.steps):null;
  const reject=(code='TASK_SCENARIO_ALTERNATIVE_CONFLICT'):Preparation=>({status:'unsupported',state:clone(state),code});
- if(!request||state.pending||state.running||intent.action!=='report'||intent.binding.mode!=='new'||intent.parameters.revision||
+ if(!request||!consistentFreshReferences(request.parts)||state.pending||state.running||intent.action!=='report'||intent.binding.mode!=='new'||intent.parameters.revision||
     intent.presentation.format!=='auto'||intent.presentation.detail!=='normal'||intent.parameters.steps.length!==request.parts.length)return reject();
  const sections:CompositionDraftSection[]=[];
  for(const [i,step] of intent.parameters.steps.entries()){
@@ -1085,6 +1086,18 @@ function prepareFreshScenarios(state:State,env:Environment,intent:Intent):Prepar
      child.binding.mode!=='new'||child.presentation.format!=='auto'||child.presentation.detail!=='normal')return reject();
   const parameters=freshChildParameters(child,part.body,request.common);
   if(!parameters)return reject();
+  const grounded=fundingOperand(part.body);
+  if(grounded){
+   if(grounded.kind!==parameters.calculator)return reject();
+   if(grounded.edits.some(f=>!parameters.edits.some(e=>e.op==='set'&&e.field===f.field&&sameScalar(f.field,f.value,e.value))))return reject();
+   // An omitted term cannot be imported from a neighbour or represented by
+   // quoting the entire clause. Common terms are admitted only by freshCommonEdits.
+   for(const e of parameters.edits){
+    if(e.op!=='set'||e.quote===request.common)continue;
+    if(e.field==='capitalization'&&!/капитализац|причисл|присоедин|прибавл|добавл/iu.test(e.quote))return reject();
+    if((e.field==='additions'||e.field==='monthlyAdditionRubles')&&!/взнос|пополня|пополнен/iu.test(e.quote))return reject();
+   }
+  }
   // A fully parsed local clause is independently authoritative. A model
   // cannot substitute a role or omit an explicit value from that clause.
   const local=localFreshChild(state,part.body);

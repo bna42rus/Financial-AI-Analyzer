@@ -1,5 +1,5 @@
 import {goalConditions} from '../../../packages/analyzer/src/next/goal-condition-proof.ts';
-import {hasFreshScenarios,projectFreshScenarios} from './analyzer-next-scenario-projection.ts';
+import {hasFreshScenarios,projectOperandSlots,projectFreshScenarios} from './analyzer-next-scenario-projection.ts';
 import {composePrompt,promptRoute} from './analyzer-prompt-policy.ts';
 import type {LedgerFact} from './analyzer-ledger-entities.ts';
 import {compactUnderstandingCall} from './analyzer-next-compact.ts';
@@ -317,6 +317,8 @@ export function weakUnderstandingCall(input:ProviderInput,stored:CallReceipt|und
   const canonical=nextUnderstandingCall(input),projected=projectFreshScenarios(canonical,input);
   if(projected!==canonical){
    const current=composePrompt(compact?compactUnderstandingCall(projected):projected,input,locked,resume,candidates);
+   const slots=projectOperandSlots(projected,input);
+   if(slots!==projected&&(!stored||nextCallFingerprint(slots)===stored.fingerprint))return slots;
    if(!stored||nextCallFingerprint(current)===stored.fingerprint)return current;
   }
  }

@@ -1,3 +1,6 @@
+import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
+import {fundingOperand} from '../../../packages/analyzer/src/next/funding-operand.ts';
+import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 /** Version 2 of the provider affordance for fresh independent alternatives.
  * Never a calculator, a grammar for the original question, or execution authority.
  * Keep every executable argument type and every non-calculation alternative. */
@@ -87,10 +90,77 @@ export function projectFreshScenarios(base:CompletionInput,input:ProviderInput):
  return {...base,schema,input:{...base.input as object,scenarioProjection:{version:marker,mode:closed?'identified':'catalog',parts:bindings.filter(b=>b.kind).map(b=>({key:b.key,sourceQuote:b.quote,calculator:b.kind,...(b.proof?{proven:true}:{} )}))}},
   prompt:prompt+'\nВыбирай calculator по цели каждого варианта. В каталоге: calculator = назначение: допустимые поля edits. Типы значений объединены в схеме; поле разрешено только для его calculator. Денежные суммы в рублях и годовые проценты — строки; месяцы — целые числа. Для шага с proven=true верни intent={"provenStep":"vN"}: его условия уже разобраны сервером; не разбирай их повторно. При заданном calculator без proven заполни только явно названные условия. Для варианта без подтверждённого типа доступны все перечисленные семейства. Не теряй условия/отрицания или зависимость; если её нельзя выразить в этом режиме независимых альтернатив — уточни.\n'+catalog};
 }
+const operandProtocol='cashneuro-fresh-operand-slots/1';
+function operandSpecs(question:string,offered:string[]){
+ const parts=stableParts(question);
+ if(!parts)return null;
+ return parts.map((p,i)=>{
+  const prior=bind([p],offered)[0]!;
+  const funding=fundingOperand(p.body);const calculator=prior.kind??funding?.kind??null;
+  const proof=prior.proof??funding?.intent??null;
+  return {key:'v'+(i+1),quote:p.quote,body:p.body,calculator,proof,locked:funding?.edits??[],repeated:funding?.repeated??false,initial:funding?.initial??null};
+ });
+}
+/** New bounded wire: the server owns graph layout, criterion, IDs, dependency
+ * boundaries, target of every slot and normalized source facts. Older receipt
+ * fingerprints retain their original contract. The model never builds a graph. */
+export function projectOperandSlots(base:CompletionInput,input:ProviderInput):CompletionInput{
+ const parts=stableParts(input.question),v2=(base.input as any)?.scenarioProjection;
+ if(!parts||v2?.version!==marker)return base;
+ const opt=(base.schema as S).anyOf?.find(e=>e.properties?.relevance?.enum?.includes('financial'));
+ const report=opt?.properties?.intent,step=(report?.anyOf??[report]).find(s=>s&&act(s)==='report')?.properties?.parameters?.properties?.steps?.items;
+ const cs=step?.properties?.intent?.anyOf?.filter(x=>act(x)==='calculate')??[];
+ const params=cs.flatMap(x=>x.properties?.parameters?.anyOf??[]);
+ const offered=[...new Set(params.flatMap(p=>p.properties?.calculator?.enum??[]))];if(!offered.length)return base;
+ const specs=operandSpecs(input.question,offered);if(!specs)return base;
+ const anyUnbound=specs.some(x=>!x.calculator),needed=new Set(specs.flatMap(x=>x.calculator?[x.calculator]:[]));
+ const legal=offered.filter(k=>anyUnbound||needed.has(k));
+ const parameter=grouped(params.flatMap(p=>{const c=p.properties?.calculator?.enum?.filter(k=>legal.includes(k));if(!c?.length)return [];const v=structuredClone(p);v.properties!.calculator!.enum=c;return [v];}));
+ if(!parameter.length)return base;
+ const obj=(properties:Record<string,unknown>)=>({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
+ const known=specs.filter(p=>p.proof).map(p=>p.key),unknown=specs.filter(p=>!p.proof).map(p=>p.key);
+ const operands={type:'array',minItems:specs.length,maxItems:specs.length,items:{anyOf:[
+  ...(known.length?[obj({key:en(known),mode:en(['use_source'])})]:[]),
+  ...(unknown.length?[obj({key:en(unknown),mode:en(['fill']),parameters:{anyOf:parameter}})]:[])]}};
+ const refuse=(base.schema as S).anyOf?.filter(b=>b.properties?.relevance?.enum?.some(v=>['ambiguous','unrelated','clarify'].includes(v)))??[];
+ const properties={relevance:en(['financial']),intent:obj({action:en(['compare_variants']),operands})};
+ const head=freshScenarioRequest(input.question)??unlabelledScenarioFrame(input.question);
+ const roles=Object.fromEntries(legal.map(k=>[k,names(k)[0]??k]));
+ return {...base,schema:{anyOf:[obj(properties),...refuse]},input:{version:input.version,question:input.question,date:input.date,context:{active:null,pending:null,tasks:[]},
+    operandContract:{version:operandProtocol,criterion:head?.criterion??null,common:head?.common??null,offered:legal,roles,
+     operands:specs.map(({key,body,calculator,locked,proof})=>({key,source:body,calculator,locked,mode:proof?'use_source':'fill'}))}},
+  prompt:'Разбери независимые финансовые варианты. Весь исходный вопрос передан как данные. Сервер сопоставил фрагменты, заголовок, порядок и критерий. Для финансового запроса верни ровно {"relevance":"financial","intent":{"action":"compare_variants","operands":[...]}}. В operands строго один объект на каждый key в исходном порядке. Для use_source верни только key и mode:"use_source". Для fill верни key, mode:"fill" и parameters:{calculator,edits}. Если calculator задан, не меняй его, иначе выбери из offered по смыслу. edits содержит ТОЛЬКО явно заданные, ещё не зафиксированные поля этого варианта; quote для каждого поля — короткая дословная цитата из его source. Не повторяй locked. Не переносить ставку, капитализацию, взносы или срок из другого варианта: одинаковая сумма не означает одинаковые условия. Не добавляй action внутрь шага, intent внутрь parameters, граф, связи, вычисления или значения по умолчанию. Если нужно угадывать вид инструмента, исходный параметр либо границу варианта, используй допустимое уточнение вместо догадки.'};
+}
+function bindOperandSlots(raw:any,call:CompletionInput,question:string){
+ const projection=(call.input as any).operandContract;
+ if(raw?.relevance!=='financial')return raw;
+ assertClosedSchema(raw,call.schema as any);
+ const specs=operandSpecs(question,projection.offered);
+ if(!specs||specs.length!==raw.intent.operands.length)throw new PreparationError('TASK_COMPOSITION_SCOPE_UNRESOLVED');
+ const fail=()=>{throw new PreparationError('TASK_COMPOSITION_SCOPE_UNRESOLVED');};
+ const steps=raw.intent.operands.map((v:any,n:number)=>{
+  const s=specs[n]!;if(v.key!==s.key||s.repeated&&(!n||s.initial===null||s.initial!==specs[n-1]!.initial))return fail();
+  let child:unknown=s.proof;
+  if(child){if(v.mode!=='use_source')return fail();}
+  else{
+   const p=v.parameters;if(v.mode!=='fill'||!p||s.calculator&&p.calculator!==s.calculator)return fail();
+   const edits=p.edits;if(!Array.isArray(edits)||new Set(edits.map(e=>e.field)).size!==edits.length)return fail();
+   for(const e of edits){if(e.op!=='set'||!e.quote?.trim()||!s.body.includes(e.quote)||s.locked.some(x=>x.field===e.field))return fail();
+    // Defaults belong to the formula, not the model. A rate is not
+    // evidence of compounding; a principal is not evidence of additions.
+    if(e.field==='capitalization'&&!/капитализац|причисл|присоедин|прибавл|добавл/iu.test(e.quote))return fail();
+    if((e.field==='additions'||e.field==='monthlyAdditionRubles')&&!/взнос|пополня|пополнен/iu.test(e.quote))return fail();}
+   child={version:intentVersion,action:'calculate',binding:{mode:'new'},parameters:{calculator:p.calculator,edits:[...s.locked,...edits]},presentation:{format:'auto',detail:'normal'}};
+  }
+  return {key:s.key,sourceQuote:s.quote,after:[],bindings:[],intent:child};
+ });
+ return {relevance:'financial',intent:{version:intentVersion,action:'report',binding:{mode:'new'},parameters:{steps},presentation:{format:'auto',detail:'normal'}}};
+}
 /** Resolve references only against the exact question, never against model-
  * supplied labels or positions alone. The unchanged canonical parser, source
  * compiler, per-family bounds and full independent review still run next. */
 export function bindFreshScenarioReply(raw:any,call:CompletionInput,question:string){
+ if((call.input as any)?.operandContract?.version===operandProtocol)return bindOperandSlots(raw,call,question);
  const p=(call.input as any)?.scenarioProjection;if(p?.version!==marker||raw?.relevance!=='financial')return raw;
  const frame=raw.intent,steps=frame?.parameters?.steps??frame?.steps;
  if(!Array.isArray(steps)||frame.action!=='report')return raw;

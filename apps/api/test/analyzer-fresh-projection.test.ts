@@ -16,14 +16,14 @@ test('all offered calculators and their typed values remain reachable without a 
  const i=input(),previous=nextUnderstandingCall(i),check=(compact:boolean)=>weakUnderstandingCall(i,undefined,compact);
  const all=new Set(calculator(previous.schema));assert.equal(all.size,50);
  for(const compact of [false,true]){
-  const c=check(compact);assert.deepEqual(new Set(calculator(c.schema)),all);assert.equal(info(c).mode,'catalog');
-  for(const name of all)assert.match(c.prompt,new RegExp(name+' = .{2,}:'));
+  const c=check(compact);assert.equal((c.input as any).operandContract.operands.length,2);assert.equal((c.input as any).operandContract.operands.every((o:any)=>o.mode==='use_source'),true);
+  assert.deepEqual(new Set(calculator(projectFreshScenarios(previous,i).schema)),all);
   const bound={modelVersion:'openai/gpt-oss-120b',outputTokens:2400};
   assert.ok(Buffer.byteLength(assistantWireBody(c,bound,'cashneuro-intent-prototype/1'))<65536);
   const old=compact?'2b29e6648702f4c76b2d1cf2251126c6286aff4a4beb3fd706d13bb4d3a4a5cf':'6cec290303675b7199ba9771d25a4d12433fe1fb4232de5539e6134c8fa559a6';
   for(const fingerprint of [old,nextCallFingerprint(c)])assert.equal(nextCallFingerprint(weakUnderstandingCall(i,{phase:'understand',fingerprint} as any,compact)),fingerprint);
  }
- assert.deepEqual(new Set(calculator(strongPilotUnderstanding(i).schema)),all);
+ assert.equal((strongPilotUnderstanding(i).input as any).operandContract.operands.length,2);
  const old='a8ad82d53a2d6a722f48c12895cb7154f6f013e569a126e714950486c86e20f0';
  assert.equal(nextCallFingerprint(strongPilotUnderstanding(i,{phase:'understand',fingerprint:old} as any)),old);
 });

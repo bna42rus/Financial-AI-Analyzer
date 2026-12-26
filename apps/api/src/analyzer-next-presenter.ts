@@ -331,7 +331,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     'Вклад '+(i+1)+(prepared.differentTerms?' · '+calculation.input.months+' мес.':''),calculation:structuredClone(calculation)}));
    const delta=out.valuesMinor.reduce((n,v)=>BigInt(v)>n?BigInt(v):n,BigInt(out.valuesMinor[0]!))-
     out.valuesMinor.reduce((n,v)=>BigInt(v)<n?BigInt(v):n,BigInt(out.valuesMinor[0]!));
-   return {registryVersion,mode:'ai',text,report:{version:'cashneuro-report/1',sections,facts:sections.flatMap(sectionFacts),
+   return {registryVersion,mode:'ai',text:text+' Разница: '+factDisplay(delta.toString(),'money')+'.',report:{version:'cashneuro-report/1',sections,facts:sections.flatMap(sectionFacts),
     narrative:[{kind:'conclusion',text:'Разница между максимальным и минимальным результатом — '+factDisplay(delta.toString(),'money')+'.'}]}};
   }
   if(out.kind==='calculation_comparison'){
@@ -371,7 +371,9 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
    return {registryVersion,mode:'ai',text,report:{version:'cashneuro-report/1',facts:[...facts,derived],narrative:[],
     sections:[...sections,{index:3,label,derived,derivation:{operation,left,right}}]}};
   }
-  return {registryVersion,mode:'ai',text,report:{version:'cashneuro-report/1',facts:[],narrative:[],sections}};
+  const values=out.kind==='loan_comparison'?out.valuesMinor.map(BigInt):[];
+  const spread=values.length>=2?values.reduce((a,b)=>a>b?a:b)-values.reduce((a,b)=>a<b?a:b):null;
+  return {registryVersion,mode:'ai',text:spread===null?text:text+' Разница: '+factDisplay(spread.toString(),'money')+'.',report:{version:'cashneuro-report/1',facts:[],narrative:[],sections}};
  }
  if(result.status==='waiting'&&result.preparation.status==='waiting'){
   const {composition,missing,code,goalMessage}=result.preparation;

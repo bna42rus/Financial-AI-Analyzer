@@ -1,4 +1,4 @@
-import {hasFreshScenarios,projectFreshScenarios} from './analyzer-next-scenario-projection.ts';
+import {hasFreshScenarios,projectOperandSlots,projectFreshScenarios} from './analyzer-next-scenario-projection.ts';
 /** DeepSeek interpretation profile for isolated synthetic Staging. */
 import {setTimeout as delay} from 'node:timers/promises';
 import {object} from '../../../packages/finance-core/src/model.ts';
@@ -24,6 +24,8 @@ export function unprojectedStrongPilotUnderstanding(input:ProviderInput,stored?:
 export function strongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt):CompletionInput{
  if(hasFreshScenarios(input)){
   const prior=historicalStrong(input),candidate=projectFreshScenarios(prior,input);
+  const slots=projectOperandSlots(candidate,input);
+  if(slots!==candidate&&(!stored||nextCallFingerprint(slots)===stored.fingerprint))return slots;
   if(!stored||nextCallFingerprint(candidate)===stored.fingerprint)return candidate;
  }
  return historicalStrong(input,stored);

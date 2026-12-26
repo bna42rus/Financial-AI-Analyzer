@@ -43,12 +43,16 @@ const conditionFixtures=new Set(['2edbff70133cd53b4a56fcec8018224e3d216cbc2f825e
 type Original={route:string;status:string;text:string;checks:readonly {id:string;op:string;path:string;value?:unknown}[]};
 function conditionKind(sha:string,name:string){
  if(!conditionFixtures.has(sha))return null;
+ if(sha==='2edbff70133cd53b4a56fcec8018224e3d216cbc2f825e07fab3ac9f0f9868eb'){
+  if(name==='deposit-free-edit-and-compare-t04')return 'saved_pair_metric_v1';
+  if(name==='alternative-free-numbered-t01'||name==='alternative-free-unnumbered-t01')return 'fresh_operand_terms_v1';
+ }
  return name==='deposit-free-edit-and-compare-t02'?'source_calculator_edits_v1':name.startsWith('goal-')&&name.endsWith('-t01')?'source_goal_roles_v1':null;
 }
 function exactPredicates(turn:Original,values:unknown[]){
  return values.length===turn.checks.length&&turn.checks.every((c,i)=>{
   const v=values[i];
-  return c.op==='eq'?equal(v,c.value):c.op==='absent'?v===null:c.op==='contains'?typeof v==='string'&&typeof c.value==='string'&&v.includes(c.value):false;
+  return c.op==='length'?Number.isSafeInteger(v)&&v===c.value:c.op==='eq'?equal(v,c.value):c.op==='absent'?v===null:c.op==='contains'?typeof v==='string'&&typeof c.value==='string'&&v.includes(c.value):false;
  });
 }
 function verifyConditions(sha:string,name:string,row:any,turn?:Original){
@@ -64,7 +68,7 @@ export function observeConditionEquivalence(sha:string,name:string,turn:Original
  const kind=conditionKind(sha,name),tm=receipt?.result?.timings;
  if(!kind||verdict.routeOk||!verdict.statusOk||verdict.checks.length||reply?.result?.replayed!==false||reply.answer?.proposal!==undefined||!unchanged||tm?.conditionProof!==kind||!Array.isArray(receipt.calls)||billing.some(b=>b.state!=='settled'))return null;
  const spent=billing.reduce((a,b)=>a+BigInt(b.spent),0n).toString();
- const values=turn.checks.map(c=>{let v=reply;for(const k of c.path.split('.'))v=v!=null&&Object.hasOwn(v,k)?v[k]:undefined;return c.op==='absent'?(v===undefined?null:'present'):v;});
+ const values=turn.checks.map(c=>{let v=reply;for(const k of c.path.split('.'))v=v!=null&&Object.hasOwn(v,k)?v[k]:undefined;return c.op==='length'&&Array.isArray(v)?v.length:c.op==='absent'?(v===undefined?null:'present'):v;});
  const proof={rule:'cashneuro-source-conditions/1',conditionProof:kind,case:name,fixture:sha,originalRoute:turn.route,originalRouteOk:false,actualRoute:verdict.actualRoute,status:reply.result.status,
   noWrite:true,workspaceUnchanged:unchanged,review:tm.reviewDecision,calls:billing.length,reservations:billing.length,dispatches,journalEntries:receipt.calls.length,held:'0',spent,values};
  return verifyConditions(sha,name,{routeEquivalence:proof,actualRoute:verdict.actualRoute,calls:billing.length,spentAtoms:spent,heldAtoms:'0'},turn)?proof:null;

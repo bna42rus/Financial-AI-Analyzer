@@ -1,3 +1,4 @@
+import {savedComparison} from './saved-scenario-comparison.ts';
 import {stripRetainedFields} from './condition-coverage.ts';
 import {cashBufferLexical} from '../cash-buffer-lexical.ts';
 import {expressionLabels,expressionPatch} from './financial-expression.ts';
@@ -839,7 +840,7 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
  const loan=naturalCardGrace(clauses,quote)??naturalRefinance(clauses,quote)??naturalPrepayment(clauses,quote);
  if(loan)return loan;
  if(state.pending||state.running||state.failure)return null;
- const comparison=depositComparison(phrase,state);
+ const comparison=savedComparison(phrase,state)??depositComparison(phrase,state);
  if(comparison)return comparison;
  if(/^сравни (?:эти варианты|(?:оба |два )?варианта) (?:автокредита|ипотеки) со страховкой и без нее$/u.test(phrase)){
   const pair=state.history.slice(-2);
