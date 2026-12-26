@@ -6322,3 +6322,13 @@ test('source conditions: local editing and reordered saving claims, single paid 
  const danger=await run({...unproven,text:named+' Не включай зарплату во взнос.'});assert.notEqual(danger.json().result.status,'completed',danger.body);
  assert.equal(danger.json().answer.calculation,undefined);
 });
+
+test('model-selected pinned scalar edit is checked field-by-field, including inherited principal and currency',async()=>{
+ const b=await body();
+ const first=await run({...b,text:'Вклад 1300 рублей под 12% годовых на 2 месяца без капитализации'});assert.equal(first.json().answer.calculation.endingMinor,'132600');
+ const q='Для предыдущего расчёта: ставка: 6% годовых; срок: 4 месяца.';
+ const inp={...b,id:randomUUID(),text:q};outputs=[intent('calculate',{calculator:'deposit',edits:[setLoan('annualRatePercent','6','6% годовых'),setLoan('months',4,'4 месяца')]},{mode:'continue',conditions:'pin'})];
+ const before=calls;const v=await run(inp);assert.equal(v.json().answer.calculation.endingMinor,'132600',v.body);assert.equal(v.json().answer.calculation.input.months,4);
+ assert.equal(calls-before,1);const receipt=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[inp.id])).rows[0].receipt;
+ assert.equal(receipt.result.timings.conditionProof,'source_calculator_edits_v1');assert.equal(receipt.result.timings.reviewDecision,'server_proof');
+});

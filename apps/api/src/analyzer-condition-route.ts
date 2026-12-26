@@ -16,9 +16,9 @@ export function pinnedScalarChanges(q:string,s:State,i:Intent|null,t:Extract<Non
  if(!t||t.kind!=='calculation'||i?.action!=='calculate'||i.binding.mode!=='continue'||i.binding.conditions!=='pin'||s.pending||s.running||s.failure
   ||i.presentation.format!=='auto'||i.presentation.detail!=='normal'||t.parent!==s.active||i.parameters.calculator!==t.input.kind)return false;
  const a=s.history.find(x=>x.handle===s.active);if(a?.kind!=='calculation'||a.calculator!==t.input.kind||a.goal||a.obligationSource||a.unresolvedFields?.length)return false;
- const lead=/^(?:в (?:прежнем|предыдущем|этом) расчете|для (?:прошлого|предыдущего|этого) расчета)[:,]?\\s+/u;
+ const lead=/^(?:в (?:прежнем|предыдущем|этом) расчете|для (?:прошлого|предыдущего|этого) расчета)[:,]?\s+/u;
  const original=foldSource(q).replace(/[.!?]+$/u,'');if(!lead.test(original))return false;
- const phrases=original.replace(lead,'').split(/;\\s*|,\\s+(?:и )?/u),es=i.parameters.edits;
+ const phrases=original.replace(lead,'').split(/;\s*|,\s+(?:и )?/u),es=i.parameters.edits;
  if(!es.length||phrases.length!==es.length||new Set(es.map(e=>e.field)).size!==es.length)return false;
  const values={...a.result.input} as Record<string,unknown>,result=t.input as Record<string,unknown>;
  for(const edit of es){
@@ -51,15 +51,18 @@ export function conditionRoute(q:string,s:State,r:Understanding,c:CompiledTask|n
  }
  if(!i&&r.relevance==='ambiguous'&&/(?:вклад|кредит)/u.test(text)&&/\d/u.test(text)&&/%/u.test(text)&&/месяц|лет|год/u.test(text))return review('terminal_scope_conflict');
  if(i?.action==='calculate'&&/капитализац/u.test(text)&&/пополнени[яй]|пополня/u.test(text))return review('compounding_vs_contribution');
- if(i?.action==='report'&&(i.parameters.steps.some(st=>st.after.length||st.bindings.length)||i.parameters.revision))return review('dependent_graph');
- if(i?.action==='report'&&i.parameters.steps.length>1)return review('alternative_assignment');
- if(i?.action==='calculate'&&i.parameters.calculator==='financial_expression')return review('formula_semantics');
+ const graphSignal=/(?:затем|потом|после|вариант|сценари|результат|шаг|отдельн|раздел|а также|пересчита|сравни|сопоставь| и |, а |либо| или )/u.test(text);
+ if(graphSignal&&i?.action==='report'&&(i.parameters.steps.some(st=>st.after.length||st.bindings.length)||i.parameters.revision))return review('dependent_graph');
+ if(graphSignal&&i?.action==='report'&&i.parameters.steps.length>1)return review('alternative_assignment');
+ if(i?.action==='calculate'&&i.parameters.calculator==='financial_expression'&&/(?:формул|процент|дол[яию]|округл|раздели|умнож|вычти|[+*/×÷−=%]|минус|плюс|разниц)/u.test(text))return review('formula_semantics');
  if(i?.action==='compare'||i?.action==='read'&&(i.parameters.groupFilter||i.parameters.rowSelection||i.parameters.comparison&&i.parameters.comparison!=='none'))return review('scope_comparison');
- if(i?.action==='propose')return review('proposal_effect');
- if(i?.action==='source'||i?.action==='contract')return review('source_terms');
+ if(i?.action==='propose'&&/(?:добав|измен|исправ|переимен|объедин|постав|назнач|установ|убер|исключ|комментар|созда|предлож|замени)/u.test(text))return review('proposal_effect');
+ if((i?.action==='source'||i?.action==='contract')&&/(?:ставк|услови|тариф|договор|курс|инфляц|источник|рыночн|ипотек|облигаци)/u.test(text))return review('source_terms');
  if(i?.action==='goal'&&/(?:ипотек|первоначальн|цен[ау] (?:квартиры|покупки)|до налогов)/u.test(text))return review('source_role_collision');
  if(i?.action==='explain'&&p?.status==='explanation')return review(p.subject.kind==='concept'?'concept_explanation':'referenced_scope');
- if(i?.binding.mode==='continue'||i?.binding.mode==='answer')return review('referenced_scope');
+ if((i?.binding.mode==='continue'||i?.binding.mode==='answer'||i?.binding.mode==='reference')&&
+  ((s.pending||s.history.length>1)&&/(?:прежн|предыдущ|остальн|этот|этом|тот же|того же|об[ае]|вариант|сравни|вместо|снова|вернись)/u.test(text)
+   ||i.action==='report'&&i.parameters.revision&&graphSignal))return review('referenced_scope');
  if(/(?:отдельно|одновременно|при условии|если|сравни|сопоставь|но не|за исключением|кроме|затем|а также|и объясни|и поясни)/u.test(text))return review('compound_scope');
  if(i?.action==='read'&&/(?:^|\s)(?:без|исключая|не считая)(?=\s)/u.test(text))return review('exclusion_scope');
  if(i?.action==='read'&&i.parameters.grouping&&i.parameters.grouping!=='none'&&/(?:групп|по категори|по магазин|по счет|по банк|по дням)/u.test(text))return review('grouping_vs_filter');
