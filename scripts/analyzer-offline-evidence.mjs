@@ -2,6 +2,7 @@
  * network access. A missing row is NOT_RUN, never a successful check. */
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
+import {verifyServerEquivalence} from './analyzer-server-route-equivalence.ts';
 import {fixtureRouteMatches} from './analyzer-acceptance-fixture.ts';
 import {validOracleDay} from './analyzer-calendar-oracle.ts';
 const sha=/^[a-f0-9]{64}$/u,revision=/^[a-f0-9]{40}$/u;
@@ -56,9 +57,11 @@ export function offlineEvidence(fixtures,log,commit){
   const route=typeof row.actualRoute==='string'&&fixtureRouteMatches(entry.expectedRoute,row.actualRoute)&&Object.hasOwn(routeCallCounts,row.actualRoute)&&routeCallCounts[row.actualRoute].includes(row.calls);
   const exact=Array.isArray(row.links)&&JSON.stringify(row.links)===JSON.stringify(entry.links)&&row.variant===entry.variant;
   const zeroLocal=row.actualRoute!=='server'||row.calls===0&&row.inputTokens===0&&row.outputTokens===0&&row.spentAtoms==='0';
-  const passed=row.status==='PASS'&&measurements&&row.heldAtoms==='0'&&row.statusOk===true&&row.routeOk===true&&route&&exact&&checks?.length===0&&zeroLocal&&calendarEvidenceMatches(entry.calendarOracle,row.calendarAnchor)&&
+  const equivalent=row.routeOk===false&&verifyServerEquivalence(entry.sha256,entry.case,entry.expectedRoute,row);
+  const proofOk=row.routeEquivalence===undefined?!equivalent:equivalent;
+  const passed=proofOk&&row.status==='PASS'&&measurements&&row.heldAtoms==='0'&&row.statusOk===true&&(row.routeOk===true&&route||equivalent)&&exact&&checks?.length===0&&zeroLocal&&calendarEvidenceMatches(entry.calendarOracle,row.calendarAnchor)&&
     (entry.execution!==undefined?row.isolatedUnchanged===true:row.isolatedUnchanged===undefined)&&proposalEvidenceMatches(entry.proposalOracle,row.proposalObservation)&&revisionEvidenceMatches(entry.revisionMutation,row.mutationObservation);
-  Object.assign(entry,{status:passed?'PASS':'FAIL',reason:passed?null:row.status==='PASS'?'INVALID_PASS_EVIDENCE':code(row.reason)??'ORACLE_OR_ROUTE_MISMATCH',actualRoute:typeof row.actualRoute==='string'&&id(row.actualRoute.replaceAll('_','-'))?row.actualRoute:null,code:code(row.code),failedAssertions:checks??[],...(entry.calendarOracle?{calendarAnchor:validOracleDay(row.calendarAnchor)?row.calendarAnchor:null}:{}),...(entry.execution!==undefined?{isolatedUnchanged:row.isolatedUnchanged===true}:{}),...(entry.proposalOracle?{proposalObservation:row.proposalObservation??null}:{}),...(entry.revisionMutation?{mutationObservation:row.mutationObservation??null}:{}),ms:integer(row.ms)?row.ms:null,calls:integer(row.calls)?row.calls:null,inputTokens:integer(row.inputTokens)?row.inputTokens:null,outputTokens:integer(row.outputTokens)?row.outputTokens:null,simulatedSpentAtoms:atoms(row.spentAtoms)?row.spentAtoms:null,heldAtoms:atoms(row.heldAtoms)?row.heldAtoms:null});
+  Object.assign(entry,{...(equivalent?{routeEquivalence:row.routeEquivalence}:{}),status:passed?'PASS':'FAIL',reason:passed?null:row.status==='PASS'?'INVALID_PASS_EVIDENCE':code(row.reason)??'ORACLE_OR_ROUTE_MISMATCH',actualRoute:typeof row.actualRoute==='string'&&id(row.actualRoute.replaceAll('_','-'))?row.actualRoute:null,code:code(row.code),failedAssertions:checks??[],...(entry.calendarOracle?{calendarAnchor:validOracleDay(row.calendarAnchor)?row.calendarAnchor:null}:{}),...(entry.execution!==undefined?{isolatedUnchanged:row.isolatedUnchanged===true}:{}),...(entry.proposalOracle?{proposalObservation:row.proposalObservation??null}:{}),...(entry.revisionMutation?{mutationObservation:row.mutationObservation??null}:{}),ms:integer(row.ms)?row.ms:null,calls:integer(row.calls)?row.calls:null,inputTokens:integer(row.inputTokens)?row.inputTokens:null,outputTokens:integer(row.outputTokens)?row.outputTokens:null,simulatedSpentAtoms:atoms(row.spentAtoms)?row.spentAtoms:null,heldAtoms:atoms(row.heldAtoms)?row.heldAtoms:null});
   if(row.status==='PASS'&&!passed)violations.push('INVALID_PASS_EVIDENCE');
  }
  const rows=[...planned.values()],counts=Object.fromEntries(['PASS','FAIL','BLOCKED','NOT_RUN'].map(status=>[status,rows.filter(r=>r.status===status).length]));
@@ -85,7 +88,7 @@ export function verifyOfflineAcceptanceEvidence(fixtures,report,commit){
   const key=row?.sha256+'/'+row?.case,want=expected.get(key);
   if(!want||Object.keys(want).some(k=>JSON.stringify(row[k])!==JSON.stringify(want[k]))||row.status!=='PASS'||row.reason!==null||['execution','calendarOracle','proposalOracle','revisionMutation'].some(k=>!same(row[k],want[k]))||
      !calendarEvidenceMatches(want.calendarOracle,row.calendarAnchor)||
-     (want.execution!==undefined?row.isolatedUnchanged!==true:row.isolatedUnchanged!==undefined)||!proposalEvidenceMatches(want.proposalOracle,row.proposalObservation)||!revisionEvidenceMatches(want.revisionMutation,row.mutationObservation)||!Array.isArray(row.failedAssertions)||row.failedAssertions.length||!fixtureRouteMatches(want.expectedRoute,row.actualRoute)||
+     (want.execution!==undefined?row.isolatedUnchanged!==true:row.isolatedUnchanged!==undefined)||!proposalEvidenceMatches(want.proposalOracle,row.proposalObservation)||!revisionEvidenceMatches(want.revisionMutation,row.mutationObservation)||!Array.isArray(row.failedAssertions)||row.failedAssertions.length||!(row.routeEquivalence===undefined?fixtureRouteMatches(want.expectedRoute,row.actualRoute):verifyServerEquivalence(want.sha256,want.case,want.expectedRoute,row))||
      !Object.hasOwn(routeCallCounts,row.actualRoute)||!routeCallCounts[row.actualRoute].includes(row.calls)||
      ![row.ms,row.calls,row.inputTokens,row.outputTokens].every(integer)||!atoms(row.simulatedSpentAtoms)||row.heldAtoms!=='0'||
      row.actualRoute==='server'&&(row.inputTokens!==0||row.outputTokens!==0||row.simulatedSpentAtoms!=='0'))fail();

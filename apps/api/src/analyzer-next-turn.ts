@@ -1,3 +1,4 @@
+import {bindFreshScenarioReply} from './analyzer-next-scenario-projection.ts';
 import {mentionedLedgerNames,ledgerContextSignal,proveCompleteLedger,proveSpecializedLedger} from './analyzer-ledger-entities.ts';
 import {gapText,hasPromptPolicy,normalizeDelta,readGap,resolveGap,type Gap} from './analyzer-prompt-policy.ts';
 import {compactUnderstandingProtocol,normalizeUnderstandingWire,weakRepairInstruction} from './analyzer-next-compact.ts';
@@ -512,6 +513,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    return attested?.value??v;
   };
   const normalizeReply=(raw:unknown,call:CompletionInput):{value:unknown;issue?:WireIssue}=>{
+   raw=bindFreshScenarioReply(raw,call,env.question);
    policyReply=hasPromptPolicy(call);
    if(policyReply){
     const fixed=(call.input as {interpretation?:{responseContract?:string}}).interpretation?.responseContract;
@@ -638,7 +640,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const recovery=journal.receipt.route?.reason;
    if(recovery&&recovery!=='complex_scope'&&recovery!=='invalid_review'){
     const first=journal.receipt.calls[0];
-    if(!first||first.fingerprint!==nextCallFingerprint(nextUnderstandingCall(input,first)))throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
+    if(!first||first.fingerprint!==nextCallFingerprint(weakUnderstandingCall(input,first,false,scoped?.hints,scoped?.locked,resumed,candidates))&&first.fingerprint!==nextCallFingerprint(nextUnderstandingCall(input,first)))throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
     if(recovery==='confirmed_truncation'&&(!confirmedTruncation(first)||!mayRecoverInterpretation(session.snapshot(),env)))throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
    }
    if(journal.receipt.route?.reason==='semantic_contradiction'&&
@@ -654,7 +656,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const selected=strong();
    selectedPreparation=undefined;
    interpretedBy=selected.bound.modelVersion;
-   return checkedAmount(normalize((await nextModelCall(selected,journal,strongPilotUnderstanding(input,journal.receipt.calls[index]),index,dispatch,false,deadline)).value));
+   const strongCall=strongPilotUnderstanding(input,journal.receipt.calls[index]);
+   const strongValue=(await nextModelCall(selected,journal,strongCall,index,dispatch,false,deadline)).value;
+   return checkedAmount(normalize(bindFreshScenarioReply(strongValue,strongCall,env.question)));
   }};
   const services:Services={
    current:()=>env,authorize,

@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
 import type {AssistantJournal,AssistantModel,CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {Usage} from '../../../packages/analyzer/src/cost.ts';
-import {isDeadlineBeforeSemanticFetch,transportDiagnostic} from './benchmark-transport.ts';
+import {BenchmarkFailure,isDeadlineBeforeSemanticFetch,transportDiagnostic} from './benchmark-transport.ts';
 import {nextReceiptPhases,validNextReceiptRoute,strongDispatchIndex} from './analyzer-next-routing.ts';
 function usageFitsBound(usage:Usage,bound:AssistantModel['bound']){
  return usage.modelVersion===bound.modelVersion&&Number.isSafeInteger(usage.inputTokens)&&usage.inputTokens>=0&&usage.inputTokens<=bound.inputTokens&&
@@ -76,6 +76,7 @@ export async function nextModelCall(model:AssistantModel,journal:AssistantJourna
   if(changed)throw new AssistantError('ASSISTANT_PROVIDER_CHANGED');
   return {value:structuredClone(value),usage:structuredClone(usage),replayed:false};
  }catch(error){
+  if(!attempted&&!sent&&error instanceof BenchmarkFailure&&error.code==='BENCH_CONTEXT_LIMIT')throw new AssistantError('ASSISTANT_REQUEST_CONTEXT_LIMIT');
   if(sent&&journal.receipt.calls[index]!.state==='sent'){
    if(exactRecognition&&isDeadlineBeforeSemanticFetch(error)&&journal.recordSettlement){
     await journal.recordSettlement(index,{...journal.receipt.calls[index]!,state:'failed',code:'ASSISTANT_TURN_DEADLINE'},'not_sent');

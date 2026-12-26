@@ -101,3 +101,24 @@ test('paid admission rejects unexpected oracle metadata, extra counters and a no
  assert.throws(()=>verifyOfflineAcceptanceEvidence([badHash],invalid,commit),/ACCEPTANCE_OFFLINE_EVIDENCE_REQUIRED/);
  assert.equal(offlineEvidence([f],line(row)+line({...second,calendarAnchor:'2026-12-10'}),commit).status,'INCOMPLETE_OR_FAILED');
 });
+
+test('declared local equivalence cannot substitute another case, receipt, scope, selection, billing or an older release',async()=>{
+ const {equivalentFoodEvidence,observeServerEquivalence}=await import('./analyzer-server-route-equivalence.ts');
+ const h='94ecf6058c2c00cf1d34d2684fd05fea9c42bffce81e1310dcd3f2a3b0c286dd',id='food-bank-threshold-base',name=id+'-t01';
+ const scope=equivalentFoodEvidence(h,name);assert.ok(scope);const q=structuredClone(scope.scope);q.filter.categoryIds=['synthetic-id'];
+ const turn={route:'weak',status:'completed'},reply={result:{status:'completed'},answer:{query:q,analysis:{value:'240000'}}};
+ const receipt={calls:[],result:{timings:{route:'server',reviewDecision:'local_grammar',calls:[]}}},v={actualRoute:'server',statusOk:true,checks:[]};
+ const obs={categoryId:'synthetic-id',labels:[1],dispatches:0,billing:[],unchanged:true};
+ assert.deepEqual(observeServerEquivalence(h,name,turn,reply,receipt,v,obs),scope);
+ for(const obs2 of [{...obs,dispatches:1},{...obs,billing:[{}]},{...obs,labels:[]},{...obs,unchanged:false},{...obs,categoryId:'other-id'}])
+  assert.equal(observeServerEquivalence(h,name,turn,reply,receipt,v,obs2),null);
+ for(const [a,b,x,y,z] of [[sha,name,reply,receipt,v],[h,'another-t01',reply,receipt,v],[h,name,reply,{...receipt,calls:[{}]},v],[h,name,reply,receipt,{...v,checks:[{}]}],[h,name,{...reply,answer:{...reply.answer,proposal:{}}},receipt,v]])
+  assert.equal(observeServerEquivalence(a,b,turn,x,y,z,obs),null);
+ const fixture={...f,id:'standard-ledger-model-routes',sha256:h,scenarios:[{id,links:['A04-08'],variant:'baseline',turns:[turn]}]},record={...row,case:name,fixture:h,links:['A04-08'],routeOk:false,routeEquivalence:scope};
+ const report=offlineEvidence([fixture],line(record),commit);assert.equal(report.status,'PASS');verifyOfflineAcceptanceEvidence([fixture],report,commit);
+ for(const alter of [r=>delete r.routeEquivalence,r=>r.routeEquivalence.selection=[],r=>r.routeEquivalence.scope.filter.amountFrom='100000',r=>r.routeEquivalence.scope.filter.categoryIds=['other'],r=>r.routeEquivalence.workspaceUnchanged=false,r=>r.routeEquivalence.originalRouteOk=true,r=>r.simulatedSpentAtoms='1',r=>r.calls=1]){
+  const bad=structuredClone(report);alter(bad.rows[0]);assert.throws(()=>verifyOfflineAcceptanceEvidence([fixture],bad,commit));
+ }
+ for(const change of [{routeEquivalence:undefined},{routeOk:true},{heldAtoms:'1'},{checks:[{check:'wrong',path:'answer.text',op:'eq'}]}])assert.notEqual(offlineEvidence([fixture],line({...record,...change}),commit).status,'PASS');
+ assert.throws(()=>verifyOfflineAcceptanceEvidence([fixture],report,'d'.repeat(40)));
+});

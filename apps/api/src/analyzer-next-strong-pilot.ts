@@ -1,3 +1,4 @@
+import {hasFreshScenarios,projectFreshScenarios} from './analyzer-next-scenario-projection.ts';
 /** DeepSeek interpretation profile for isolated synthetic Staging. */
 import {setTimeout as delay} from 'node:timers/promises';
 import {object} from '../../../packages/finance-core/src/model.ts';
@@ -21,6 +22,13 @@ export function unprojectedStrongPilotUnderstanding(input:ProviderInput,stored?:
  return extendNextUnderstandingContract(previousStrongPilotUnderstanding(projected,stored,legacyProjection),projected,stored,!legacyProjection);
 }
 export function strongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt):CompletionInput{
+ if(hasFreshScenarios(input)){
+  const prior=historicalStrong(input),candidate=projectFreshScenarios(prior,input);
+  if(!stored||nextCallFingerprint(candidate)===stored.fingerprint)return candidate;
+ }
+ return historicalStrong(input,stored);
+}
+function historicalStrong(input:ProviderInput,stored?:CallReceipt):CompletionInput{
  if(explicitNewTaskBody(input.question)===null&&input.context.pending?.kind!=='composed_report')return unprojectedStrongPilotUnderstanding(input,stored);
  if(stored?.phase==='understand'){
   const previous=unprojectedStrongPilotUnderstanding(input,stored);

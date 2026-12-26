@@ -1,3 +1,4 @@
+import {hasFreshScenarios,projectFreshScenarios} from './analyzer-next-scenario-projection.ts';
 import {composePrompt,promptRoute} from './analyzer-prompt-policy.ts';
 import type {LedgerFact} from './analyzer-ledger-entities.ts';
 import {compactUnderstandingCall} from './analyzer-next-compact.ts';
@@ -309,6 +310,15 @@ export function priorWeakUnderstandingCall(input:ProviderInput,stored:CallReceip
 /** Preserve every previous fingerprint and its original instructions/data. A new
  * call combines the whole applicable semantic contract with the runtime policy. */
 export function weakUnderstandingCall(input:ProviderInput,stored:CallReceipt|undefined,compact:boolean,entityRoles?:Record<string,unknown>,locked:LedgerFact[]=[],resume?:{field:string;known:{field:string;quote:string}[]},candidates:{field:string;label:string}[]=[]):CompletionInput{
+ // Fingerprint v2 first; if a stored call does not match, replay its
+ // unmodified historical full/compact policy below, never retry it.
+ if(hasFreshScenarios(input)){
+  const canonical=nextUnderstandingCall(input),projected=projectFreshScenarios(canonical,input);
+  if(projected!==canonical){
+   const current=composePrompt(compact?compactUnderstandingCall(projected):projected,input,locked,resume,candidates);
+   if(!stored||nextCallFingerprint(current)===stored.fingerprint)return current;
+  }
+ }
  if(stored){const prior=priorWeakUnderstandingCall(input,stored,compact,entityRoles);if(nextCallFingerprint(prior)===stored.fingerprint)return prior;}
  const route=promptRoute(input);
  let prior:CompletionInput;
