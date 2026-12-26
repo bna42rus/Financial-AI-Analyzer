@@ -5364,7 +5364,8 @@ async function runPopulatedAcceptanceFixture(t:import('node:test').TestContext,g
    }catch(error){if(!emitted)t.diagnostic(marker+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'FAIL',reason:'HTTP_OR_RECEIPT_ERROR',ms:Math.round(performance.now()-started)}));blocked.add(c.chat.chatId);failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));}
   }
   assert.deepEqual(failures,[]);
-  if(!generatedBytes){assert.ok(weakCalls+equivalentTurns.size>=15);assert.equal(strongCalls,5);}
+  if(!generatedBytes){const replacedCalls=cases.filter(c=>equivalentTurns.has(c.name)).reduce((n,c)=>n+(c.acceptance.expected.route==='weak_review'?2:1),0);
+   assert.ok(weakCalls+replacedCalls>=15);assert.equal(strongCalls,5);}
   assert.equal(await within(async db=>(await financeView(db,'first')).revision),firstRevision);
   assert.equal(await within(async db=>(await financeView(db,'second')).revision,'second'),secondRevision);
  }finally{await target.close();}

@@ -225,8 +225,8 @@ export function evaluateChecks(response:unknown,checks:readonly Check[],options:
   const ok=c.op==='absent'?actual===undefined:c.op==='length'?Array.isArray(actual)&&actual.length===c.value:c.op==='contains'?typeof actual==='string'&&actual.includes(c.value as string):c.op==='point_values'?pointValuesMatch(actual,c.value,options.orderedPointValues):isDeepStrictEqual(actual,c.value);
   // Only test IDs/path/operation are exported automatically; expected and
   // actual contents remain in protected synthetic fixture/manual inspection.
-  const equivalent=!ok&&options.duration===true&&c.id==='sensitivity'&&c.op==='contains'&&c.path==='answer.text'&&c.value==='доходности'&&durationSensitivity(actual);
-  return ok||equivalent?[]:[{check:c.id,path:c.path,op:c.op}];
+  const semantic=options.duration===true&&c.id==='sensitivity'&&c.op==='contains'&&c.path==='answer.text'&&c.value==='доходности';
+  return (semantic?durationSensitivity(actual):ok)?[]:[{check:c.id,path:c.path,op:c.op}];
  });
 }
 /** A route is observed only when journal phases, actual billed identities
