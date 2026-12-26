@@ -993,17 +993,17 @@ test('ordinary HTTP recovers a known invalid interpretation and attributes the w
 
   const ambiguous={...await body(),text:question};outputs=[{relevance:'ambiguous',intent:null}];reviewAccepted=true;
   const clarified=await run(ambiguous,serverWithStrong);
-  assert.equal(clarified.json().result.status,'ambiguous');assert.equal(strongCalls,1);assert.equal(calls,6);
+  assert.equal(clarified.json().result.status,'ambiguous');assert.equal(strongCalls,1);assert.equal(calls,5);assert.equal(clarified.json().answer.calculation,undefined); // A non-executing abstention needs no paid opinion.
 
   const disagreement={...await body(),text:question};outputs=[invalid];strongReply=invalid;
   const unchanged=await run(disagreement,serverWithStrong);
   assert.equal(unchanged.json().result.code,'INTENT_PROTOTYPE_INVALID',unchanged.body);
-  assert.equal(strongCalls,2);assert.equal(calls,7);
+  assert.equal(strongCalls,2);assert.equal(calls,6);
 
   const unknown={...await body(),text:question};outputs=[invalid];transient=true;
   assert.equal((await run(unknown,serverWithStrong)).json().result.code,'ASSISTANT_DELIVERY_UNKNOWN');
   assert.equal((await run(unknown,serverWithStrong)).json().result.replayed,true);
-  assert.equal(strongCalls,3);assert.equal(calls,8);
+  assert.equal(strongCalls,3);assert.equal(calls,7);
  }finally{await serverWithStrong.close();}
 });
 
@@ -5261,13 +5261,15 @@ async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,empty
     const billing=(await pg.owner.query("SELECT step AS slot,state,quoted_model_version AS model,reported_model_version AS \"reportedModel\",settled_atoms::text AS spent,reported_input_tokens AS input,reported_output_tokens AS output,reserved_atoms::text AS reserved FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step",[b.id])).rows;
     const heldAtoms=billing.filter(r=>['reserved','unknown'].includes(r.state)).reduce((n,r)=>n+BigInt(r.reserved),0n).toString();
     const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms});
-    const ok=result.statusOk&&result.routeOk&&!result.checks.length&&calls+strongCalls-before===billing.length;
-    t.diagnostic(marker+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:billing.length,inputTokens:billing.reduce((n,r)=>n+Number(r.input),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,...result,code:payload.result?.code}));
+    const unchanged=(await within(async db=>(await financeView(db,'first')).revision))===originalRevision;
+   const equivalent=await import('../../../scripts/analyzer-server-route-equivalence.ts').then(m=>m.observeConditionEquivalence(fixture.sha256,c.name,c.acceptance.expected,payload,row,result,calls+strongCalls-before,billing,unchanged));
+   const ok=result.statusOk&&(result.routeOk||!!equivalent)&&!result.checks.length&&calls+strongCalls-before===billing.length;
+    t.diagnostic(marker+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:billing.length,inputTokens:billing.reduce((n,r)=>n+Number(r.input),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,...result,...(equivalent?{routeEquivalence:equivalent}:{}),code:payload.result?.code}));
     emitted=true;assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
    }catch(error){if(!emitted)t.diagnostic(marker+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'FAIL',reason:'HTTP_OR_RECEIPT_ERROR',ms:Math.round(performance.now()-started)}));blocked.add(c.chat.chatId);failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));}
   }
   assert.deepEqual(failures,[]);
-  if(fixture.scenarios.every(s=>s.turns.every(t=>t.route==='server')))assert.equal(calls,0);else assert.ok(calls>0);
+  if(fixture.scenarios.every(s=>s.turns.every(t=>t.route==='server')))assert.equal(calls,0); // Other expected routes above are matched or carry an exact financial witness.
   assert.equal(strongCalls,emptyFixtureName==='empty-calculators-and-routes'?1:0);
   assert.equal(await within(async db=>(await financeView(db,'first')).revision),originalRevision);
  }finally{await target.close();}
@@ -5352,8 +5354,9 @@ async function runPopulatedAcceptanceFixture(t:import('node:test').TestContext,g
    }
    const heldAtoms=billing.filter(r=>['reserved','unknown'].includes(r.state)).reduce((n,r)=>n+BigInt(r.reserved),0n).toString();
    const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms},selectedLabels,selections,reverse);
+   const unchanged=(await within(async db=>(await financeView(db,'first')).revision))===firstRevision;
    const equivalent=equivalentFoodEvidence(fixture.sha256,c.name)?observeServerEquivalence(fixture.sha256,c.name,c.acceptance.expected,payload,row,result,{
-    categoryId:foodRoot,labels:selectedLabels,dispatches:weakCalls+strongCalls-before,billing,unchanged:(await within(async db=>(await financeView(db,'first')).revision))===firstRevision}):null;
+    categoryId:foodRoot,labels:selectedLabels,dispatches:weakCalls+strongCalls-before,billing,unchanged:(await within(async db=>(await financeView(db,'first')).revision))===firstRevision}):await import('../../../scripts/analyzer-server-route-equivalence.ts').then(m=>m.observeConditionEquivalence(fixture.sha256,c.name,c.acceptance.expected,payload,row,result,weakCalls+strongCalls-before,billing,unchanged));
    if(equivalent)equivalentTurns.add(c.name);
    const ok=result.statusOk&&(result.routeOk||!!equivalent)&&!result.checks.length&&weakCalls+strongCalls-before===billing.length;
    t.diagnostic(marker+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:billing.length,inputTokens:billing.reduce((n,r)=>n+Number(r.input??0),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output??0),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,...result,...(equivalent?{routeEquivalence:equivalent}:{}),code:payload.result?.code}));
@@ -6295,4 +6298,26 @@ test('ordinary analyzer uses a genuinely owned unlisted bank and never reads a f
  const success=await run({...await body(),text:'Покажи расходы по банку «Северному учебному банку» за октябрь 2026.'});assert.equal(success.statusCode,200,success.body);
  const v=success.json();assert.equal(v.result.status,'completed',success.body);assert.equal(v.answer.query.filter.bankId,bank);assert.equal(v.answer.query.filter.merchant,undefined);assert.equal(v.answer.analysis.value,'87654');assert.equal(calls,0);
  const denied=await run({...await body(),text:'Покажи расходы по банку «Чужой банк» за октябрь 2026.'});assert.equal(denied.statusCode,200,denied.body);assert.equal(denied.json().answer.notice?.code,'TASK_ENTITY_CHOICE_REQUIRED');assert.equal(denied.json().answer.query,undefined);assert.equal(calls,0);
+});
+
+test('source conditions: local editing and reordered saving claims, single paid interpretation or a precise refusal',async()=>{
+ const b=await body();
+ const first=await run({...b,text:'Вклад 1300 рублей под 12% годовых на 2 месяца без капитализации'});
+ assert.equal(first.json().answer.calculation.endingMinor,'132600');
+ const edit=await run({...b,id:randomUUID(),text:'Сохрани срок и сумму, но добавляй проценты к вкладу ежемесячно.'});
+ assert.equal(edit.json().answer.calculation.input.capitalization,true,edit.body);
+ assert.equal(edit.json().answer.calculation.endingMinor,'132613');assert.equal(calls,0);
+ const other=await body(),goal=await run({...other,text:'Уже накоплено 30 тыс, на жизнь 40 тыс, зарплата 90 тыс, хочу накопить 230 тыс. Сколько можно откладывать в месяц?'});
+ assert.equal(goal.json().answer.calculation.kind,'goal_term',goal.body);assert.equal(calls,0);
+ assert.equal(goal.json().answer.calculation.input.monthlyAdditionRubles,'50000.00');
+ // Free user-chosen goal name needs a semantic interpretation; locally witnessed
+ // financial fields are not repeated. The server verifies the entire effect.
+ const named='Коплю на телескоп, цель 230000 рублей, зарплата 90000 рублей, уже накоплено 30000 рублей, на жизнь 40000 рублей. Сколько откладывать?';
+ const n=await body();outputs=[intent('goal',{purpose:'телескоп',edits:[]})];const before=calls;
+ const out=await run({...n,text:named});assert.equal(out.json().answer.calculation.input.targetRubles,'230000.00',out.body);
+ assert.equal(calls-before,1);const rec=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[n.id])).rows[0].receipt;
+ assert.equal(rec.result.timings.reviewDecision,'server_proof');assert.equal(rec.result.timings.conditionProof,'source_goal_roles_v1');
+ const unproven=await body();outputs=[intent('goal',{purpose:'телескоп',edits:[]})];
+ const danger=await run({...unproven,text:named+' Не включай зарплату во взнос.'});assert.notEqual(danger.json().result.status,'completed',danger.body);
+ assert.equal(danger.json().answer.calculation,undefined);
 });

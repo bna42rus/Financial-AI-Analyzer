@@ -1,3 +1,4 @@
+import {stripRetainedFields} from './condition-coverage.ts';
 import {cashBufferLexical} from '../cash-buffer-lexical.ts';
 import {expressionLabels,expressionPatch} from './financial-expression.ts';
 import {isExtendedDecisionKind,extendedDecisionLabels} from './extended-financial-decisions.ts';
@@ -687,13 +688,26 @@ function naturalCardGrace(clauses:string[],quote:string):SimpleIntent|null{
  return calculation('card_grace',{statementRubles,alreadyPaidRubles,graceThrough,asOf:date},quote);
 }
 function depositCapitalization(phrase:string):boolean|null{
- const change=phrase
+ const normalized=stripRetainedFields(phrase,{сумму:'principal',ставку:'rate',срок:'months',пополнение:'addition',пополнения:'addition',капитализацию:'capitalization'},'capitalization');
+ if(normalized===null)return null;
+ const change=normalized
   .replace(/^(?:(?:оставь|возьми) (?:тот же|прежний) (?:вклад|депозит)[.!;]\s+|оставь (?:тот же|прежний) (?:вклад|депозит), (?:но )?)/u,'')
   .replace(/^(?:а )?теперь /u,'');
  if(change==='с капитализацией'||change==='с ежемесячной капитализацией')return true;
  if(change==='без капитализации')return false;
  if(/^(?:считай,? что )?(?:эти же )?проценты (?:банк )?выплачивает отдельно(?: и на них проценты не идут)?(?:[.;] (?:больше ничего (?:в расчете )?не меняй|остальные условия сохрани))?(?:[.;] сколько процентов и сколько всего денег получу)?$/u.test(change))return false;
 
+ // The changed relation consists of four typed components, not their order.
+ // No residual clause, new amount, conflicting polarity or invented cadence.
+ const cadence='(?:в конце каждого месяца|каждый месяц|ежемесячно)',subject='(?:начисленные )?проценты';
+ const relation='(не )?(?:прибавляй(?:те)?|добавляй(?:те)?|причисляй(?:те)?|прибавляются|добавляются|причисляются)';
+ const target='к (?:остатку|сумме(?: вклада)?|вкладу|телу вклада)';
+ const surface=change.replace(/^пусть /u,'');
+ const atoms=[cadence,subject,relation,target];
+ for(const order of [[0,1,2,3],[1,0,2,3],[2,1,0,3],[2,1,3,0],[1,2,3,0],[0,2,1,3]]){
+  const found=new RegExp('^'+order.map(i=>atoms[i]).join(' ')+'$','u').exec(surface);
+  if(found)return !found[1];
+ }
  const interest=/^(?:пусть )?(?:в конце каждого месяца|каждый месяц) проценты (не )?(?:прибавляются|добавляются|причисляются) к (?:остатку|сумме|вкладу)( и в следующем месяце тоже приносят проценты)?$/u.exec(change);
  if(!interest||interest[1]&&interest[2])return null;
  return !interest[1];
@@ -861,6 +875,15 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
   if(bands)return calculation('tax_by_rules',{bands},quote,{mode:'continue',conditions:'pin'});
   const rounding=/^(?:теперь )?округляй налог до (рубля|копеек)$/u.exec(phrase);
   if(rounding)return calculation('tax_by_rules',{rounding:rounding[1]==='рубля'?'ruble':'kopeck'},quote,{mode:'continue',conditions:'pin'});
+ }
+ // One or several explicitly named changes inherit only the same active
+ // calculator. The existing per-field validators handle signs, units and bounds.
+ if(!active.unresolvedFields?.length){
+  const spec=calculators.find(c=>c.kind===active.calculator&&!c.requiredPhrases?.length);
+  const named=/^(?:измени(?:те)?|поменяй(?:те)?|пересчитай(?:те)?|обнови(?:те)?) (?:условия: ?|параметры: ?)?(.+?)$/u.exec(phrase);
+  if(spec&&named){const values=labelled(spec,named[1]!);
+   if(values)return calculation(active.calculator,values,quote,{mode:'continue',conditions:'pin'});
+  }
  }
  if(active.calculator==='secured_loan'){
   const down=/^(?:(?:а )?если |теперь )?первоначальный взнос (?:будет |составит )?(.+)$/u.exec(phrase);

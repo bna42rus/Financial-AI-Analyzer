@@ -1,3 +1,4 @@
+import {goalConditions} from '../../../packages/analyzer/src/next/goal-condition-proof.ts';
 import {hasFreshScenarios,projectFreshScenarios} from './analyzer-next-scenario-projection.ts';
 import {composePrompt,promptRoute} from './analyzer-prompt-policy.ts';
 import type {LedgerFact} from './analyzer-ledger-entities.ts';
@@ -329,7 +330,11 @@ export function weakUnderstandingCall(input:ProviderInput,stored:CallReceipt|und
   const expanded=availableTopLevelBindings(extendNextUnderstandingContract(base,projected,undefined,true),projected);
   prior=compact?compactUnderstandingCall(expanded):expanded;
  }else prior=priorWeakUnderstandingCall(input,undefined,compact);
- const next=composePrompt(prior,input,locked,resume,candidates);
+ const priorNext=composePrompt(prior,input,locked,resume,candidates);
+ if(stored&&nextCallFingerprint(priorNext)===stored.fingerprint)return priorNext;
+ const conditions=goalConditions(input.question);
+ const next=conditions&&conditions.facts.length?{...priorNext,prompt:priorNext.prompt+'\nДля задачи накоплений goalFacts — проверенные поля текущей реплики, с цитатой и единицей. Не повторяй их в edits, не переопределяй значения или роли. Сервер применит их сам для goal. Определи назначение задачи и не пропускай остальные условия. Неизвестные роли уточняй.',
+  input:{...priorNext.input as object,goalFacts:conditions.facts.map(({field,value,quote})=>({field,value,quote,unit:field==='months'?'month':field==='annualRatePercent'?'percent_per_year':field==='incomeBasis'?'basis':field==='monthlyIncomeRubles'||field==='monthlyLivingRubles'?'RUB_per_month':'RUB'}))}}:priorNext;
  if(!stored||nextCallFingerprint(next)===stored.fingerprint)return next;
  for(const version of [2,1] as const){const old=composePrompt(prior,input,locked,resume,candidates,version);if(nextCallFingerprint(old)===stored.fingerprint)return old;}
  return priorWeakUnderstandingCall(input,stored,compact,entityRoles);

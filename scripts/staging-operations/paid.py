@@ -273,5 +273,8 @@ if __name__ == "__main__":
     os.umask(0o077)
     try:
         main()
-    except Exception:
-        sys.exit("STAGING_PAID_JOB_BLOCKED")
+    except Exception as error:
+        # Keep operational origins distinct without leaking URLs, secret fields,
+        # provider responses or traceback text. An unknown exception is opaque.
+        code=str(error)
+        sys.exit(code if re.fullmatch(r"(?:PREFLIGHT|ROUTING|STAGING|AI_COST)_[A-Z_0-9]{2,90}",code) else "STAGING_PAID_JOB_BLOCKED")

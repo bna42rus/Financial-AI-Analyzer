@@ -166,5 +166,6 @@ def prepare_job(controller, draft_path, evidence_path, run, staging):
 if __name__ == "__main__":
     try:
         main()
-    except Exception:
-        raise SystemExit("STAGING_ACCEPTANCE_OWNER_OPERATION_FAILED") from None
+    except Exception as error:
+        code=str(error)
+        raise SystemExit(code if re.fullmatch(r"(?:PREFLIGHT|ROUTING|STAGING|AI_COST)_[A-Z_0-9]{2,90}",code) else "STAGING_ACCEPTANCE_OWNER_OPERATION_FAILED") from None

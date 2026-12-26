@@ -219,6 +219,8 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     weakReady:provider.readiness?.weak===undefined||provider.readiness.weak==='ready',
     weakRecovery:provider.weakRecovery===true,ordinaryAbstention:true,
     observe:(stage,ms)=>{timings[stage+'Ms' as 'routeMs'|'prepareMs'|'verifyMs'|'executeMs']+=Math.round(ms);},
+    conditionProof:rule=>{timings.conditionProof=rule;},
+    reviewRisk:reason=>{timings.reviewRisk=reason;},
     reviewDecision:decision=>{timings.reviewDecision=decision;},
     readReport:(queries,modelVersion,goalBudget,parentBound)=>within(async db=>{
      const snapshot=reportSnapshot(db,parentBound||!!goalBudget||queries.some(q=>q.monthlyEvidence));

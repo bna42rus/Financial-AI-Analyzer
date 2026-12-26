@@ -1,3 +1,5 @@
+import {conditionRoute,type ReviewRisk} from './analyzer-condition-route.ts';
+import {provedGoalOpening} from '../../../packages/analyzer/src/next/goal-condition-proof.ts';
 import {bindFreshScenarioReply} from './analyzer-next-scenario-projection.ts';
 import {mentionedLedgerNames,ledgerContextSignal,proveCompleteLedger,proveSpecializedLedger} from './analyzer-ledger-entities.ts';
 import {gapText,hasPromptPolicy,normalizeDelta,readGap,resolveGap,type Gap} from './analyzer-prompt-policy.ts';
@@ -112,7 +114,7 @@ function keepCompositionRead(entry:ReadExecution):boolean{
 type GraphRun=Parameters<import('../../../packages/analyzer/src/next/tasks.ts').GraphReadSnapshot>[0];
 export type NextDiagnosticCode=WireNormalization|WireIssue|InterpretationDetail|'bare_intent_v1'|'invalid_wire'|'missing_evidence'|'confirmed_truncation'|'semantic_contradiction'|'review_invalid'|'review_reject';
 export type NextReviewDecision='not_reached'|'local_grammar'|'server_proof'|'model_review';
-export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{ordinaryAbstention?:true;entityNames?:(question:string)=>Promise<ExtraEntities>;refreshEvidence?:(previous:ReadTask,currentDependencyIds:string[])=>Promise<string>;classification?:(request:ClassificationDialogRequest)=>Promise<{text:string;dependencyIds:string[]}>;strong?:()=>AssistantModel;weakReady?:boolean;weakRecovery?:boolean;diagnose?:(code:NextDiagnosticCode,stage?:'retry')=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[];scopedContextAccepted?:true}>;savingsFollowup?:(request:SavingsFollowup,prior:SavingsReviewPrior|null)=>Promise<SavingsReviewResult>;monthlyReport?:(request:Extract<MonthlyFinancialReport,{kind:'month'}>,global:Environment['global'])=>Promise<{answer:Answer;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget:boolean|undefined,parentBound:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void,onEvidence:(ids:readonly string[])=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest,freshBankTerms?:true)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>;obligations?:(request:NonNullable<ReturnType<typeof obligationDialogRequest>>)=>Promise<ObligationDialogResult>;registryRead?:(request:RegistryReadRequest)=>Promise<ObligationDialogResult>}){
+export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{ordinaryAbstention?:true;conditionProof?:(rule:'source_goal_roles_v1'|'source_calculator_edits_v1')=>void;reviewRisk?:(r:ReviewRisk)=>void;entityNames?:(question:string)=>Promise<ExtraEntities>;refreshEvidence?:(previous:ReadTask,currentDependencyIds:string[])=>Promise<string>;classification?:(request:ClassificationDialogRequest)=>Promise<{text:string;dependencyIds:string[]}>;strong?:()=>AssistantModel;weakReady?:boolean;weakRecovery?:boolean;diagnose?:(code:NextDiagnosticCode,stage?:'retry')=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[];scopedContextAccepted?:true}>;savingsFollowup?:(request:SavingsFollowup,prior:SavingsReviewPrior|null)=>Promise<SavingsReviewResult>;monthlyReport?:(request:Extract<MonthlyFinancialReport,{kind:'month'}>,global:Environment['global'])=>Promise<{answer:Answer;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget:boolean|undefined,parentBound:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void,onEvidence:(ids:readonly string[])=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest,freshBankTerms?:true)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>;obligations?:(request:NonNullable<ReturnType<typeof obligationDialogRequest>>)=>Promise<ObligationDialogResult>;registryRead?:(request:RegistryReadRequest)=>Promise<ObligationDialogResult>}){
   env={...env,marketSourcesOnly:true};
   const routeStarted=performance.now();
   const deadline=additional?.deadline??routeStarted+nextModelDeadlineMs;
@@ -430,7 +432,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const activeGoal=state&&!state.pending&&!explicitNewCompositionTask(localText)?state.history.find(task=>task.handle===state.active):undefined;
   const goalEdits=pendingGoal?.draft.kind==='goal'?goalLocalEdits(localText,pendingGoal.draft):
    activeGoal&&'goal' in activeGoal&&activeGoal.goal?goalLocalEdits(localText,activeGoal.goal):null;
-  const opening=state&&!hasRoute&&!state.pending&&!state.failure&&!state.running&&!dependent&&!explicitGraph?simpleGoalOpening(localText):null;
+  const opening=state&&!hasRoute&&!state.pending&&!state.failure&&!state.running&&!dependent&&!explicitGraph?(simpleGoalOpening(localText)??provedGoalOpening(localText)):null;
   const goalLocal:Intent|null=opening?{version:intentVersion,action:'goal',binding:{mode:'new'},parameters:opening,presentation:{format:'auto',detail:'normal'}}:goalEdits?{version:intentVersion,action:'goal',binding:pendingGoal?{mode:'answer',clarification:pendingGoal.handle,option:null}:{mode:'continue',conditions:'pin'},parameters:goalEdits,presentation:{format:'auto',detail:'normal'}}:null;
   const pendingComposition=!!pendingGoal||state?.pending?.draft.kind==='composed_report'&&!explicitNewCompositionTask(localText);
   const clarification=state&&!dependent?(localCalculatorClarification(localText,state)??localComposedLoanClarification(localText,state)??localComposedReadClarification(localText,state)):null;
@@ -548,6 +550,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    for(const change of result.normalizations)additional?.diagnose?.(change);
    return {issue:result.issue,value:result.issue?null:checkedAmount(normalize(result.value))};
   };
+  let policyGap:Gap|null=null;
   let interpretedBy:string|null=null;
   const recordRoute=async(reason:NextModelRoute['reason'])=>{
    if(performance.now()>=deadline)throw new AssistantError('ASSISTANT_TURN_DEADLINE');
@@ -694,6 +697,12 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     if(!existingReview&&sharedReportEvidence(env.question,env.date)){
      additional?.diagnose?.('missing_evidence');return false;
     }
+    if(additional?.ordinaryAbstention&&!existingReview&&!journal.receipt.route){
+     const choice=conditionRoute(env.question,snapshot,reply,compiled);
+     if(choice.kind==='proved'){additional.conditionProof?.(choice.rule);additional.reviewDecision?.('server_proof');return true;}
+     if(choice.kind==='clarify'){policyGap={field:choice.field,quote:choice.quote,known:[]};additional.reviewDecision?.('server_proof');return false;}
+     additional.reviewRisk?.(choice.reason);
+    }
     additional?.reviewDecision?.('model_review');
     let accepted=false;
     try{
@@ -755,10 +764,16 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    savingsReview:additional?.savingsFollowup?async (request,prior)=>{const r=await additional.savingsFollowup!(request,prior);for(const id of r.dependencyIds)specialDependencies.add(id);return r;}:undefined},
   };
   const preExecutionState=session.snapshot();
-  const result=local?await session.runLocal(env,local,{...services,reviewLocal:async(_reply,compiled)=>{
+  const execution=local?await session.runLocal(env,local,{...services,reviewLocal:async(_reply,compiled)=>{
    if(composed&&!isDeepStrictEqual(compiled,composed.compiled))return false;
+   if(local.action==='goal'&&local.binding.mode==='new'&&opening&&provedGoalOpening(localText))additional?.conditionProof?.('source_goal_roles_v1');
+   if(local.action==='calculate'&&local.binding.mode==='continue'&&local.parameters.edits.length&&compiled?.preparation.status==='ready')additional?.conditionProof?.('source_calculator_edits_v1');
    additional?.reviewDecision?.('local_grammar');return true;
   }}):await session.run(env,provider,services);
+  const withheld=policyGap as Gap|null;
+  const result:TurnResult=withheld&&execution.status==='failed'&&execution.code==='SEMANTIC_REVIEW_REJECTED'?
+   {status:'ambiguous',code:'TASK_CLARIFICATION_REQUIRED',replayed:execution.replayed,understandingCalls:execution.understandingCalls,asOfRevision:execution.asOfRevision,historical:execution.historical}:execution;
+  if(withheld){abstained=true;gap=withheld;}
   const savedGap=gap as Gap|null;
   if(result.status==='ambiguous'&&abstained&&savedGap&&!session.snapshot().pending&&!session.snapshot().running){
    await authorize();

@@ -34,13 +34,13 @@ function offlineMeasurements(rows,observed){
 }
 export function offlineEvidence(fixtures,log,commit){
  if(!revision.test(commit))throw Error('OFFLINE_EVIDENCE_REVISION_REQUIRED');
- const planned=new Map();
+ const planned=new Map(),turns=new Map();
  for(const f of fixtures){
   if(!sha.test(f.sha256)||f.corpus!=='public_dev')throw Error('OFFLINE_EVIDENCE_FIXTURE_INVALID');
   for(const s of f.scenarios)for(const [i,t] of s.turns.entries()){
    const name=s.id+'-t'+String(i+1).padStart(2,'0'),key=f.sha256+'/'+name;
    if(planned.has(key))throw Error('OFFLINE_EVIDENCE_DUPLICATE_PLAN');
-   planned.set(key,{fixture:f.id,sha256:f.sha256,case:name,links:s.links,variant:s.variant,expectedRoute:t.route,turn:i+1,...(t.calendarOracle?{calendarOracle:t.calendarOracle}:{}),...(f.execution!==undefined?{execution:f.execution}:{}),...(t.proposalOracle?{proposalOracle:t.proposalOracle}:{}),...(t.revisionMutation?{revisionMutation:t.revisionMutation}:{}),status:'NOT_RUN',reason:'EVIDENCE_MISSING',ms:null,calls:null,inputTokens:null,outputTokens:null,simulatedSpentAtoms:null,heldAtoms:null});
+   turns.set(key,t);planned.set(key,{fixture:f.id,sha256:f.sha256,case:name,links:s.links,variant:s.variant,expectedRoute:t.route,turn:i+1,...(t.calendarOracle?{calendarOracle:t.calendarOracle}:{}),...(f.execution!==undefined?{execution:f.execution}:{}),...(t.proposalOracle?{proposalOracle:t.proposalOracle}:{}),...(t.revisionMutation?{revisionMutation:t.revisionMutation}:{}),status:'NOT_RUN',reason:'EVIDENCE_MISSING',ms:null,calls:null,inputTokens:null,outputTokens:null,simulatedSpentAtoms:null,heldAtoms:null});
   }
  }
  const seen=new Set(),violations=[];
@@ -57,7 +57,7 @@ export function offlineEvidence(fixtures,log,commit){
   const route=typeof row.actualRoute==='string'&&fixtureRouteMatches(entry.expectedRoute,row.actualRoute)&&Object.hasOwn(routeCallCounts,row.actualRoute)&&routeCallCounts[row.actualRoute].includes(row.calls);
   const exact=Array.isArray(row.links)&&JSON.stringify(row.links)===JSON.stringify(entry.links)&&row.variant===entry.variant;
   const zeroLocal=row.actualRoute!=='server'||row.calls===0&&row.inputTokens===0&&row.outputTokens===0&&row.spentAtoms==='0';
-  const equivalent=row.routeOk===false&&verifyServerEquivalence(entry.sha256,entry.case,entry.expectedRoute,row);
+  const equivalent=row.routeOk===false&&verifyServerEquivalence(entry.sha256,entry.case,entry.expectedRoute,row,turns.get(key));
   const proofOk=row.routeEquivalence===undefined?!equivalent:equivalent;
   const passed=proofOk&&row.status==='PASS'&&measurements&&row.heldAtoms==='0'&&row.statusOk===true&&(row.routeOk===true&&route||equivalent)&&exact&&checks?.length===0&&zeroLocal&&calendarEvidenceMatches(entry.calendarOracle,row.calendarAnchor)&&
     (entry.execution!==undefined?row.isolatedUnchanged===true:row.isolatedUnchanged===undefined)&&proposalEvidenceMatches(entry.proposalOracle,row.proposalObservation)&&revisionEvidenceMatches(entry.revisionMutation,row.mutationObservation);
@@ -75,12 +75,12 @@ export function verifyOfflineAcceptanceEvidence(fixtures,report,commit){
  const fail=()=>{throw Error('ACCEPTANCE_OFFLINE_EVIDENCE_REQUIRED');};
  if(!revision.test(commit)||!report||report.version!=='cashneuro-offline-acceptance-evidence/1'||report.kind!=='synthetic_http'||report.commit!==commit||
     report.paidCalls!==0||report.actualProviderSpendAtoms!=='0'||report.status!=='PASS'||!Array.isArray(report.violations)||report.violations.length||!Array.isArray(report.rows))fail();
- const expected=new Map();
+ const expected=new Map(),turns=new Map();
  for(const f of fixtures){if(!sha.test(f.sha256)||f.corpus!=='public_dev')fail();}
  for(const f of fixtures)for(const s of f.scenarios)for(const [i,t] of s.turns.entries()){
   const name=s.id+'-t'+String(i+1).padStart(2,'0'),key=f.sha256+'/'+name;
   if(expected.has(key))fail();
-  expected.set(key,{fixture:f.id,sha256:f.sha256,case:name,links:s.links,variant:s.variant,expectedRoute:t.route,turn:i+1,...(t.calendarOracle?{calendarOracle:t.calendarOracle}:{}),...(f.execution!==undefined?{execution:f.execution}:{}),...(t.proposalOracle?{proposalOracle:t.proposalOracle}:{}),...(t.revisionMutation?{revisionMutation:t.revisionMutation}:{})});
+  turns.set(key,t);expected.set(key,{fixture:f.id,sha256:f.sha256,case:name,links:s.links,variant:s.variant,expectedRoute:t.route,turn:i+1,...(t.calendarOracle?{calendarOracle:t.calendarOracle}:{}),...(f.execution!==undefined?{execution:f.execution}:{}),...(t.proposalOracle?{proposalOracle:t.proposalOracle}:{}),...(t.revisionMutation?{revisionMutation:t.revisionMutation}:{})});
  }
  if(!expected.size||report.planned!==expected.size||report.rows.length!==expected.size||
     report.counts?.PASS!==expected.size||['FAIL','BLOCKED','NOT_RUN'].some(k=>report.counts?.[k]!==0)||Object.keys(report.counts??{}).length!==4)fail();
@@ -88,7 +88,7 @@ export function verifyOfflineAcceptanceEvidence(fixtures,report,commit){
   const key=row?.sha256+'/'+row?.case,want=expected.get(key);
   if(!want||Object.keys(want).some(k=>JSON.stringify(row[k])!==JSON.stringify(want[k]))||row.status!=='PASS'||row.reason!==null||['execution','calendarOracle','proposalOracle','revisionMutation'].some(k=>!same(row[k],want[k]))||
      !calendarEvidenceMatches(want.calendarOracle,row.calendarAnchor)||
-     (want.execution!==undefined?row.isolatedUnchanged!==true:row.isolatedUnchanged!==undefined)||!proposalEvidenceMatches(want.proposalOracle,row.proposalObservation)||!revisionEvidenceMatches(want.revisionMutation,row.mutationObservation)||!Array.isArray(row.failedAssertions)||row.failedAssertions.length||!(row.routeEquivalence===undefined?fixtureRouteMatches(want.expectedRoute,row.actualRoute):verifyServerEquivalence(want.sha256,want.case,want.expectedRoute,row))||
+     (want.execution!==undefined?row.isolatedUnchanged!==true:row.isolatedUnchanged!==undefined)||!proposalEvidenceMatches(want.proposalOracle,row.proposalObservation)||!revisionEvidenceMatches(want.revisionMutation,row.mutationObservation)||!Array.isArray(row.failedAssertions)||row.failedAssertions.length||!(row.routeEquivalence===undefined?fixtureRouteMatches(want.expectedRoute,row.actualRoute):verifyServerEquivalence(want.sha256,want.case,want.expectedRoute,row,turns.get(key)))||
      !Object.hasOwn(routeCallCounts,row.actualRoute)||!routeCallCounts[row.actualRoute].includes(row.calls)||
      ![row.ms,row.calls,row.inputTokens,row.outputTokens].every(integer)||!atoms(row.simulatedSpentAtoms)||row.heldAtoms!=='0'||
      row.actualRoute==='server'&&(row.inputTokens!==0||row.outputTokens!==0||row.simulatedSpentAtoms!=='0'))fail();

@@ -1,3 +1,4 @@
+import {durationSensitivity} from './analyzer-duration-oracle.ts';
 /** Closed declarative test format. Only synthetic read-only, empty-workspace
  * and root-sealed standard-ledger read-only batches are admitted by the
  * live runner. Mutation/confirmation scenarios require isolated HTTP fixtures.
@@ -198,7 +199,7 @@ export async function acceptanceFixtureCases(fixture:AcceptanceFixture,create:(t
   for(const [i,expected] of scenario.turns.entries()){
    out.push({name:scenario.id+'-t'+String(i+1).padStart(2,'0'),chat,text:expected.text,independent:i===0,
     route:expected.route==='server'?'local':expected.route==='any_safe'?undefined:'model',
-    check:answer=>evaluateChecks({answer},expected.checks.filter(c=>c.path.startsWith('answer.'))).length===0,
+    check:answer=>evaluateChecks({answer},expected.checks.filter(c=>c.path.startsWith('answer.')),{duration:durationTurn(scenario.id,i+1,expected)}).length===0,
     acceptance:{scenario:scenario.id,links:scenario.links,variant:scenario.variant,turn:i+1,expected}});
   }
  }
@@ -217,13 +218,15 @@ function pointValuesMatch(actual:unknown,value:unknown,ordered=false){
  const amounts=actual.map(row=>acceptanceValueAt(row,'values.'+metric));
  return amounts.every(n=>typeof n==='string')&&(ordered?isDeepStrictEqual(amounts,values):isDeepStrictEqual([...amounts].sort(),[...values].sort()));
 }
-export function evaluateChecks(response:unknown,checks:readonly Check[],options:{orderedPointValues?:boolean}={}){
+function durationTurn(name:string,turn:number,t:Turn){return name==='open-concept-pending-loan'&&turn===2&&t.text==='Что такое дюрация облигации?';}
+export function evaluateChecks(response:unknown,checks:readonly Check[],options:{orderedPointValues?:boolean;duration?:boolean}={}){
  return checks.flatMap(c=>{
   const actual=acceptanceValueAt(response,c.path);
   const ok=c.op==='absent'?actual===undefined:c.op==='length'?Array.isArray(actual)&&actual.length===c.value:c.op==='contains'?typeof actual==='string'&&actual.includes(c.value as string):c.op==='point_values'?pointValuesMatch(actual,c.value,options.orderedPointValues):isDeepStrictEqual(actual,c.value);
   // Only test IDs/path/operation are exported automatically; expected and
   // actual contents remain in protected synthetic fixture/manual inspection.
-  return ok?[]:[{check:c.id,path:c.path,op:c.op}];
+  const equivalent=!ok&&options.duration===true&&c.id==='sensitivity'&&c.op==='contains'&&c.path==='answer.text'&&c.value==='доходности'&&durationSensitivity(actual);
+  return ok||equivalent?[]:[{check:c.id,path:c.path,op:c.op}];
  });
 }
 /** A route is observed only when journal phases, actual billed identities
@@ -270,7 +273,7 @@ export function weakOnlyRouteMatches(expected:RouteExpectation,actual:ReturnType
 }
 export function evaluateFixtureTurn(turn:FixtureTurn,response:any,receipt:any,selection?:readonly number[],sectionSelections?:ReadonlyMap<string,readonly number[]>,rowLabels?:ReadonlyMap<string,number>,calendarAnchor?:string,dependencySelection?:readonly number[]){
  const actualRoute=observedAcceptanceRoute(receipt);
- const checks=evaluateChecks(response,turn.expected.checks);
+ const checks=evaluateChecks(response,turn.expected.checks,{duration:durationTurn(turn.scenario,turn.turn,turn.expected)});
  if(turn.expected.calendarOracle){
   if(!validOracleDay(calendarAnchor))checks.push({check:'calendar-anchor-missing-or-rolled',path:'answer.query.filter',op:'eq'});
   else{

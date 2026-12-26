@@ -126,6 +126,7 @@ function gapDomain(question:string){
 const termReply=(s:string)=>/^(?:за |на |в течение )?(\d{1,3})\s*(месяц(?:а|ев)?|мес\.?|год(?:а)?|лет)$/iu.exec(s.trim().replace(/[.!?]+$/u,''));
 export function gapText(g:Gap,question=''){
  const kind=gapDomain(question);
+ if(g.field==='dependency'&&g.quote&&kind==='goal')return 'Как учесть условие «'+g.quote+'» в плане накопления: оно меняет доступный ежемесячный взнос или это отдельный сценарий? Уже названные суммы сохранены.';
  if(kind==='goal'){
   const facts=goalEvidence(question),target=facts.some(f=>f.field==='targetRubles'||f.field==='priceRubles'),term=facts.some(f=>f.field==='months'),initial=facts.some(f=>f.field==='initialRubles');
   if((g.field==='period'&&term||g.field==='amount'&&target)&&!initial)return 'Сколько денег уже отложено на эту цель? Если начинаете с нуля, так и напишите.';
