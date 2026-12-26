@@ -1,0 +1,515 @@
+#!/usr/bin/python3
+"""Read-only inventory or owner-operated, resumable preparation of native weak-only jobs.
+Never the model client: every live request is made by the installed original worker.
+"""
+import argparse
+import datetime as dt
+import fcntl
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from decimal import Decimal
+
+SHA='88afab69271abe489514e708f3a9df12c2530cb6'
+PACK='public-model-dialogues-v1'
+ROOT=Path('/srv/cashneuro/staging/backend-releases')/SHA
+OPS=Path('/usr/local/lib/cashneuro-staging-operations-v1')
+JOBS=Path('/var/lib/cashneuro-staging-promotion/paid')
+PERMITS=Path('/etc/cashneuro-analyzer-acceptance')
+STATE=Path('/var/lib/cashneuro-native-model-dialogues')/SHA
+ACCOUNTING=Path('/etc/cashneuro/ai/assistant-staging.json')
+ENV={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LANG':'C.UTF-8'}
+EACH=2225201920
+PER_TURN=3*EACH
+MODEL='openai/gpt-oss-120b'
+PINS={
+ 'empty-calculators-and-routes':'fd2797cd8f24ad3241fa8ce20edf9ac4e0e989ccb70d01d3cae28551c6941a48',
+ 'standard-ledger-model-routes':'94ecf6058c2c00cf1d34d2684fd05fea9c42bffce81e1310dcd3f2a3b0c286dd',
+ 'empty-advanced-dialogues':'2edbff70133cd53b4a56fcec8018224e3d216cbc2f825e07fab3ac9f0f9868eb',
+ 'empty-goal-advice':'c6527548eb1118df348725c6909ee774fda30e31284e41aaa5ccf7a51aabfea1',
+ 'goal-history-advice':'fe55bbc39632d92dfab968341a9d4ffb28dfb815501a12a9d8fb035fcc3f5e79'}
+MANIFEST='257dc358f8e12ebdbf246747c097d7f7cd9487514e5cd28ba8352a7dfb32c110'
+def require(ok,code):
+    if not ok: raise ValueError(code)
+def show(v):print(json.dumps(v,ensure_ascii=False,separators=(',',':')),flush=True)
+def digest(b):return hashlib.sha256(b).hexdigest()
+def rub(a):return str(Decimal(a)/10**9)
+def bounded(x):return type(x) is int and x>=0
+def capvalue(v):
+    require(isinstance(v,str) and re.fullmatch(r'[0-9]{1,4}(?:\.[0-9]{1,9})?',v),'EXPLICIT_CAP_REQUIRED')
+    n=int(Decimal(v)*10**9);require(PER_TURN<=n<=1000*10**9,'CAMPAIGN_CAP_OUT_OF_RANGE');return n
+def native(path):
+    sp=importlib.util.spec_from_file_location(path.stem.replace('-','_'),path);m=importlib.util.module_from_spec(sp);sp.loader.exec_module(m);return m
+def command(args,stdin=None,timeout=60,ok=(0,),cwd='/'):
+    v=subprocess.run(args,input=stdin,capture_output=True,env=ENV,timeout=timeout,cwd=cwd)
+    if v.returncode not in ok:
+        codes=re.findall(rb'(?m)^(?:Error: )?((?:STAGING_|ACCEPTANCE_|OFFLINE_|BENCH_|PREFLIGHT_|ROUTING_)[A-Z_0-9]{2,100})\s*$',v.stderr[-5000:])
+        raise ValueError(codes[-1].decode() if codes else 'NATIVE_COMMAND_FAILED')
+    require(len(v.stdout)<=20_000_000,'NATIVE_OUTPUT_LIMIT');return v.stdout
+def load_catalog(root):
+    cases=[];manifest=[]
+    for f,h in PINS.items():
+        raw=(root/'docs/architecture/analyzer-v2/fixtures'/(f+'.json')).read_bytes()
+        require(digest(raw)==h,'REGISTERED_FIXTURE_CHANGED');v=json.loads(raw)
+        require(v['corpus']=='public_dev' and not v.get('execution') and v['id']==f,'REGISTERED_SCOPE_INVALID')
+        for s in v['scenarios']:
+            ts=s['turns']
+            if not any(t['route']!='server' for t in ts) or (v['dataSet']=='standard_ledger' and len(ts)==1):continue
+            require(all(any(c['path']=='answer.proposal' and c['op']=='absent' for c in t['checks']) and not any(k in t for k in ('proposalOracle','revisionMutation','transportFault','replayFault')) for t in ts),'NO_WRITE_PROOF_REQUIRED')
+            cases.append({'fixture':f,'dataset':v['dataSet'],'id':s['id'],'turns':ts})
+            manifest.append([f,h,s['id'],len(ts)])
+    require(len(cases)==40 and len({c['id'] for c in cases})==40 and sum(len(c['turns']) for c in cases)==159
+        and digest(json.dumps(manifest,separators=(',',':')).encode())==MANIFEST,'CAMPAIGN_MANIFEST_CHANGED')
+    # Start with open financial dialogues, not the two short historical routing probes.
+    order=['empty-advanced-dialogues','goal-history-advice','empty-goal-advice','standard-ledger-model-routes','empty-calculators-and-routes']
+    return sorted(cases,key=lambda c:order.index(c['fixture']))
+def next_job(cases,closed,remaining):
+    pending=[s for s in cases if s['id'] not in closed]
+    maxturns=min(25,remaining//PER_TURN)
+    if not pending:return []
+    first=next((s for s in pending if len(s['turns'])<=maxturns),None)
+    require(first is not None,'NEXT_WHOLE_DIALOGUE_WORST_CASE_EXCEEDS_BALANCE')
+    job=[];size=0
+    for s in pending:
+        n=len(s['turns'])
+        if s['fixture']==first['fixture'] and n+size<=maxturns:
+            job.append(s);size+=n
+    return job
+def planned(cases,limit):
+    closed=set();groups=[]
+    while len(closed)<len(cases):
+        job=next_job(cases,closed,limit);groups.append(job);closed.update(s['id'] for s in job)
+    return groups
+def summary(cases,limit=None):
+    v={'package':PACK,'activeSha':SHA,'manifestSha256':MANIFEST,'scenarios':len(cases),'turns':sum(len(s['turns']) for s in cases),
+       'originalPredicates':sum(len(t['checks']) for s in cases for t in s['turns']),'dialogues':sum(len(s['turns'])>1 for s in cases),'modelExpectedTurns':sum(t['route']!='server' for s in cases for t in s['turns']),
+       'fixtureCounts':{f:{'scenarios':sum(s['fixture']==f for s in cases),'turns':sum(len(s['turns']) for s in cases if s['fixture']==f)} for f in PINS},
+       'weakModelOnly':MODEL,'mandatoryProviderCalls':0,'maxPerTurn':3,'oneFullReserveRub':rub(EACH),'oneWholeTurnMaxRub':rub(PER_TURN),
+       'allTurnsAbsoluteUpperRub':rub(159*PER_TURN),'paidCalls':0,'chatDeletion':False,'originalOracles':True,'formalAcceptance':False}
+    if limit:v.update(campaignCapRub=rub(limit),jobsIfZeroCost=len(planned(cases,limit)) if limit>=9*PER_TURN else None)
+    return v
+def safe_file(path,maxsize=16_000_000,root=True):
+    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as f:
+        st=os.fstat(f.fileno());require(stat.S_ISREG(st.st_mode) and st.st_nlink==1 and 0<st.st_size<=maxsize and (not root or st.st_uid==0 and not st.st_mode&0o022),'UNTRUSTED_EVIDENCE_FILE')
+        b=f.read(maxsize+1);require(len(b)==st.st_size,'EVIDENCE_SIZE_CHANGED');return b
+def atomic_json(path,v):
+    raw=json.dumps(v,sort_keys=True,ensure_ascii=False).encode()+b'\n';require(len(raw)<=12_000_000,'CAMPAIGN_JOURNAL_CAPACITY_REQUIRED')
+    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
+        tmp=Path(f.name);os.fchmod(f.fileno(),0o600);f.write(raw);f.flush();os.fsync(f.fileno())
+    try:os.replace(tmp,path);fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY);os.fsync(fd);os.close(fd)
+    finally:tmp.unlink(missing_ok=True)
+def validate_price(settings):
+    p=settings['cost']['price'];require(settings.get('realm')=='staging/finance' and settings.get('monthly',{}).get('version')=='cashneuro-staging-monthly/3'
+      and p.get('currency')=='RUB' and p.get('version')=='cloud-261015-oss120' and (p.get('inputRubPerMillion'),p.get('outputRubPerMillion'))==('15.86','61'),'PRICE_OR_REALM_CHANGED')
+    return p
+def owner_for(db,account):
+    e=account['email'].lower().encode().hex()
+    u=db.run(['/usr/bin/docker','exec','-i',db.database(),'sh','-c','exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d finance_staging -Atq'],
+      "BEGIN READ ONLY; SET LOCAL statement_timeout='5s'; SELECT user_id FROM commerce.account_directory WHERE status='active' AND lower(email)=convert_from(decode('"+e+"','hex'),'UTF8'); ROLLBACK;").strip()
+    require(re.fullmatch(r'[A-Za-z0-9_-]{1,256}',u),'SYNTHETIC_OWNER_UNPROVED');return u
+def sql(db,q):
+    return db.run(['/usr/bin/docker','exec','-i',db.database(),'sh','-c','exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d finance_staging -Atq'],
+      "BEGIN READ ONLY; SET LOCAL statement_timeout='10s'; "+q+"; ROLLBACK;").strip()
+def as_text(s):return "convert_from(decode('"+s.encode().hex()+"','hex'),'UTF8')"
+def offline_root():
+    p=Path('/var/lib')/('cashneuro-staging-tests-'+SHA);real=p.resolve()
+    require(real in (p,Path('/var/lib/private')/p.name),'OFFLINE_PATH_CHANGED')
+    return real
+def pick_evidence(ctl):
+    status=ctl.root_request('offline status '+SHA);require(status.get('phase')=='passed' and status.get('checks')==2220,'OFFLINE_CURRENT_SHA_REQUIRED')
+    root=offline_root()
+    # systemd DynamicUser owns its own report, not any other release's.
+    fs=[f for f in root.glob('*/http.evidence.json') if re.fullmatch('[a-f0-9]{64}',f.parent.name) and not f.parent.is_symlink()]
+    matching=[]
+    for f in fs:
+        b=safe_file(f,root=False);v=json.loads(b)
+        if v.get('commit')==SHA and v.get('planned')==2220 and v.get('status')=='PASS':matching.append((f.stat().st_mtime_ns,b))
+    require(matching,'NO_CURRENT_OFFLINE_REPORT');return max(matching,key=lambda a:a[0])[1]
+JS=r"""
+import {loadPublicAcceptanceFixtures} from './scripts/analyzer-v2-coverage.mjs';
+import {verifyOfflineAcceptanceEvidence} from './scripts/analyzer-offline-evidence.mjs';
+import {selectAcceptanceScenarios,assertRegisteredPublicAcceptanceFixture} from './scripts/analyzer-acceptance-fixture.ts';
+import {acceptanceBatchQuote,parseStagingAcceptancePermit,acceptanceQuestionHash} from './apps/api/src/analyzer-staging-acceptance-authorization.ts';
+import {assistantRuntimeManifest} from './apps/api/src/analyzer-assistant-manifest.ts';
+import {createHash,randomUUID} from 'node:crypto';import {readFileSync} from 'node:fs';
+const x=JSON.parse(readFileSync(0,'utf8')),F=await loadPublicAcceptanceFixtures();
+verifyOfflineAcceptanceEvidence(F,x.evidence,x.sha);
+if(!x.fixture){console.log(JSON.stringify({ok:true,planned:x.evidence.planned}));}
+else{
+ const f=selectAcceptanceScenarios(F.find(f=>f.id===x.fixture),x.ids);assertRegisteredPublicAcceptanceFixture(f,F);
+ if(f.execution||f.corpus!=='public_dev'||f.sha256!==x.fixtureHash||f.dataSet!==x.dataset)throw Error('DRAFT_SCOPE');
+ const source=(await assistantRuntimeManifest()).sourceSha256;if(source!==x.source)throw Error('RUNTIME_CHANGED');
+ const requests=f.scenarios.flatMap(s=>s.turns.map(t=>({id:randomUUID(),questionSha256:acceptanceQuestionHash(t.text)})));
+ const draft=parseStagingAcceptancePermit({version:'cashneuro-staging-acceptance-authorization/1',runId:randomUUID(),userId:x.owner,sourceSha256:source,dataset:f.dataSet,startsAt:new Date(Date.now()-1000).toISOString(),expiresAt:new Date(Date.now()+3600e3).toISOString(),quoteAtoms:String(acceptanceBatchQuote(requests.length,{price:x.price,inputTokens:131072,outputTokens:2400},'weak_only')),requests});
+ console.log(JSON.stringify(draft));
+}"""
+def gate(evidence,**kwargs):
+    return node_json(JS,{'evidence':json.loads(evidence),'sha':SHA,**kwargs})
+def digest_request(text):
+    # All selected public originals are already clean. Verify against native TS hashes too.
+    return digest(text.encode())
+def paired(scenarios):
+    return [(s,i,t) for s in scenarios for i,t in enumerate(s['turns'],1)]
+def make_job(cases,settings,owner,evidence,dir):
+    ids=[s['id'] for s in cases];f=cases[0]['fixture'];ds=cases[0]['dataset'];ps=paired(cases)
+    p=gate(evidence,fixture=f,ids=ids,fixtureHash=PINS[f],dataset=ds,owner=owner,source=settings['sourceSha256'],price=validate_price(settings))
+    require(p['userId']==owner and p['dataset']==ds and p['sourceSha256']==settings['sourceSha256'] and int(p['quoteAtoms'])==len(ps)*PER_TURN and
+      [r['questionSha256'] for r in p['requests']]==[digest_request(t['text']) for _,_,t in ps] and len(set(r['id'] for r in p['requests']))==len(ps),'NATIVE_DRAFT_CHANGED')
+    run=str(uuid.UUID(p['runId']));folder=dir/run;folder.mkdir(mode=0o700)
+    job={'version':'cashneuro-staging-acceptance-job/1','runId':run,'sha':SHA,'fixture':f,'scenarios':ids,'evidenceSha256':digest(evidence),'corpus':'public_dev','fixtureSha256':PINS[f]}
+    atomic_json(folder/'draft.json',p);atomic_json(folder/('job-'+run+'.json'),job)
+    return {'run':run,'ids':ids,'quote':int(p['quoteAtoms']),'phase':'draft'}
+
+AUDIT_JS=r"""
+import {loadPublicAcceptanceFixtures} from './scripts/analyzer-v2-coverage.mjs';
+import {liveAcceptanceEvidence} from './scripts/analyzer-live-evidence.mjs';
+import {selectAcceptanceScenarios} from './scripts/analyzer-acceptance-fixture.ts';
+import {routingLedgerSafe,stopsRoutingRun} from './scripts/analyzer-routing-selection.ts';
+import {readFileSync} from 'node:fs';
+const x=JSON.parse(readFileSync(0,'utf8')),F=await loadPublicAcceptanceFixtures(),f=selectAcceptanceScenarios(F.find(f=>f.id===x.fixture),x.ids);
+const out=liveAcceptanceEvidence(f,x.log,{runnerSha:x.sha,deployedSha:x.sha,offlineEvidenceSha:x.evidence,modelMode:'weak_only'});
+const rows=x.log.split(/\r?\n/u).filter(l=>l.startsWith('ACCEPTANCE_CASE ')).map(l=>JSON.parse(l.slice(16)));
+if(rows.some(r=>['PASS','FAIL'].includes(r.status)&&(!routingLedgerSafe(r,false,x.price)||stopsRoutingRun(r.code)||r.replayed!==false||r.billingChecked!==true||r.checks?.billing!==true)))throw Error('UNSAFE_RECEIPT');
+console.log(JSON.stringify(out));"""
+def node_json(js,obj):
+    return json.loads(command(['/usr/bin/unshare','--net','--','/usr/sbin/runuser','-u','cashneuro-acceptance-runner','-g','cashneuro-staging-code','--','/usr/bin/env','-i','PATH=/usr/bin:/bin','/usr/bin/node','--disable-warning=ExperimentalWarning','--experimental-transform-types','--input-type=module','-e',js],json.dumps(obj).encode(),90,cwd=ROOT))
+def values(log,prefix):return [json.loads(l[len(prefix):]) for l in log.splitlines() if l.startswith(prefix)]
+def linked_records(db,u,run,reqs):
+    # No free-form request or chat search. Load only immutable original sent IDs for this
+    # owner and project; output preparation projects the answer and never prints receipt bodies.
+    for i in [run,*reqs]:require(str(uuid.UUID(i))==i,'REQUEST_IDENTIFIER_INVALID')
+    ids=','.join("'"+i+"'::uuid" for i in reqs)
+    q=f"""SELECT coalesce(json_agg(json_build_object('id',t.id,'chat',t.chat_id,'epoch',t.chat_epoch,'text',t.request#>>'{{body,text}}',
+     'storedQuestion',m.question,'count',(SELECT count(*) FROM finance.analyzer_task_request z WHERE z.user_id=t.user_id AND z.chat_id=t.chat_id),
+     'answer',t.reply->'answer','result',t.reply->'result','calls',a.receipt->'calls','project',t.request#>>'{{binding,project}}',
+     'noAction',m.action_id IS NULL,'same',m.answer=t.reply->'answer','title',h.title)), '[]'::json)
+     FROM finance.analyzer_task_request t JOIN finance.assistant_run a ON (a.user_id,a.request_id)=(t.user_id,t.id)
+     JOIN finance.analyzer_message m ON (m.user_id,m.chat_id,m.id)=(t.user_id,t.chat_id,t.id)
+     JOIN finance.analyzer_chat h ON (h.user_id,h.id,h.epoch)=(t.user_id,t.chat_id,t.chat_epoch)
+     WHERE t.user_id={as_text(u)} AND t.id IN ({ids}) AND t.state='completed' AND t.request#>>'{{binding,project}}'={as_text('staging/acceptance/'+run)}"""
+    return {r['id']:r for r in json.loads(sql(db,q))}
+def bill_rows(db,run):
+    require(str(uuid.UUID(run))==run,'RUN_INVALID')
+    q="""SELECT coalesce(json_agg(json_build_object('request',request_id,'owner',user_id,'step',step,'state',state,
+      'model',quoted_model_version,'reported',reported_model_version,'reserved',reserved_atoms::text,'spent',settled_atoms::text,
+      'input',reported_input_tokens,'output',reported_output_tokens,'version',price->>'version') ORDER BY request_id,step),'[]'::json)
+      FROM commerce.ai_cost_reservation WHERE project_id="""+as_text('staging/acceptance/'+run)
+    return json.loads(sql(db,q))
+def safe_cost(rows,owner,allowed):
+    seen=set();spent=0
+    for b in rows:
+        key=(b['request'],b['step'])
+        require(key not in seen and b['request'] in allowed and b['owner']==owner and b['step'] in ('assistant_0','assistant_1','assistant_2')
+           and b['state']=='settled' and b['reported']==b['model']==MODEL and b['version']=='cloud-261015-oss120' and int(b['reserved'])==EACH
+           and bounded(b['input']) and bounded(b['output']) and b['input']<=131072 and b['output']<=2400
+           and int(b['spent'])==b['input']*15860+b['output']*61000<=EACH,'BILLING_RECONCILIATION_REQUIRED')
+        spent+=int(b['spent']);seen.add(key)
+    return spent
+def pretty(x,depth=0):
+    # Only public synthetic fixture-derived financial results are eligible. No internal IDs,
+    # transport metadata, tokens/credentials or private model deliberation in human output.
+    if depth>8:return '[глубина сокращена]'
+    if x is None or type(x) in (bool,int,float):return x
+    if isinstance(x,str):
+        x=re.sub(r'[\w.+-]+@[\w.-]+|https?://\S+|\b[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}\b|\d{12,}|[A-Za-z0-9_=-]{64,}','[скрыто]',x,flags=re.I)
+        return x[:2400]+('…' if len(x)>2400 else '')
+    if isinstance(x,list):return [pretty(v,depth+1) for v in x[:25]]
+    if isinstance(x,dict):return {k:pretty(v,depth+1) for k,v in x.items() if isinstance(k,str) and not re.search(r'(?:token|secret|password|handle|reasoning|thought|fingerprint|email|^id$|Ids?$)',k,re.I)}
+    return None
+def lookup(obj,path):
+    for k in path.split('.'):
+        if isinstance(obj,dict) and k in obj:obj=obj[k]
+        elif isinstance(obj,list) and k.isdigit() and int(k)<len(obj):obj=obj[int(k)]
+        else:return '[нет поля]'
+    return obj
+def model_fields(call):
+    v=call.get('value') if isinstance(call.get('value'),dict) else {}
+    i=v.get('intent') if isinstance(v.get('intent'),dict) else {}
+    p=i.get('parameters') if isinstance(i.get('parameters'),dict) else {}
+    return pretty({'phase':call.get('phase'),'state':call.get('state'),'code':call.get('code'),'relevance':v.get('relevance'),
+                  'action':i.get('action'),'parameters':p,'added':v.get('add'),'missing':v.get('missing'),
+                  'reviewAccepted':v.get('accepted') if isinstance(v.get('accepted'),bool) else None})
+def analyze_job(cases,job,draft,evidence,log,report,docs,rows,dbrows):
+    ps=paired(cases);run=job['run'];u=draft['userId']
+    require(report.get('runId')==run and report.get('runnerSha')==report.get('deployedSha')==SHA and report.get('modelMode')=='weak_only'
+        and report.get('fixtureSha')==PINS[cases[0]['fixture']] and report.get('offlineEvidenceSha')==evidence and report.get('planned')==len(ps),'EVIDENCE_SCOPE_CHANGED')
+    # A native first functional failure terminates THIS job. Only this known stop allows
+    # unsubmitted independent scenarios to be offered as a fresh owner-approved job.
+    stops=[l for l in log.splitlines() if l.startswith('STOP:')]
+    failed=report['counts']['FAIL']>0
+    require((not failed and report['status']=='PASS' and not report['violations'] and not stops) or
+     (failed and report['violations']==['RUNNER_FAILED'] and stops==['STOP: ACCEPTANCE_FIRST_FAILURE'] and report['counts']['FAIL']==1),
+     'NATIVE_JOB_RECONCILIATION_REQUIRED')
+    require(report['counts']['BLOCKED']==0,'UNPROVED_REQUEST_BLOCKED')
+    rr={r['case']:r for r in rows}
+    require(len(rr)==len(rows)==len(ps) and len(draft['requests'])==len(ps) and len(report['rows'])==len(ps),'TURN_SET_CHANGED')
+    actual=[];closed={};sent=set();failed_at=None;chats={};chatids=set()
+    for (s,i,t),p,g in zip(ps,draft['requests'],report['rows']):
+        name=s['id']+'-t'+str(i).zfill(2);r=rr[name];req=p['id']
+        require(g['case']==name and g['status']==r['status'] and p['questionSha256']==digest_request(t['text']),'TURN_BINDING_CHANGED')
+        if r['status']=='NOT_RUN':
+            require(failed_at is not None and r.get('requestId') is None and req not in docs,'UNEXPECTED_UNSENT_TURN')
+            if s['id']==failed_at:actual.append({'scenario':s['id'],'turn':i,'question':t['text'],'status':'BLOCKED_DEPENDENCY','calls':0})
+            continue
+        require(failed_at is None and req==r.get('requestId') and req not in sent and r['status'] in ('PASS','FAIL') and g['actualRoute'] in
+         ('server','weak_one','weak_review','weak_recovery_proof','weak_recovery_review') and r.get('replayed') is False,'UNSUPPORTED_ROUTE_OR_DUPLICATE')
+        require(g['actualRoute']==r['actualRoute'] and r['checks'].get('billing') is True and r['billingChecked'] is True and r.get('scenario')==s['id']
+          and r.get('turn')==i and r.get('expectedRoute')==t['route'],'BILLING_OR_ORIGINAL_ROUTE_PROOF_MISSING')
+        doc=docs[req];a=doc['answer'];result=doc['result'];billing=[b for b in dbrows if b['request']==req]
+        require(doc['text']==doc['storedQuestion']==t['text'] and doc['project']=='staging/acceptance/'+run and doc['noAction'] is True and doc['same'] is True
+           and doc['title']=='Автопроверка: '+s['fixture']+' / '+s['id'] and isinstance(a,dict) and 'proposal' not in a and result.get('replayed') is False
+           and result.get('status')==r.get('actualStatus') and len(doc['calls'])==len(billing)==r['calls']
+           and all(c.get('state')=='received' and c.get('phase') in ('understand','check_changes') for c in doc['calls'])
+           and int(r['heldAtoms'])==0 and sum(int(b['spent']) for b in billing)==int(r['spentAtoms'])
+           and sum(b['input'] for b in billing)==r['inputTokens'] and sum(b['output'] for b in billing)==r['outputTokens'],'SYNTHETIC_REPLY_OR_BILLING_CHANGED')
+        chat=(doc['chat'],doc['epoch']);require(chat==chats.get(s['id'],chat),'CONVERSATION_CHANGED')
+        if s['id'] not in chats:require(chat not in chatids,'CROSS_SCENARIO_CHAT');chats[s['id']]=chat;chatids.add(chat)
+        sent.add(req)
+        checks=[]
+        for c in t['checks']:
+            val=lookup({'answer':a,'result':result},c['path']);op=c['op']
+            if op=='length':val=len(val) if isinstance(val,list) else None
+            if op=='absent':val='absent' if val=='[нет поля]' else 'present'
+            if op=='point_values' and isinstance(val,list):val=[lookup(z,'values.'+c['value']['metric']) for z in val]
+            checks.append({'check':c['id'],'op':op,'expected':pretty(c.get('value','absent')),'actual':pretty(val),
+             'ok':not any(f['check']==c['id'] and f['path']==c['path'] for f in r.get('failedAssertions',[]))})
+        actual.append({'scenario':s['id'],'turn':i,'requestId':req,'question':t['text'],'status':r['status'],
+         'expectedStatus':t['status'],'actualStatus':result.get('status'),'answerText':pretty(a.get('text')),
+         'code':r.get('code'),'failureClass':r.get('failureClass'),'failedAssertions':r.get('failedAssertions',[]),'checks':checks,
+         'expectedRoute':t['route'],'observedRoute':r['actualRoute'],'originalRouteMatches':r['originalRouteOk'],
+         'nativeModelOutput':[model_fields(c) for c in doc['calls']],'calls':r['calls'],'inputTokens':r['inputTokens'],'outputTokens':r['outputTokens'],
+         'ms':r['ms'],'spentRub':rub(int(r['spentAtoms'])),'heldRub':'0'})
+        if r['status']=='FAIL':failed_at=s['id'];closed[s['id']]='FAIL'
+        elif i==len(s['turns']):closed[s['id']]='PASS'
+    require(set(docs)==sent and all(d['count']==sum(z['chat']==d['chat'] for z in docs.values()) for d in docs.values()),'UNSCOPED_CHAT_OR_EXTRA_REQUEST')
+    total=safe_cost(dbrows,u,sent);require(str(total)==report['measurements']['finalSpentAtoms'] and report['measurements']['finalHeldAtoms']=='0'
+       and sum(a['calls'] for a in actual)==len(dbrows)==report['measurements']['finalCalls'] and total<=job['quote'],'FINAL_COST_MISMATCH')
+    require(closed,'NO_SAFELY_COMPLETED_SCENARIO');return {'closed':closed,'turns':actual,'spentAtoms':total,'calls':len(dbrows)}
+def capture(db,cases,job,draft,evidence,settings):
+    run=job['run'];folder=JOBS/run
+    log=safe_file(folder/'http.log',8_000_000).decode()
+    report=node_json(AUDIT_JS,{'fixture':cases[0]['fixture'],'ids':job['ids'],'sha':SHA,'log':log,'evidence':evidence,'price':validate_price(settings)})
+    rows=values(log,'ACCEPTANCE_CASE ');sent=[r['requestId'] for r in rows if r.get('status') in ('PASS','FAIL') and r.get('requestId')]
+    require(sent and len(sent)==len(set(sent)) and set(sent)<=set(r['id'] for r in draft['requests']),'RECEIPT_SCOPE_UNKNOWN')
+    result=analyze_job(cases,job,draft,evidence,log,report,linked_records(db,draft['userId'],run,sent),rows,bill_rows(db,run))
+    result['nativeLogSha256']=digest(log.encode())
+    return result
+
+def environment():
+    require(os.geteuid()==0,'OWNER_SUDO_REQUIRED')
+    # The helper itself is separately pinned by digest in a private root directory
+    # (or installed under its exact root-owned release), never executed from owner git as root.
+    mod=Path(__file__).absolute()
+    for path in [*reversed(mod.parents),mod]:
+        st=path.lstat();require(st.st_uid==0 and not st.st_mode&0o022 and (stat.S_ISDIR(st.st_mode) if path!=mod else stat.S_ISREG(st.st_mode) and st.st_nlink==1),'UNTRUSTED_OPERATOR_PATH')
+    ctl=native(OPS/'scripts/staging-operations/ssh.py');pf=native(OPS/'scripts/staging-ssh-preflight.py')
+    require(pf.active_sha()==SHA,'ACTIVE_SHA_CHANGED')
+    db=native(OPS/'scripts/diagnose-analyzer-account-staging.py')
+    settings=json.loads(safe_file(ACCOUNTING,65536));validate_price(settings)
+    return ctl,pf,db,settings
+def state_summary(st):
+    closed={};spent=0;turns=[]
+    for j in st['jobs']:
+        if j['phase']!='finished':continue
+        r=j['result'];require(not (set(closed)&set(r['closed'])),'DUPLICATE_SCENARIO_RECEIPT')
+        closed.update(r['closed']);spent+=r['spentAtoms'];turns+=r['turns']
+    return closed,spent,turns
+def status(st,cases):
+    closed,spent,turns=state_summary(st);attempted=[r for r in turns if r['status'] in ('PASS','FAIL')]
+    v={'campaignStatus':'COMPLETE_WITH_FAILURES' if len(closed)==len(cases) and 'FAIL' in closed.values() else 'COMPLETE' if len(closed)==len(cases) else 'INCOMPLETE',
+       'scenariosPassed':sum(v=='PASS' for v in closed.values()),'scenariosFailed':sum(v=='FAIL' for v in closed.values()),'notRunScenarios':[s['id'] for s in cases if s['id'] not in closed],
+       'attemptedTurns':len(attempted),'passedTurns':sum(r['status']=='PASS' for r in turns),'failedTurns':sum(r['status']=='FAIL' for r in turns),'dependentTurnsNotSent':sum(r['status']=='BLOCKED_DEPENDENCY' for r in turns),
+       'serverOnlyTurns':sum(r['calls']==0 for r in attempted),'modelTurns':sum(r['calls']>0 for r in attempted),'modelCalls':sum(r['calls'] for r in turns),
+       'modelExpectedButLocalTurns':sum(r['expectedRoute']!='server' and r['calls']==0 for r in attempted),'modelCoverage':'OBSERVED' if any(r['calls'] for r in turns) else 'NO_PROVIDER_EXERCISED',
+       'settledRubReconciled':rub(spent),'totalRequestMs':sum(r['ms'] for r in attempted),'inputTokens':sum(r['inputTokens'] for r in attempted),'outputTokens':sum(r['outputTokens'] for r in attempted),
+       'capRub':rub(st['cap']),'pendingJob':next(({'run':j['run'],'phase':j['phase'],'quoteRub':rub(j['quote'])} for j in st['jobs'] if j['phase']!='finished'),None),
+       'failures':[{'case':r['scenario'],'turn':r['turn'],'reason':r['code'] or r['failureClass']} for r in attempted if r['status']=='FAIL'],'formalAcceptance':False}
+    return v
+def ensure_seal(pf,ds,renew):
+    if ds=='empty_workspace':return
+    acc=pf.dataset_account(ds);cmd=['/usr/bin/python3','-IB',str(ROOT/'scripts/provision-analyzer-standard-staging.py'),'--sha',SHA,'--account-stdin','--dataset',ds]
+    def invoke(flag):return subprocess.run([*cmd,flag],input=(acc['email']+'\n').encode(),capture_output=True,env=ENV,cwd='/',timeout=150)
+    check=invoke('--verify')
+    if check.returncode:
+        require(renew and check.stdout.strip()==b'ACCEPTANCE_SEAL_NOT_READY' and invoke('--renew-existing').returncode==0 and invoke('--verify').returncode==0,'EXISTING_SEAL_NOT_VERIFIED_'+ds.upper())
+def output_job(j):
+    for r in j['result']['turns']:show(r)
+def pending_preview(j,cases):
+    # A partial transcript is a clue, not reconciled money or acceptance. Report only
+    # stable status codes for original, known scenario/request pairs; no raw stdout.
+    p=JOBS/j['run']/'http.log'
+    if not p.exists():return
+    try:
+        log=safe_file(p,8_000_000).decode()
+        if not log.endswith('\n'):log=log.rsplit('\n',1)[0]+'\n'
+        draft=json.loads(safe_file(STATE/j['run']/'draft.json',16384));by={s['id']:s for s in cases}
+        wanted={s['id']+'-t'+str(i).zfill(2):(s['id'],i,t['text'],d['id']) for (s,i,t),d in zip(paired([by[k] for k in j['ids']]),draft['requests'])}
+        for r in values(log,'ACCEPTANCE_CASE '):
+            if r.get('status') not in ('FAIL','BLOCKED') or r.get('runId')!=j['run'] or r.get('case') not in wanted:continue
+            case,turn,q,rid=wanted[r['case']]
+            if r.get('requestId') not in (None,rid):continue
+            reason=r.get('code') or r.get('reason') or r.get('failureClass')
+            show({'kind':'UNRECONCILED_NATIVE_DIAGNOSTIC','scenario':case,'turn':turn,'question':q,'requestId':r.get('requestId'),
+                  'nativeStatus':r['status'],'reason':reason if isinstance(reason,str) and re.fullmatch('[A-Z_0-9]{2,100}',reason) else None})
+        stops=[l[6:] for l in log.splitlines() if l.startswith('STOP: ') and re.fullmatch('[A-Z_0-9]{2,100}',l[6:])]
+        if stops:show({'unreconciledStopReasons':stops})
+    except (OSError,ValueError,TypeError,KeyError):show({'kind':'INCOMPLETE_NATIVE_TRANSCRIPT','paidCallsConfirmed':None})
+def external_overlap(cases,known_runs):
+    # Existing matching native jobs on this same SHA could include starts not visible
+    # to this campaign; do not silently repeat. Do not read any unrelated job transcript.
+    for path in JOBS.glob('*/job.json'):
+        if path.parent.name in known_runs:continue
+        v=json.loads(safe_file(path,16384))
+        if v.get('sha')==SHA and v.get('fixture') in PINS and set(v.get('scenarios',[])) & {c['id'] for c in cases}:
+            raise ValueError('PREEXISTING_NATIVE_CASE_REQUIRES_RECONCILIATION')
+def run_campaign(args,cases,ctl,pf,db,settings,limit):
+    if args.report and not STATE.exists():show({'campaignStatus':'NOT_STARTED','paidCalls':0});return 0
+    if not args.report:
+        require(sys.stdin.isatty() and args.confirm==PACK,'INTERACTIVE_NATIVE_OWNER_REQUIRED')
+        for d in (STATE.parent,STATE):
+            if not d.exists():d.mkdir(mode=0o700)
+    for d in (STATE.parent,STATE):
+        st=d.lstat();require(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and not st.st_mode&0o077,'PRIVATE_CAMPAIGN_DIR_REQUIRED')
+    meta=STATE/'campaign.json'
+    if args.report and not meta.exists():show({'campaignStatus':'NOT_STARTED','paidCalls':0});return 0
+    with os.fdopen(os.open(STATE/'lock',(os.O_RDONLY if args.report else os.O_RDWR|os.O_CREAT)|os.O_NOFOLLOW,0o600),'r' if args.report else 'r+') as lock:
+        fcntl.flock(lock,(fcntl.LOCK_SH if args.report else fcntl.LOCK_EX)|fcntl.LOCK_NB)
+        if meta.exists():
+            st=json.loads(safe_file(meta,12_000_000))
+            require(st['sha']==SHA and st['manifest']==MANIFEST and st['pack']==PACK and (args.report or st['cap']==limit),'ORIGINAL_CAP_AND_PLAN_REQUIRED')
+        else:
+            st={'sha':SHA,'manifest':MANIFEST,'pack':PACK,'cap':limit,'jobs':[]}
+        if args.report:
+            for j in st['jobs']:
+                if j['phase']=='finished':output_job(j)
+                else:
+                    show({'pendingNativeStatus':ctl.root_request('paid status '+j['run'])});pending_preview(j,cases)
+            show(status(st,cases));return 0
+        # The signed-off full-SHA gate is mandatory even if a different release was tested.
+        evidence=pick_evidence(ctl);evidence_id=digest(evidence)
+        require(gate(evidence)=={'ok':True,'planned':2220} and st.get('evidence',evidence_id)==evidence_id,'ORIGINAL_VERIFIED_OFFLINE_REQUIRED')
+        st['evidence']=evidence_id;ep=STATE/'offline.json'
+        if ep.exists():require(digest(safe_file(ep))==evidence_id,'ORIGINAL_VERIFIED_OFFLINE_REQUIRED')
+        else:
+            with ep.open('xb') as f:f.write(evidence);f.flush();os.fsync(f.fileno())
+        atomic_json(meta,st)
+        by_id={s['id']:s for s in cases}
+        accounts={};owners={}
+        for ds in ('standard_ledger','empty_workspace','goal_history'):
+            acc=pf.dataset_account(ds);accounts[ds]=acc;owners[ds]=owner_for(db,acc)
+        require(len(set(owners.values()))==3,'DATASET_OWNERS_NOT_DISTINCT')
+        if not st['jobs']:
+            for ds,u in owners.items():
+                used=int(sql(db,'SELECT count(*) FROM finance.analyzer_chat WHERE user_id='+as_text(u)))
+                require(0<=used<=100-sum(c['dataset']==ds for c in cases),'INSUFFICIENT_TOTAL_CHAT_SLOTS_NO_DELETION')
+        # Never start another native permit until older grants are paused and actual costs
+        # rechecked. Reports remain tied to the original immutable SHA and owner.
+        for j in st['jobs']:
+            if j['phase']=='finished':
+                dp=json.loads(safe_file(STATE/j['run']/'draft.json',16384));ds=by_id[j['ids'][0]]['dataset']
+                require((PERMITS/('paused-'+j['run'])).is_file() and dp['userId']==owners[ds] and digest(safe_file(JOBS/j['run']/'http.log',8_000_000))==j['result']['nativeLogSha256'] and
+                    safe_cost(bill_rows(db,j['run']),owners[ds],{r['id'] for r in dp['requests']})==j['result']['spentAtoms'],'PREVIOUS_JOB_COST_CHANGED')
+        while True:
+            pf_sha=pf.active_sha();require(pf_sha==SHA,'ACTIVE_SHA_CHANGED')
+            closed,spent,_=state_summary(st);external_overlap(cases,{j['run'] for j in st['jobs']});current=[j for j in st['jobs'] if j['phase']!='finished'];require(len(current)<=1,'PARALLEL_GRANTS_DENIED')
+            if not current:
+                if len(closed)==len(cases):
+                    show(status(st,cases));return 0 if all(x=='PASS' for x in closed.values()) else 1
+                try:group=next_job(cases,closed,limit-spent)
+                except ValueError:show(status(st,cases));raise
+                ds=group[0]['dataset'];ensure_seal(pf,ds,False)
+                recent=max((x.get('startedAt',0) for x in st['jobs']),default=0)
+                time.sleep(min(35,max(0,35-(time.time()-recent))))
+                used=int(sql(db,'SELECT count(*) FROM finance.analyzer_chat WHERE user_id='+as_text(owners[ds])))
+                require(0<=used<=100-len(group),'CHAT_SLOTS_INSUFFICIENT_NO_DELETION')
+                j=make_job(group,settings,owners[ds],evidence,STATE)
+                st['jobs'].append(j);atomic_json(meta,st)
+            else:
+                j=current[0];group=[by_id[i] for i in j['ids']];ds=group[0]['dataset']
+            require(j['phase'] in ('draft','approved','start_requested','verified'),'UNKNOWN_CAMPAIGN_JOURNAL_PHASE')
+            run=j['run'];folder=STATE/run;draft=json.loads(safe_file(folder/'draft.json',16384))
+            require(str(uuid.UUID(run))==draft['runId']==run and ds==draft['dataset'] and draft['userId']==owners[ds] and
+               not(set(j['ids'])&set(closed)) and sum(len(s['turns']) for s in group)*PER_TURN==int(draft['quoteAtoms'])==j['quote']<=limit-spent,'FROZEN_BUDGET_OR_OWNER_CHANGED')
+            pp=PERMITS/('authorization-'+run+'.json')
+            if j['phase']=='draft':
+                show({'phase':'AWAITING_NATIVE_OWNER_APPROVAL','dataset':ds,'run':run,'cases':j['ids'],'turns':len(draft['requests']),
+                      'quoteRub':rub(j['quote']),'alreadySettledRub':rub(spent),'overallCapRub':rub(limit),'previousAuthorizationNotReused':True})
+                if not pp.exists():
+                    require(not (JOBS/run).exists(),'INCOMPLETE_AUTHORIZATION_RECONCILE')
+                    require(dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(draft['expiresAt']),'DRAFT_EXPIRED_NO_SEND')
+                    a=subprocess.run(['/usr/bin/python3','-IB',str(OPS/'scripts/staging-operations/authorize-acceptance.py'),'approve',str(folder/'draft.json'),str(ep)],env=ENV,cwd='/')
+                    require(a.returncode==0,'OWNER_DID_NOT_APPROVE')
+                require(json.loads(safe_file(pp,16384))==draft and json.loads(safe_file(JOBS/run/'job.json',16384))==json.loads(safe_file(folder/('job-'+run+'.json'),16384))
+                        and digest(safe_file(JOBS/run/'evidence.json'))==evidence_id,'PUBLISHED_PERMIT_CHANGED')
+                j['phase']='approved';atomic_json(meta,st)
+            if j['phase']=='approved':
+                require(ctl.root_request('paid status '+run)['phase']=='approved','NATIVE_STATE_REQUIRES_RECONCILIATION')
+                require(dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(draft['expiresAt']),'PERMIT_EXPIRED_NO_SEND')
+                j['phase']='start_requested';j['startedAt']=int(time.time());atomic_json(meta,st)
+                start=ctl.root_request('paid start '+run);require(start['phase'] in ('queued','running'),'NATIVE_START_NOT_CONFIRMED')
+            if j['phase']=='start_requested':
+                # Never submit a second start after a lost response. Follow same run ID only.
+                end=time.monotonic()+3600;seen=None
+                while time.monotonic()<end:
+                    progress=ctl.root_request('paid status '+run);ph=progress['phase'];sub=progress.get('submitted',0)
+                    if (ph,sub)!=seen:show({'phase':ph,'run':run,'submitted':sub,'planned':len(draft['requests'])});seen=(ph,sub)
+                    if ph in ('runner_complete','reconciliation_required'):break
+                    require(ph in ('approved','running','queued'),'NATIVE_PAUSED_OR_INTERRUPTED')
+                    if ph=='approved' and end-time.monotonic()<3540:raise ValueError('START_REQUEST_NOT_CONFIRMED_NO_RESEND')
+                    time.sleep(3)
+                else:raise ValueError('NATIVE_MONITOR_TIMEOUT_NO_RESEND')
+                require(pf.active_sha()==SHA,'ACTIVE_SHA_CHANGED')
+                # Cost/scope/format/infra stops never get recast as functional failures.
+                try:result=capture(db,group,j,draft,evidence_id,settings)
+                except (KeyError,ValueError,OSError,TypeError):
+                    pending_preview(j,cases);show(status(st,cases));raise
+                require(spent+result['spentAtoms']<=limit and progress.get('submitted')==sum(r['status'] in ('PASS','FAIL') for r in result['turns']),'JOB_COUNT_OR_CAP_MISMATCH')
+                j['result']=result;j['phase']='verified';atomic_json(meta,st)
+            if j['phase']=='verified':
+                # Close unused *already verified native* requests after a scenario FAIL;
+                # no old permit becomes extra spend headroom for the next job.
+                pause=ctl.root_request('paid pause '+run);require(pause['phase']=='paused' and (PERMITS/('paused-'+run)).is_file(),'OLD_GRANT_STILL_OPEN')
+                require(safe_cost(bill_rows(db,run),owners[ds],{r['id'] for r in draft['requests']})==j['result']['spentAtoms'],'FINAL_COST_CHANGED')
+                j['phase']='finished';atomic_json(meta,st);output_job(j)
+def main():
+    sys.dont_write_bytecode=True;os.umask(0o077)
+    ap=argparse.ArgumentParser(description=__doc__);mode=ap.add_mutually_exclusive_group(required=True)
+    for k in ('plan','preflight','prepare-free','run','report'):mode.add_argument('--'+k,action='store_true')
+    ap.add_argument('--max-rub');ap.add_argument('--confirm');args=ap.parse_args()
+    require((args.run and args.max_rub and args.confirm==PACK) or (not args.run and not args.confirm and not args.max_rub),'EXPLICIT_MODE_AND_CAP_REQUIRED')
+    # --plan only needs local, hash-verified fixture bytes; standalone Timeweb operator uses ROOT.
+    if args.plan:
+        cases=load_catalog(ROOT if ROOT.is_dir() else Path(__file__).resolve().parents[2]);show(summary(cases));return 0
+    ctl,pf,db,settings=environment();cases=load_catalog(ROOT)
+    if args.preflight or args.prepare_free:
+        v=summary(cases);v['offline']=ctl.root_request('offline status '+SHA);v['datasets']={}
+        if args.prepare_free and v['offline']['phase']=='missing':
+            v['offline']=ctl.root_request('offline start '+SHA)
+        for ds in ('empty_workspace','standard_ledger','goal_history'):
+            account=pf.dataset_account(ds);u=owner_for(db,account);used=int(sql(db,'SELECT count(*) FROM finance.analyzer_chat WHERE user_id='+as_text(u)))
+            try:
+                ensure_seal(pf,ds,args.prepare_free)
+                # Same native no-generation account gate used before a weak-only paid job.
+                pf.verify_account(account,isolated_quote=str(PER_TURN*9),request_count=9);ok='READY'
+            except (ValueError,RuntimeError,subprocess.SubprocessError) as e:
+                reason=str(e);ok=reason if re.fullmatch('[A-Z_a-z0-9]{2,100}',reason) else 'NATIVE_ACCOUNT_PREFLIGHT_BLOCKED'
+            v['datasets'][ds]={'state':ok,'freeChatSlots':100-used,'totalNewChatsNeeded':sum(s['dataset']==ds for s in cases)}
+        if v['offline']['phase']=='passed':
+            evidence=pick_evidence(ctl);v['offlineExactReceipt']=gate(evidence)
+        v['ready']=v['offline'].get('phase')=='passed' and all(x['state']=='READY' and x['freeChatSlots']>=x['totalNewChatsNeeded'] for x in v['datasets'].values())
+        show(v);return 0 if v['ready'] else 2
+    return run_campaign(args,cases,ctl,pf,db,settings,capvalue(args.max_rub) if args.run else None)
+if __name__=='__main__':
+    try:sys.exit(main())
+    except KeyboardInterrupt:print('Прервано. Проверьте --report. Не создавайте другой пакет.',file=sys.stderr);sys.exit(1)
+    except Exception as e:
+        msg=str(e);show({'campaignStatus':'STOP_NO_BLIND_RETRY','code':msg if re.fullmatch('[A-Z_a-z0-9]{2,120}',msg) else 'NATIVE_OR_EVIDENCE_CHECK_FAILED','type':type(e).__name__});sys.exit(1)
