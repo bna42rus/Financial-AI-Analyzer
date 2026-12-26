@@ -1,3 +1,4 @@
+import {freshScenarioRequest,unlabelledScenarioFrame} from '../../../packages/analyzer/src/next/fresh-scenarios.ts';
 import {simpleGoalOpening,goalEvidence} from '../../../packages/analyzer/src/next/goal-context.ts';
 /** Semantic instruction selection only: never an authorizer or a financial calculator. */
 import type {CompletionInput} from './assistant-workflow.ts';
@@ -124,7 +125,16 @@ function gapDomain(question:string){
  return /(?:покупк|операци|расход|доход|трат|списан)/u.test(q)?'ledger':'general';
 }
 const termReply=(s:string)=>/^(?:за |на |в течение )?(\d{1,3})\s*(месяц(?:а|ев)?|мес\.?|год(?:а)?|лет)$/iu.exec(s.trim().replace(/[.!?]+$/u,''));
+function variantTarget(quote:string|null,question:string){
+ if(!quote||question.split(quote).length!==2)return null;
+ const parts=freshScenarioRequest(question)?.parts??unlabelledScenarioFrame(question)?.body.split(/\s+(?:или|либо|против)\s+/iu).map(q=>({quote:q.trim(),body:q.trim()}));
+ const n=parts?.findIndex(p=>p.quote.slice(0,100)===quote)??-1;return n>=0?{index:n+1,part:parts![n]!}:null;
+}
 export function gapText(g:Gap,question=''){
+ const operand=variantTarget(g.quote,question);
+ if(operand){const what:Partial<Record<GapField,string>>={task:'Какой инструмент считать: вклад или другой способ накопления?',amount:'Какую начальную сумму взять?',period:'На какой срок считать?',unit:'Как указана ставка: за месяц или за год?',grouping:'Будут ли дополнительные взносы? Если да, сколько и когда?',dependency:'Как связать это условие с другим вариантом?'};
+ return 'Вариант '+operand.index+'. '+(what[g.field]??questions[g.field])+' Остальные условия сохранены.';}
+
  const kind=gapDomain(question);
  if(g.field==='dependency'&&g.quote&&kind==='goal')return 'Как учесть условие «'+g.quote+'» в плане накопления: оно меняет доступный ежемесячный взнос или это отдельный сценарий? Уже названные суммы сохранены.';
  if(kind==='goal'){
@@ -143,6 +153,11 @@ export function gapText(g:Gap,question=''){
 export function resolveGap(g:Gap,original:string,reply:string,date:string){
  const answer=reply.trim().replace(/^уточнение\s*:\s*/iu,'');
  if(!answer||answer.length>160||/[;\n\r{}]/u.test(answer))return null;
+ const v=variantTarget(g.quote,original);
+ if(v){ // Scope the answer to this operand. Never append it to the last variant.
+  const source=v.part.quote,at=original.indexOf(source);if(at<0||original.lastIndexOf(source)!==at||/[!?]|(?:вариант|сценарий)\s*\d/iu.test(answer))return null;
+  return original.slice(0,at)+source+', '+answer+original.slice(at+source.length);
+ }
  const kind=gapDomain(original);
  // Migrate an already-issued historical-period prompt on a saving goal. A future
  // duration is appended under its actual role, never substituted into a price.

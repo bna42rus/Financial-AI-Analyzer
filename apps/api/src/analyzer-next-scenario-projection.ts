@@ -123,18 +123,36 @@ export function projectOperandSlots(base:CompletionInput,input:ProviderInput):Co
   ...(known.length?[obj({key:en(known),mode:en(['use_source'])})]:[]),
   ...(unknown.length?[obj({key:en(unknown),mode:en(['fill']),parameters:{anyOf:parameter}})]:[])]}};
  const refuse=(base.schema as S).anyOf?.filter(b=>b.properties?.relevance?.enum?.some(v=>['ambiguous','unrelated','clarify'].includes(v)))??[];
+ const missingSchema=obj({relevance:en(['clarify_operand']),key:en(specs.filter(s=>!s.proof).map(s=>s.key)),missing:en(['instrument','capital','duration','rate_basis','contributions','dependency'])});
  const properties={relevance:en(['financial']),intent:obj({action:en(['compare_variants']),operands})};
  const head=freshScenarioRequest(input.question)??unlabelledScenarioFrame(input.question);
  const roles=Object.fromEntries(legal.map(k=>[k,names(k)[0]??k]));
- return {...base,schema:{anyOf:[obj(properties),...refuse]},input:{version:input.version,question:input.question,date:input.date,context:{active:null,pending:null,tasks:[]},
+ return {...base,schema:{anyOf:[obj(properties),...(unknown.length?[missingSchema]:[]),...refuse]},input:{interpretation:{version:'cashneuro-prompt-policy/3',responseContract:'full'},version:input.version,question:input.question,date:input.date,context:{active:null,pending:null,tasks:[]},
     operandContract:{version:operandProtocol,criterion:head?.criterion??null,common:head?.common??null,offered:legal,roles,
      operands:specs.map(({key,body,calculator,locked,proof})=>({key,source:body,calculator,locked,mode:proof?'use_source':'fill'}))}},
-  prompt:'Разбери независимые финансовые варианты. Весь исходный вопрос передан как данные. Сервер сопоставил фрагменты, заголовок, порядок и критерий. Для финансового запроса верни ровно {"relevance":"financial","intent":{"action":"compare_variants","operands":[...]}}. В operands строго один объект на каждый key в исходном порядке. Для use_source верни только key и mode:"use_source". Для fill верни key, mode:"fill" и parameters:{calculator,edits}. Если calculator задан, не меняй его, иначе выбери из offered по смыслу. edits содержит ТОЛЬКО явно заданные, ещё не зафиксированные поля этого варианта; quote для каждого поля — короткая дословная цитата из его source. Не повторяй locked. Не переносить ставку, капитализацию, взносы или срок из другого варианта: одинаковая сумма не означает одинаковые условия. Не добавляй action внутрь шага, intent внутрь parameters, граф, связи, вычисления или значения по умолчанию. Если нужно угадывать вид инструмента, исходный параметр либо границу варианта, используй допустимое уточнение вместо догадки.'};
+  prompt:'Разбери независимые финансовые варианты. Весь исходный вопрос передан как данные. Сервер сопоставил фрагменты, заголовок, порядок и критерий. Для финансового запроса верни ровно {"relevance":"financial","intent":{"action":"compare_variants","operands":[...]}}. В operands строго один объект на каждый key в исходном порядке. Для use_source верни только key и mode:"use_source". Для fill верни key, mode:"fill" и parameters:{calculator,edits}. Если calculator задан, не меняй его, иначе выбери из offered по смыслу. edits содержит ТОЛЬКО явно заданные, ещё не зафиксированные поля этого варианта; quote для каждого поля — короткая дословная цитата из его source. Не повторяй locked. Не переносить ставку, капитализацию, взносы или срок из другого варианта: одинаковая сумма не означает одинаковые условия. Не добавляй action внутрь шага, intent внутрь parameters, граф, связи, вычисления или значения по умолчанию. Если нужно угадывать вид инструмента, исходный параметр либо границу варианта, верни {relevance: clarify_operand,key: vN,missing: instrument|capital|duration|rate_basis|contributions|dependency} только для соответствующего незавершённого варианта. Не задавай вопросы о locked.'};
 }
 function bindOperandSlots(raw:any,call:CompletionInput,question:string){
  const projection=(call.input as any).operandContract;
+ if(raw?.relevance==='clarify_operand'){
+  assertClosedSchema(raw,call.schema);const s=operandSpecs(question,projection.offered)?.find(b=>b.key===raw.key);
+  if(!s||s.proof)throw new PreparationError('TASK_COMPOSITION_SCOPE_UNRESOLVED');
+  const role:Record<string,string>={instrument:'task',capital:'amount',duration:'period',rate_basis:'unit',contributions:'grouping',dependency:'dependency'};
+  const locked:Record<string,string[]>={capital:['principalRubles','initialRubles'],duration:['months'],rate_basis:['annualRatePercent'],contributions:['additions','monthlyAdditionRubles']};
+  if(raw.missing==='instrument'&&s.calculator||s.locked.some(f=>locked[raw.missing]?.includes(f.field)))throw new PreparationError('TASK_CLARIFICATION_EVIDENCE_INVALID');
+  const anchor=s.quote.trim().slice(0,100);if(!anchor||question.split(anchor).length!==2)throw new PreparationError('TASK_CLARIFICATION_EVIDENCE_INVALID');
+  return {relevance:'clarify',known:[],missing:{field:role[raw.missing],quote:anchor}};
+ }
  if(raw?.relevance!=='financial')return raw;
- assertClosedSchema(raw,call.schema as any);
+ const financial=(call.schema as S).anyOf?.find(x=>x.properties?.relevance?.enum?.includes('financial'));
+ const array=financial?.properties?.intent?.properties?.operands;
+ // Validate the closed outer envelope and each operand separately so a
+ // framework nesting level does not consume the typed calculator's depth.
+ if(!array?.items||!raw.intent||Object.keys(raw).sort().join(',')!=='intent,relevance'||
+    Object.keys(raw.intent).sort().join(',')!=='action,operands'||raw.intent.action!=='compare_variants'||
+    !Array.isArray(raw.intent.operands)||raw.intent.operands.length!==array.minItems||
+    raw.intent.operands.length!==array.maxItems)throw new PreparationError('TASK_COMPOSITION_SCOPE_UNRESOLVED');
+ for(const operand of raw.intent.operands)assertClosedSchema(operand,array.items);
  const specs=operandSpecs(question,projection.offered);
  if(!specs||specs.length!==raw.intent.operands.length)throw new PreparationError('TASK_COMPOSITION_SCOPE_UNRESOLVED');
  const fail=()=>{throw new PreparationError('TASK_COMPOSITION_SCOPE_UNRESOLVED');};
@@ -149,7 +167,7 @@ function bindOperandSlots(raw:any,call:CompletionInput,question:string){
     // Defaults belong to the formula, not the model. A rate is not
     // evidence of compounding; a principal is not evidence of additions.
     if(e.field==='capitalization'&&!/капитализац|причисл|присоедин|прибавл|добавл/iu.test(e.quote))return fail();
-    if((e.field==='additions'||e.field==='monthlyAdditionRubles')&&!/взнос|пополня|пополнен/iu.test(e.quote))return fail();}
+    if((e.field==='additions'||e.field==='monthlyAdditionRubles')&&!/взнос|пополня|пополн/iu.test(e.quote))return fail();}
    child={version:intentVersion,action:'calculate',binding:{mode:'new'},parameters:{calculator:p.calculator,edits:[...s.locked,...edits]},presentation:{format:'auto',detail:'normal'}};
   }
   return {key:s.key,sourceQuote:s.quote,after:[],bindings:[],intent:child};

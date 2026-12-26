@@ -46,3 +46,14 @@ test('the same saved-group grammar reuses registry metrics without treating ever
  }
  assert.deepEqual(scenarioRequest('Сопоставь последние два сценария по цвету. Покажи разницу'),{kind:'rank',criterion:null});
 });
+
+test('operand clarification names its slot and never moves an answer to a sibling',async()=>{
+ const question=h+'положу сто тысяч на год, процентов не будет; вариант 2: '+b,ctx:any={version:'cashneuro-analyzer-next-workflow/1',date:'2026-12-01',question,context:{active:null,pending:null,tasks:[]}},c=weakUnderstandingCall(ctx,undefined,true);
+ const v=bindFreshScenarioReply({relevance:'clarify_operand',key:'v1',missing:'dependency'},c,question) as any;
+ const {gapText,resolveGap}=await import('../src/analyzer-prompt-policy.ts');const g={...v.missing,known:[]};
+ assert.match(gapText(g,question),/Вариант 1/);
+ const resolved=resolveGap(g,question,'капитализация ежемесячная','2026-12-01');
+ assert.ok(resolved?.includes('процентов не будет, капитализация ежемесячная; вариант 2:'));
+ assert.throws(()=>bindFreshScenarioReply({relevance:'clarify_operand',key:'v1',missing:'capital'},c,question));
+ assert.throws(()=>bindFreshScenarioReply({relevance:'clarify_operand',key:'v2',missing:'duration'},c,question));
+});

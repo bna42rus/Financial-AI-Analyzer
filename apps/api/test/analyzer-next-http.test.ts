@@ -6344,3 +6344,18 @@ test('native staging login window: five successful synthetic logins, sixth throt
  const delay=await pg.owner.query("SELECT coalesce(ceil(extract(epoch from (x.created_at+interval '310 seconds'-clock_timestamp())))::int,0) AS wait FROM (SELECT (SELECT created_at FROM identity.security_event WHERE user_id='first' AND action='password_login' AND created_at>clock_timestamp()-interval '310 seconds' ORDER BY created_at DESC OFFSET 2 LIMIT 1) AS created_at)x");
  assert.ok(delay.rows[0].wait>0&&delay.rows[0].wait<=311);
 });
+
+test('fresh operand slots carry locked sibling facts through native HTTP and refuse malformed/wrong-family edits',async()=>{
+ const question='Сравни новые варианты по итоговой сумме: вариант 1: положу 2000 рублей на год, процентов не будет, капитализация ежемесячная; вариант 2: отложу те же 2000 рублей на год, ставка 12% годовых, в третьем месяце пополню на 100 рублей';
+ const quote='в третьем месяце пополню на 100 рублей',residual={relevance:'financial',intent:{action:'compare_variants',operands:[
+  {key:'v1',mode:'use_source'},{key:'v2',mode:'fill',parameters:{calculator:'savings_schedule',edits:[{op:'set',field:'additions',quote,value:[{month:3,amountRubles:'100'}]}]}}]}};
+ const b=await body();outputs=[residual];const r=await run({...b,text:question});
+ assert.equal(r.json().result.status,'completed',r.body);
+ const cs=r.json().answer.report.sections.map((s:any)=>s.calculation);
+ assert.equal(cs[0].input.principalRubles,'2000');assert.equal(cs[0].endingMinor,'200000');assert.equal(cs[1].input.initialRubles,'2000');
+ assert.deepEqual(cs[1].input.additions,[{month:3,amountRubles:'100'}]);assert.equal(cs[1].input.annualRatePercent,'12');
+ assert.equal(calls,2);const receipt=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
+ assert.equal(receipt.result.timings.reviewRisk,'alternative_assignment');
+ const bad=await body();outputs=[{relevance:'financial',intent:{steps:[{action:'calculate',intent:{calculator:'deposit',edits:[]}}]}}];
+ const invalid=await run({...bad,text:question});assert.notEqual(invalid.json().result.status,'completed');assert.equal(invalid.json().answer.report,undefined);
+});

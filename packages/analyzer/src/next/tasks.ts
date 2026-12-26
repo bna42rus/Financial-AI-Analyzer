@@ -1095,7 +1095,7 @@ function prepareFreshScenarios(state:State,env:Environment,intent:Intent):Prepar
    for(const e of parameters.edits){
     if(e.op!=='set'||e.quote===request.common)continue;
     if(e.field==='capitalization'&&!/капитализац|причисл|присоедин|прибавл|добавл/iu.test(e.quote))return reject();
-    if((e.field==='additions'||e.field==='monthlyAdditionRubles')&&!/взнос|пополня|пополнен/iu.test(e.quote))return reject();
+    if((e.field==='additions'||e.field==='monthlyAdditionRubles')&&!/взнос|пополня|пополн/iu.test(e.quote))return reject();
    }
   }
   // A fully parsed local clause is independently authoritative. A model
