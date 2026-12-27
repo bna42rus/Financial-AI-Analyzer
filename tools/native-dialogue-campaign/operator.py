@@ -624,11 +624,84 @@ def prove_group(st,cases,j,draft,descriptor,owners,source,evidence):
 def no_holds(db,owners):
     u=','.join(as_text(v) for v in owners.values())
     require(int(sql(db,"SELECT count(*) FROM commerce.ai_cost_reservation WHERE user_id IN ("+u+") AND (state NOT IN ('settled','released') OR settled_atoms IS NULL)"))==0,'SYNTHETIC_OWNER_HAS_UNRESOLVED_CHARGES')
+def draft_report(j):
+    # A plan is not a native job. Report artifacts, not inferred dispatch/cost.
+    run=j['run'];require(str(uuid.UUID(run))==run,'RUN_INVALID')
+    permit=os.path.lexists(PERMITS/('authorization-'+run+'.json'));job=os.path.lexists(JOBS/run)
+    if j['phase']!='draft' or permit and job:return None
+    dp=json.loads(safe_file(STATE/run/'draft.json',16384));require(dp['runId']==run,'DRAFT_ID_CHANGED')
+    return {'runId':run,'phase':'authorization_incomplete' if permit or job else 'draft',
+      'expired':dt.datetime.now(dt.timezone.utc)>=dt.datetime.fromisoformat(dp['expiresAt']),
+      'permitPresent':permit,'nativeJobPresent':job,'dispatchVerified':False}
+
+def draft_proof(st,cases,j,owners,source,evidence):
+    # Reproduce exactly the group that was eligible at THIS point in the journal,
+    # even when later groups have already completed. Include predecessor spend.
+    run=j['run'];require(str(uuid.UUID(run))==run and j.get('ownerCampaign')==MANIFEST,'BOUNDED_DRAFT_REQUIRED')
+    loc=[i for i,x in enumerate(st['jobs']) if x['run']==run];require(len(loc)==1,'DUPLICATE_DRAFT')
+    earlier=st['jobs'][:loc[0]];require(all(x['phase']=='finished' for x in earlier),'PARALLEL_GRANTS_DENIED')
+    prefix={**st,'jobs':[*earlier,{**j,'phase':'draft'}]};folder=STATE/run
+    raw=safe_file(folder/'draft.json',16384);d=json.loads(raw);desc=safe_file(folder/('job-'+run+'.json'),16384)
+    require(set(d)==set('version runId userId sourceSha256 dataset startsAt expiresAt quoteAtoms requests'.split())
+      and d['version']=='cashneuro-staging-acceptance-authorization/1' and all(set(q)=={'id','questionSha256'} for q in d['requests'])
+      and st['evidence']==evidence,'DRAFT_SOURCE_CHANGED')
+    ids=prove_group(prefix,cases,prefix['jobs'][-1],d,json.loads(desc),owners,source,evidence)
+    require(d['quoteAtoms']==str(j['quote']) and re.fullmatch('[0-9a-f]{64}',source),'DRAFT_SOURCE_CHANGED')
+    start,end=(dt.datetime.fromisoformat(d[k]) for k in ('startsAt','expiresAt'))
+    require(start.tzinfo is not None and end.tzinfo is not None and dt.timedelta(0)<end-start<=dt.timedelta(days=1)
+      and end<=dt.datetime.now(dt.timezone.utc),'DRAFT_NOT_EXPIRED')
+    require(not any(set(ids).intersection(q['id'] for q in json.loads(safe_file(STATE/o['run']/'draft.json',16384))['requests']) for o in earlier),'NATIVE_REQUEST_ID_REUSED')
+    return ids,dict(version='native-expired-unissued-draft/1',run=run,sha=SHA,evidence=evidence,manifest=MANIFEST,
+      capAtoms=st['cap'],settledBeforeAtoms=state_summary(prefix)[1],quoteAtoms=j['quote'],draftSha256=digest(raw),
+      descriptorSha256=digest(desc),requestCount=len(ids),admissionCounts=[0,0,0,0],spentAtoms=0)
+
+def no_native_draft(run):
+    require(not os.path.lexists(PERMITS/('authorization-'+run+'.json')) and not os.path.lexists(JOBS/run),'DRAFT_NATIVE_ARTIFACT_EXISTS')
+    absent_worker(run)
+    unit='cashneuro-staging-paid@'+run+'.service'
+    out=command(['/usr/bin/systemctl','show','--all','--no-pager',unit,'-p','ActiveState,MainPID,InvocationID']).decode()
+    v=dict(l.split('=',1) for l in out.splitlines() if '=' in l)
+    require(v.get('ActiveState')=='inactive' and v.get('MainPID')=='0' and v.get('InvocationID') in ('','0'*32)
+      and not any(unit in row.split() for row in command(['/usr/bin/systemctl','list-jobs','--no-legend','--no-pager','--full']).decode().splitlines()),'DRAFT_UNIT_NOT_UNUSED')
+
+def archived_result(proof):
+    return dict(closed={},turns=[],spentAtoms=0,calls=0,expiredUnissuedDraft=proof)
+
+def archive_expired_draft(st,meta,cases,j,owners,source,evidence,db,pf):
+    run=j['run'];require(st['jobs'][-1] is j and j['phase']=='draft' and not any(k in j for k in ('result','startedAt','retriedPrestart')),'UNISSUED_DRAFT_REQUIRED')
+    ctl=native(OPS/'scripts/staging-operations/release.py')
+    # The campaign lock is already exclusive. This second lock covers the native
+    # worker and final permit publication. Its permanent pause marker also fences
+    # an already-running, older authorizer; never create a permit to cancel one.
+    with ctl.lock():
+        require(pf.active_sha()==SHA,'ACTIVE_SHA_CHANGED')
+        ids,proof=draft_proof(st,cases,j,owners,source,evidence)
+        pause=PERMITS/('paused-'+run);record=STATE/run/'expired-unissued.json'
+        no_native_draft(run);empty_admission(db,ids,run);no_holds(db,owners)
+        if os.path.lexists(record):require(json.loads(safe_file(record,16384))==proof,'DRAFT_ARCHIVE_CHANGED')
+        else:
+            require(not os.path.lexists(pause),'UNEXPLAINED_DRAFT_PAUSE')
+            atomic_json(record,proof)
+        if os.path.lexists(pause):require(safe_file(pause,16)==b'1\n','DRAFT_PAUSE_CHANGED')
+        else:ctl.atomic(pause,b'1\n',0o644)
+        require(safe_file(pause,16)==b'1\n' and pf.active_sha()==SHA,'DRAFT_PAUSE_OR_SHA_CHANGED')
+        no_native_draft(run);empty_admission(db,ids,run);no_holds(db,owners)
+        j.update(phase='finished',result=archived_result(proof));atomic_json(meta,st)
+    show({'phase':'EXPIRED_UNISSUED_DRAFT_ARCHIVED','run':run,'requestsNotSent':len(ids),'costRub':'0','scenariosClosed':0})
+
+def verify_archived_draft(st,cases,j,owners,source,evidence,db):
+    run=j['run'];ids,proof=draft_proof(st,cases,j,owners,source,evidence)
+    require(j['result']==archived_result(proof) and proof==json.loads(safe_file(STATE/run/'expired-unissued.json',16384))
+      and safe_file(PERMITS/('paused-'+run),16)==b'1\n','DRAFT_ARCHIVE_CHANGED')
+    no_native_draft(run);empty_admission(db,ids,run)
+
 def verify_known_finished(st,db,owners,cases):
     by={s['id']:s for s in cases}
     for j in st['jobs']:
         if j['phase']!='finished':continue
         run=j['run'];dp=json.loads(safe_file(STATE/run/'draft.json',16384));r=j['result'];owner=owners[by[j['ids'][0]]['dataset']]
+        if 'expiredUnissuedDraft' in r:
+            verify_archived_draft(st,cases,j,owners,dp['sourceSha256'],st['evidence'],db);continue
         require(dp['userId']==owner and safe_file(PERMITS/('paused-'+run),16)==b'1\n' and
           safe_cost(bill_rows(db,run),owner,{q['id'] for q in dp['requests']})==r['spentAtoms'],'PREVIOUS_JOB_COST_CHANGED')
         if 'prestartNoDispatch' in r:
@@ -728,7 +801,9 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
             for j in st['jobs']:
                 if j['phase']=='finished':output_job(j)
                 else:
-                    show({'pendingNativeStatus':ctl.root_request('paid status '+j['run'])});pending_preview(j,cases)
+                    report=draft_report(j)
+                    if report is not None:show({'pendingNativeStatus':report})
+                    else:show({'pendingNativeStatus':ctl.root_request('paid status '+j['run'])});pending_preview(j,cases)
             show(status(st,cases));return 0
         # The signed-off full-SHA gate is mandatory even if a different release was tested.
         evidence=pick_evidence(ctl);evidence_id=digest(evidence)
@@ -766,6 +841,8 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
         for j in st['jobs']:
             if j['phase']=='finished':
                 dp=json.loads(safe_file(STATE/j['run']/'draft.json',16384));ds=by_id[j['ids'][0]]['dataset']
+                if 'expiredUnissuedDraft' in j['result']:
+                    verify_archived_draft(st,cases,j,owners,settings['sourceSha256'],evidence_id,db);continue
                 if 'prestartNoDispatch' in j['result']:
                     verify_known_finished(st,db,owners,cases);continue
                 if 'preclaimRejection' in j['result']:
@@ -788,7 +865,7 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
                     show(status(st,cases));return 0 if all(x=='PASS' for x in closed.values()) else 1
                 try:group=next_job(cases,closed,limit-spent)
                 except ValueError:show(status(st,cases));raise
-                ds=group[0]['dataset'];ensure_seal(pf,ds,False)
+                ds=group[0]['dataset'];ensure_seal(pf,ds,bool(authority and SHA!=PREVIOUS_SHA))
                 recent=max((x.get('startedAt',0) for x in st['jobs']),default=0)
                 gap=1 if authority and SHA!=PREVIOUS_SHA else 125 if authority else 35
                 time.sleep(min(gap,max(0,gap-(time.time()-recent))))
@@ -810,21 +887,25 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
             if j['phase']=='draft':
                 show({'phase':'ISSUING_NATIVE_CHILD_PERMIT' if authority else 'AWAITING_NATIVE_OWNER_APPROVAL','dataset':ds,'run':run,'cases':j['ids'],'turns':len(draft['requests']),
                       'quoteRub':rub(j['quote']),'alreadySettledRub':rub(spent),'overallCapRub':rub(limit),'previousAuthorizationNotReused':True})
-                if not pp.exists():
+                if not os.path.lexists(pp) and authority and dt.datetime.now(dt.timezone.utc)>=dt.datetime.fromisoformat(draft['expiresAt']):
+                    archive_expired_draft(st,meta,cases,j,owners,settings['sourceSha256'],evidence_id,db,pf);continue
+                if not os.path.lexists(pp):
                     require(not (JOBS/run).exists(),'INCOMPLETE_AUTHORIZATION_RECONCILE')
                     require(dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(draft['expiresAt']),'DRAFT_EXPIRED_NO_SEND')
                     role=['approve-campaign-child',str(folder/'draft.json'),str(ep),str(Path(__file__).absolute())] if authority else ['approve',str(folder/'draft.json'),str(ep)]
                     cmd=['/usr/bin/python3','-IB',str(OPS/'scripts/staging-operations/authorize-acceptance.py'),*role]
                     if authority:
+                        ensure_seal(pf,ds,True)
                         wait_login_headroom(db,owners[ds])
+                        if dt.datetime.now(dt.timezone.utc)>=dt.datetime.fromisoformat(draft['expiresAt']):continue
                         try:authorization_result(cmd)
                         except ValueError as exc:
+                            if str(exc)=='STAGING_ACCEPTANCE_WINDOW_INVALID' and dt.datetime.now(dt.timezone.utc)>=dt.datetime.fromisoformat(draft['expiresAt']) and not os.path.lexists(pp) and not os.path.lexists(JOBS/run):continue
                             if str(exc)!='PREFLIGHT_HTTP_SIGN_IN_RATE_LIMITED' or j.get('authCooldownUsed'):raise
                             require(not os.path.lexists(pp) and not os.path.lexists(JOBS/run),'INCOMPLETE_AUTHORIZATION_RECONCILE')
                             empty_admission(db,[r['id'] for r in draft['requests']],run);no_holds(db,owners)
                             j['authCooldownUsed']=True;atomic_json(meta,st);show({'phase':'WAIT_AUTH_RATE_LIMIT','seconds':311});time.sleep(311)
-                            require(dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(draft['expiresAt']),'DRAFT_EXPIRED_NO_SEND')
-                            wait_login_headroom(db,owners[ds]);authorization_result(cmd)
+                            continue # Recheck evidence, expiry and login headroom before the next attempt.
                     else:
                         a=subprocess.run(cmd,env=ENV,cwd='/');require(a.returncode==0,'OWNER_DID_NOT_APPROVE')
                 require(json.loads(safe_file(pp,16384))==draft and json.loads(safe_file(JOBS/run/'job.json',16384))==json.loads(safe_file(folder/('job-'+run+'.json'),16384))

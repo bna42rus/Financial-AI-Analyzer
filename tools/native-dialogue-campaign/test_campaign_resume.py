@@ -71,7 +71,7 @@ class Campaign(unittest.TestCase):
         with self.assertRaises(ValueError):m.grant_check(condition[0],self.st,self.owners,self.ev,self.src,*condition[1:])
  def test_distinct_native_role_still_validates_account_and_budget(self):
     path='/run/cashneuro-dialogue.a1234567/operator.py';permit={'sourceSha256':self.src,'dataset':'empty_workspace','quoteAtoms':self.d['quoteAtoms'],'userId':'synth','requests':self.d['requests'],'runId':self.run}
-    ctrl=Mock();ctrl.CONFIG=Path('/not-read-in-test');ctrl.bound_json.return_value={'realm':'staging/finance','sourceSha256':self.src};ctrl.private_file.return_value=P.read_bytes()
+    ctrl=Mock();ctrl.lock=contextlib.nullcontext;ctrl.CONFIG=Path('/not-read-in-test');ctrl.bound_json.return_value={'realm':'staging/finance','sourceSha256':self.src};ctrl.private_file.return_value=P.read_bytes()
     pf=Mock();pf.active_sha.return_value=m.SHA;pf.dataset_account.return_value={'email':'test@example.invalid'}
     diag=Mock();diag.run.return_value='synth';admit=Mock()
     loader=lambda name,file:{'promotion':ctrl,'preflight':pf,'diagnostic':diag,'bounded_campaign':admit}[name]

@@ -110,25 +110,28 @@ def main():
             raise SystemExit("STAGING_CAMPAIGN_OPERATOR_INVALID")
         controller.directory_chain(candidate.parent)
         raw=controller.private_file(candidate,120000)
-        if hashlib.sha256(raw).hexdigest() != "5feb07170410d7e7044a012ad8af2942ccb0e356f68eb75b3d41ec34a8cc27c9":
+        if hashlib.sha256(raw).hexdigest() != "3a6d615f6bb3b01e37bc9c1433bc82c4bd852206b67ec706401698237a28494c":
             raise SystemExit("STAGING_CAMPAIGN_OPERATOR_CHANGED")
         operator=load("bounded_campaign",candidate)
         operator.validate_native_child(Path(parameter),Path(extra[0]),permit,settings["sourceSha256"],staging)
     elif not sys.stdin.isatty() or input("Type APPROVE PAID BATCH to authorize this specific plan: ") != "APPROVE PAID BATCH":
         raise SystemExit("STAGING_ACCEPTANCE_OWNER_CONFIRMATION_REQUIRED")
-    if preflight.active_sha() != staging:
-        raise SystemExit("STAGING_ACCEPTANCE_RUNTIME_CHANGED")
-    if extra:
-        prepare_job(controller, Path(parameter), Path(extra[0]), run, staging)
-    path = DIRECTORY / ("authorization-" + run + ".json")
-    # Exclusive publication cannot reactivate a previously approved ID.
-    with tempfile.NamedTemporaryFile(dir=DIRECTORY) as stream:
-        os.fchmod(stream.fileno(), 0o644)
-        stream.write((json.dumps(permit, sort_keys=True) + "\n").encode())
-        stream.flush()
-        os.fsync(stream.fileno())
-        os.link(stream.name, path, follow_symlinks=False)
-    controller.sync_directory(DIRECTORY)
+    with controller.lock():
+        if draft(Path(parameter)) != permit or os.path.lexists(DIRECTORY / ("paused-" + run)):
+            raise SystemExit("STAGING_ACCEPTANCE_WINDOW_OR_PAUSE_CHANGED")
+        if preflight.active_sha() != staging:
+            raise SystemExit("STAGING_ACCEPTANCE_RUNTIME_CHANGED")
+        if extra:
+            prepare_job(controller, Path(parameter), Path(extra[0]), run, staging)
+        path = DIRECTORY / ("authorization-" + run + ".json")
+        # Exclusive publication cannot reactivate a previously approved ID.
+        with tempfile.NamedTemporaryFile(dir=DIRECTORY) as stream:
+            os.fchmod(stream.fileno(), 0o644)
+            stream.write((json.dumps(permit, sort_keys=True) + "\n").encode())
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.link(stream.name, path, follow_symlinks=False)
+        controller.sync_directory(DIRECTORY)
     print("STAGING_ACCEPTANCE_BATCH_APPROVED")
 
 

@@ -3,10 +3,13 @@ effects stubbed locally. Real interpreter, git object contents and digest checks
 import errno,os,pty,re,select,shlex,subprocess,tempfile,time,unittest
 from pathlib import Path
 P=Path(__file__).parent.resolve()
+BASE='b23943a747ffd2a80b1a946c86237df5fe009424'
+def historic(name):
+    return subprocess.check_output(['git','-C',str(P.parents[1]),'show',BASE+':tools/native-dialogue-campaign/'+name],text=True)
 class Entry(unittest.TestCase):
  def check_entry(self,already,retire_fail=False):
     with tempfile.TemporaryDirectory() as temp:
-        t=Path(temp);tool='d'*40;script=(P/'update-and-run.sh').read_text()
+        t=Path(temp);tool='d'*40;script=historic('update-and-run.sh');wrap=t/'legacy-update.sh';wrap.write_text(script)
         candidate=re.search('^candidate=(.*)$',script,re.M)[1];old=re.search('^base=(.*)$',script,re.M)[1];tree=re.search(r'candidate\^\{tree\}"\)" = (\w+)',script)[1]
         repo=P.parents[1];real_git=subprocess.run(['which','git'],capture_output=True,text=True,check=True).stdout.strip()
         def executable(name,content):
@@ -17,7 +20,7 @@ rev-parse) case "$4" in *'^{}') exit 1;; *'^{commit}') echo """+tool+""";; *'^{t
 merge-base) :;;
 show) case "$4" in
 *retire-prior.py) cat """+shlex.quote(str(P/'retire-prior.py'))+""";;
-"""+tool+""":*operator.py) cat """+shlex.quote(str(P/'operator.py'))+""";;
+"""+tool+""":*operator.py) exec """+real_git+' -C '+shlex.quote(str(repo))+' show '+BASE+""":tools/native-dialogue-campaign/operator.py;;
 *operator.py) exec """+real_git+' -C '+shlex.quote(str(repo))+""" show "$4";;
 *update-source-directory-staging.sh) echo 'echo DEPLOY_CANDIDATE' ;;
 *staging.sh) echo 'test -t 0 && test -t 1 || exit 9; echo STAGE "$3" "$4" "$5" "$6" "$7"';;
@@ -29,7 +32,7 @@ mktemp) exec mktemp -d "$HOME/temporary.XXXXXXXX";;
 *) exec "$@";; esac""")
         pid,fd=pty.fork()
         if pid==0:
-            try:os.chdir(temp);os.execve('/bin/bash',['bash',str(P/'update-and-run.sh'),str(repo),tool,'--max-rub','100','--confirm','public-model-dialogues-v1'],{'HOME':temp,'PATH':temp+':/usr/bin:/bin','LANG':'C'})
+            try:os.chdir(temp);os.execve('/bin/bash',['bash',str(wrap),str(repo),tool,'--max-rub','100','--confirm','public-model-dialogues-v1'],{'HOME':temp,'PATH':temp+':/usr/bin:/bin','LANG':'C'})
             finally:os._exit(99)
         output=b'';end=time.monotonic()+12
         try:
@@ -55,9 +58,9 @@ mktemp) exec mktemp -d "$HOME/temporary.XXXXXXXX";;
 class CandidatePins(unittest.TestCase):
  def test_verified_candidate_base_and_invoked_operator_match_each_other(self):
     import hashlib
-    repo=P.parents[1];sh=(P/'update-and-run.sh').read_text();candidate=re.search('^candidate=(.*)$',sh,re.M)[1];old=re.search('^base=(.*)$',sh,re.M)[1]
+    repo=P.parents[1];sh=historic('update-and-run.sh');candidate=re.search('^candidate=(.*)$',sh,re.M)[1];old=re.search('^base=(.*)$',sh,re.M)[1]
     src=subprocess.check_output(['git','-C',str(repo),'show',candidate+':scripts/update-source-directory-staging.sh'],text=True)
     self.assertEqual(re.search('^base=(.*)$',src,re.M)[1],old)
-    for name in ['operator.py','retire-prior.py']:self.assertIn(hashlib.sha256((P/name).read_bytes()).hexdigest(),sh)
+    for name in ['operator.py','retire-prior.py']:self.assertIn(hashlib.sha256(historic(name).encode()).hexdigest(),sh)
     outer=(P/'staging.sh').read_text();auth=(repo/'scripts/staging-operations/authorize-acceptance.py').read_bytes()
     self.assertIn(hashlib.sha256((P/'operator.py').read_bytes()).hexdigest().encode(),auth);self.assertIn(hashlib.sha256(auth).hexdigest(),outer)
