@@ -18,7 +18,7 @@ class Entry(unittest.TestCase):
         git(repo,'read-tree',TOOLBASE)
         for p in [P/'update-and-run.sh',P/'staging.sh',P/'operator.py',ROOT/'scripts/staging-operations/authorize-acceptance.py']:
             name=str(p.relative_to(ROOT));mode=git(ROOT,'ls-tree',TOOLBASE,'--',name).split()[0]
-            blob=git(repo,'hash-object','-w','--stdin',b=p.read_bytes());git(repo,'update-index','--add','--cacheinfo',mode,blob,name)
+            blob=git(repo,'hash-object','-w','--stdin',b=subprocess.check_output(['git','-C',str(ROOT),'show','fa56262f11e3d95fd6f862103a6cac69b761679c:'+name]));git(repo,'update-index','--add','--cacheinfo',mode,blob,name)
         tree=git(repo,'write-tree');tool=git(repo,'-c','user.name=Test','-c','user.email=test@example.invalid','commit-tree',tree,'-p',TOOLBASE,'-m','test resume wrapper')
         git(repo,'update-ref','refs/heads/fixture',tool)
         git(t,'init','-q',str(target));(target/'.git/objects/info/alternates').write_text(str(repo/'.git/objects')+'\n');git(target,'remote','add','origin',str(repo))

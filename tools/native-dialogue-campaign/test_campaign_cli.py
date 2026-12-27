@@ -1,11 +1,15 @@
-import errno,os,pty,select,shlex,tempfile,time,unittest
+import errno,os,pty,select,shlex,subprocess,tempfile,time,unittest
 from pathlib import Path
 P=Path(__file__).parent.resolve()
 class Entry(unittest.TestCase):
  def test_owner_command_no_additional_inputs_private_report(self):
     with tempfile.TemporaryDirectory() as temp:
         t=Path(temp);tool='a'*40
-        git=t/'git';git.write_text('#!/bin/sh\ncase "$3" in rev-parse) echo '+tool+';; merge-base) :;; show) case "$4" in *authorize-acceptance.py) cat '+shlex.quote(str(P.parents[1]/'scripts/staging-operations/authorize-acceptance.py'))+';; *paid.py) cat '+shlex.quote(str(P.parents[1]/'scripts/staging-operations/paid.py'))+';; *operator.py) cat '+shlex.quote(str(P/'operator.py'))+';; *) exit 88;; esac;; *) exit 89;; esac\n');git.chmod(0o700)
+        version='fa56262f11e3d95fd6f862103a6cac69b761679c'
+        repo=P.parents[1]
+        for name,path in [('staging.sh','tools/native-dialogue-campaign/staging.sh'),('operator.py','tools/native-dialogue-campaign/operator.py'),('authorizer.py','scripts/staging-operations/authorize-acceptance.py'),('worker.py','scripts/staging-operations/paid.py')]:
+            (t/name).write_bytes(subprocess.check_output(['git','-C',str(repo),'show',version+':'+path]))
+        git=t/'git';git.write_text('#!/bin/sh\ncase "$3" in rev-parse) echo '+tool+';; merge-base) :;; show) case "$4" in *authorize-acceptance.py) cat '+shlex.quote(str(t/'authorizer.py'))+';; *paid.py) cat '+shlex.quote(str(t/'worker.py'))+';; *operator.py) cat '+shlex.quote(str(t/'operator.py'))+';; *) exit 88;; esac;; *) exit 89;; esac\n');git.chmod(0o700)
         sudo=t/'sudo';sudo.write_text('''#!/bin/sh
 set -eu
 case "$1" in
@@ -22,7 +26,7 @@ esac
 ''');sudo.chmod(0o700)
         pid,fd=pty.fork()
         if pid==0:
-            try:os.chdir(temp);os.execve('/bin/bash',['bash',str(P/'staging.sh'),temp,tool,'--resume-campaign','--max-rub','100','--confirm','public-model-dialogues-v1'],{'HOME':temp,'PATH':temp+':/usr/bin:/bin','LANG':'C'})
+            try:os.chdir(temp);os.execve('/bin/bash',['bash',str(t/'staging.sh'),temp,tool,'--resume-campaign','--max-rub','100','--confirm','public-model-dialogues-v1'],{'HOME':temp,'PATH':temp+':/usr/bin:/bin','LANG':'C'})
             finally:os._exit(99)
         output=b'';end=time.monotonic()+8
         try:

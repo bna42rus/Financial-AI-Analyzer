@@ -98,7 +98,12 @@ def main():
         'exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d finance_staging -Atq'], sql).splitlines()
     if owners != [permit["userId"]]:
         raise SystemExit("STAGING_ACCEPTANCE_ACCOUNT_CHANGED")
-    preflight.verify_account(private_account, isolated_quote=permit["quoteAtoms"], request_count=len(permit["requests"]))
+    shared=False
+    if child and os.path.lexists(Path('/var/lib/cashneuro-native-model-dialogues')/staging/permit['runId']/'session-mode.json'):
+        scoped=load('campaign_session',ROOT/'scripts/staging-operations/campaign_session.py')
+        shared=scoped.marker(staging,permit['runId'])
+    preflight.verify_account(private_account, isolated_quote=permit["quoteAtoms"], request_count=len(permit["requests"]),
+      **({'campaign_session':(staging,permit['runId'],'before_grant')} if shared else {}))
     run = permit["runId"]
     print(json.dumps({"runId":run, "sha":staging, "dataset":permit["dataset"],
                       "requestCount":len(permit["requests"]), "maximumQuotedAtoms":permit["quoteAtoms"],
@@ -110,7 +115,7 @@ def main():
             raise SystemExit("STAGING_CAMPAIGN_OPERATOR_INVALID")
         controller.directory_chain(candidate.parent)
         raw=controller.private_file(candidate,120000)
-        if hashlib.sha256(raw).hexdigest() != "3a6d615f6bb3b01e37bc9c1433bc82c4bd852206b67ec706401698237a28494c":
+        if hashlib.sha256(raw).hexdigest() != "adad2c96f3b25ce1218c45451b5830fb4337279ffbf801eaf4988d4c6b15f6de":
             raise SystemExit("STAGING_CAMPAIGN_OPERATOR_CHANGED")
         operator=load("bounded_campaign",candidate)
         operator.validate_native_child(Path(parameter),Path(extra[0]),permit,settings["sourceSha256"],staging)
@@ -123,6 +128,8 @@ def main():
             raise SystemExit("STAGING_ACCEPTANCE_RUNTIME_CHANGED")
         if extra:
             prepare_job(controller, Path(parameter), Path(extra[0]), run, staging)
+            if shared:
+                controller.atomic(controller.STATE/'paid'/run/'session-mode.json',json.dumps({'version':scoped.VERSION,'run':run,'sha':staging}).encode())
         path = DIRECTORY / ("authorization-" + run + ".json")
         # Exclusive publication cannot reactivate a previously approved ID.
         with tempfile.NamedTemporaryFile(dir=DIRECTORY) as stream:

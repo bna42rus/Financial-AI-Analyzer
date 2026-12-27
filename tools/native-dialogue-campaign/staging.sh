@@ -12,11 +12,24 @@ case "${1:-}" in
  --run|--recover-timezone|--resume-campaign) test "$#" -eq 5 && test "$2" = --max-rub && test "$4" = --confirm && test "$5" = public-model-dialogues-v1;;
  *) echo 'Explicit --preflight, --prepare-free, --report or --run --max-rub N --confirm public-model-dialogues-v1 required' >&2; exit 2;;
 esac
+if [[ $1 == --resume-campaign ]]; then
+ # A future integration commit must pin the real new product and its evidence.
+ # Do not install ANY new module over the existing e309 campaign.
+ target=$(git -C "$repo" show "$tool_sha:tools/native-dialogue-campaign/operator.py" | sed -n "s/^SHA='\([a-f0-9]\{40\}\)'$/\1/p")
+ [[ "$target" =~ ^[0-9a-f]{40}$ && "$target" != e3097890a2c6b248ae8f2e02a1587cfe538567d8 ]] || { echo NEW_EXACT_STAGING_RELEASE_REQUIRED; exit 2; }
+ live=$(systemctl show --no-pager cashneuro-staging-api@finance.service --property=WorkingDirectory --value)
+ [[ "$live" == "/srv/cashneuro/staging/backend-releases/$target/apps/api" ]] || { echo EXACT_EXISTING_STAGING_RELEASE_REQUIRED; exit 2; }
+ # These two parts arrive in the standard root-owned staging-operations bundle.
+ # A mismatch blocks instead of enabling a partial protocol or a login fallback.
+ for rel in scripts/staging-operations/campaign_session.py scripts/staging-ssh-preflight.py; do
+   sudo cmp -s "/srv/cashneuro/staging/backend-releases/$target/$rel" "/usr/local/lib/cashneuro-staging-operations-v1/$rel" || { echo PINNED_SESSION_STACK_REQUIRED; exit 2; }
+ done
+fi
 d=$(sudo mktemp -d /run/cashneuro-dialogue.XXXXXXXX)
 trap 'sudo rm -f -- "$d/operator.py" "$d/owner-grant.json" "$d/authorizer.py" "$d/worker.py"; sudo rmdir -- "$d"' EXIT
 git -C "$repo" show "$tool_sha:tools/native-dialogue-campaign/operator.py" | sudo tee "$d/operator.py" >/dev/null
 sudo chmod 600 "$d/operator.py"
-printf '%s  %s\n' 3a6d615f6bb3b01e37bc9c1433bc82c4bd852206b67ec706401698237a28494c "$d/operator.py" | sudo sha256sum -c --status
+printf '%s  %s\n' adad2c96f3b25ce1218c45451b5830fb4337279ffbf801eaf4988d4c6b15f6de "$d/operator.py" | sudo sha256sum -c --status
 if [[ $1 == --run || $1 == --recover-timezone || $1 == --resume-campaign ]]; then
  # sudo and all interactive descendants run in the actual foreground, never
  # on the left of a pipeline. The sidecar later materializes the private JSONL.
@@ -29,10 +42,10 @@ if [[ $1 == --run || $1 == --recover-timezone || $1 == --resume-campaign ]]; the
   # Verify the currently installed *and* replacement bytes before atomic installation.
   auth=/usr/local/lib/cashneuro-staging-operations-v1/scripts/staging-operations/authorize-acceptance.py
   git -C "$repo" show "$tool_sha:scripts/staging-operations/authorize-acceptance.py" | sudo tee "$d/authorizer.py" >/dev/null
-  printf '%s  %s\n' 35be04793361562029d1179cabcdd3dd2e6074ac5448d2e50eb33d72acdd2fa9 "$d/authorizer.py" | sudo sha256sum -c --status
+  printf '%s  %s\n' 4adb6e48fee7e254f33fc108425f157e2b31481a5158fc903d5f5ad900ebb019 "$d/authorizer.py" | sudo sha256sum -c --status
   worker=/usr/local/lib/cashneuro-staging-operations-v1/scripts/staging-operations/paid.py
   git -C "$repo" show "$tool_sha:scripts/staging-operations/paid.py" | sudo tee "$d/worker.py" >/dev/null
-  printf '%s  %s\n' cd0ce5bf1d6340a36a13e4d34f6fd21b7b13d5ae835ad705cf73c7c5c9d3447f "$d/worker.py" | sudo sha256sum -c --status
+  printf '%s  %s\n' d46305a74ca561c2f53e496ed8d4c0275efd2b05c5c66d93ac09c6a9597468ec "$d/worker.py" | sudo sha256sum -c --status
   install_one() {
   sudo /usr/bin/python3 -IB - "$@" <<'INSTALL'
 import hashlib,os,stat,sys,tempfile
@@ -58,8 +71,8 @@ if checked(dst)!=new:raise SystemExit('NATIVE_TOOL_INSTALL_FAILED')
 print('BOUNDED_STAGING_AUTHORIZER_READY',flush=True)
 INSTALL
   }
-  install_one "$auth" "$d/authorizer.py" 5de66a6f3621465b08862a1fbb40ba26c8f59b53665f78b7b81afe2e55fcee9f 35be04793361562029d1179cabcdd3dd2e6074ac5448d2e50eb33d72acdd2fa9
-  install_one "$worker" "$d/worker.py" c5de0811e19b0c5b6ba095e57cdc84c68bbd404bd0879fe31b499456137cedb7 cd0ce5bf1d6340a36a13e4d34f6fd21b7b13d5ae835ad705cf73c7c5c9d3447f
+  install_one "$auth" "$d/authorizer.py" 35be04793361562029d1179cabcdd3dd2e6074ac5448d2e50eb33d72acdd2fa9 4adb6e48fee7e254f33fc108425f157e2b31481a5158fc903d5f5ad900ebb019
+  install_one "$worker" "$d/worker.py" cd0ce5bf1d6340a36a13e4d34f6fd21b7b13d5ae835ad705cf73c7c5c9d3447f d46305a74ca561c2f53e496ed8d4c0275efd2b05c5c66d93ac09c6a9597468ec
   echo "Отчёт после окончания: $out. Общий предел 100 ₽. Дополнительный ввод для групп не нужен."
  else echo "Отчёт после окончания: $out. Подтверждай только показанные группы в этом терминале."; fi
  rc=0

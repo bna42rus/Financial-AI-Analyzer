@@ -3,6 +3,7 @@
 Never the model client: every live request is made by the installed original worker.
 """
 import argparse
+import contextlib
 import datetime as dt
 import fcntl
 import hashlib
@@ -750,7 +751,7 @@ def failed_before_worker(unit):
      and v.get('MainPID')=='0' and not any(unit in row.split() for row in command(['/usr/bin/systemctl','list-jobs','--no-legend','--no-pager','--full']).decode().splitlines()) and re.fullmatch('[a-f0-9]{32}',v.get('InvocationID','')),'NATIVE_START_FAILURE_NOT_PROVED')
     require(v.get('DropInPaths')=='' and v.get('FragmentPath') in ('/etc/systemd/system/cashneuro-staging-paid@.service','/usr/lib/systemd/system/cashneuro-staging-paid@.service')
      and digest(safe_file(Path(v['FragmentPath']),8192))=='68aff0e1ce562b246eff12ad457cd540c8c5e86cafb93d428a6151b9cf754c45'
-     and digest(safe_file(OPS/'scripts/staging-operations/paid.py',65536))==('c5de0811e19b0c5b6ba095e57cdc84c68bbd404bd0879fe31b499456137cedb7' if SHA==PREVIOUS_SHA else 'cd0ce5bf1d6340a36a13e4d34f6fd21b7b13d5ae835ad705cf73c7c5c9d3447f'),'NATIVE_CHECKPOINT_ORDER_NOT_VERIFIED')
+     and digest(safe_file(OPS/'scripts/staging-operations/paid.py',65536))==('c5de0811e19b0c5b6ba095e57cdc84c68bbd404bd0879fe31b499456137cedb7' if SHA==PREVIOUS_SHA else ('cd0ce5bf1d6340a36a13e4d34f6fd21b7b13d5ae835ad705cf73c7c5c9d3447f' if SHA=='e3097890a2c6b248ae8f2e02a1587cfe538567d8' else digest(safe_file(ROOT/'scripts/staging-operations/paid.py',65536)))),'NATIVE_CHECKPOINT_ORDER_NOT_VERIFIED')
     return v['InvocationID']
 def reconcile_unstarted(st,meta,ctl,db,pf,cases,j,draft,owners,evidence,source):
     run=j['run'];unit='cashneuro-staging-paid@'+run+'.service';work=STATE/run
@@ -780,6 +781,31 @@ def reconcile_unstarted(st,meta,ctl,db,pf,cases,j,draft,owners,evidence,source):
             j.update(phase='approved',retriedPrestart=invocation,loginAfter=int(time.time())+311 if SHA!=PREVIOUS_SHA else 0)
         atomic_json(meta,st);show({'phase':'EXPIRED_UNSENT_GRANT_CLOSED' if expired else 'VERIFIED_NO_DISPATCH_REUSE_EXACT_PERMIT','run':run,'permitted':len(ids),'sent':0,'spentRub':'0'})
 
+def future_session_host(stack,pf,db,owners):
+    # This source is prepared for the NEXT exact release. Old immutable runners,
+    # evidence and in-flight grants cannot be upgraded to the new transport.
+    if SHA in (PREVIOUS_SHA,PRIOR_BASE,'e3097890a2c6b248ae8f2e02a1587cfe538567d8'):return None
+    for name in ('scripts/staging-operations/paid.py','scripts/staging-operations/campaign_session.py','scripts/staging-ssh-preflight.py'):
+        require(digest(safe_file(OPS/name))==digest(safe_file(ROOT/name)),'PINNED_SESSION_STACK_REQUIRED')
+    scoped=native(OPS/'scripts/staging-operations/campaign_session.py')
+    paid=native(OPS/'scripts/staging-operations/paid.py')
+    def validate_owner(ds,account):
+        require(owner_for(db,account)==owners[ds],'SYNTHETIC_OWNER_CHANGED')
+    return stack.enter_context(scoped.Host(SHA,owners,pf.dataset_account,paid.bridge_http,validate_owner=validate_owner).listen())
+
+def register_session_scope(host,j,group,draft):
+    if host is None:return
+    run=j['run'];marker=STATE/run/'session-mode.json';expected={'version':'cashneuro-test-client-session/1','sha':SHA,'run':run}
+    if os.path.lexists(marker):require(json.loads(safe_file(marker,4096))==expected,'STAGING_CAMPAIGN_MODE_CHANGED')
+    else:
+        require(j['phase']=='draft' and not os.path.lexists(JOBS/run) and not os.path.lexists(PERMITS/('authorization-'+run+'.json')),'EXISTING_NATIVE_JOB_MUST_KEEP_ITS_RUNNER')
+        atomic_json(marker,expected)
+    # On a new owner invocation, observe an existing started worker by its
+    # original journal only. Never reconnect a fresh session for unknown work.
+    if j['phase'] in ('start_requested','verified') and not(host.scope and host.scope['draft']==draft):return
+    title=lambda s:'Автопроверка: '+s['fixture']+' / '+s['id']
+    host.bind(draft,[s['id'] for s in group],[title(s) for s in group],[title(s) for s,i,t in paired(group)])
+
 def run_campaign(args,cases,ctl,pf,db,settings,limit):
     if args.report and not STATE.exists():show({'campaignStatus':'NOT_STARTED','paidCalls':0});return 0
     if not args.report:
@@ -790,7 +816,7 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
         st=d.lstat();require(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and not st.st_mode&0o077,'PRIVATE_CAMPAIGN_DIR_REQUIRED')
     meta=STATE/'campaign.json'
     if args.report and not meta.exists():show({'campaignStatus':'NOT_STARTED','paidCalls':0});return 0
-    with os.fdopen(os.open(STATE/'lock',(os.O_RDONLY if args.report else os.O_RDWR|os.O_CREAT)|os.O_NOFOLLOW,0o600),'r' if args.report else 'r+') as lock:
+    with os.fdopen(os.open(STATE/'lock',(os.O_RDONLY if args.report else os.O_RDWR|os.O_CREAT)|os.O_NOFOLLOW,0o600),'r' if args.report else 'r+') as lock, contextlib.ExitStack() as stack:
         fcntl.flock(lock,(fcntl.LOCK_SH if args.report else fcntl.LOCK_EX)|fcntl.LOCK_NB)
         if meta.exists():
             st=json.loads(safe_file(meta,12_000_000))
@@ -856,6 +882,7 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
             require(limit==100*10**9,'ORIGINAL_CAP_AND_PLAN_REQUIRED')
             verify_known_finished(st,db,owners,cases);no_holds(db,owners)
             authority=announce_grant(st,owners,evidence_id,settings['sourceSha256'])
+        session_host=future_session_host(stack,pf,db,owners) if authority else None
         while True:
             if authority:grant_check(authority,st,owners,evidence_id,settings['sourceSha256'],os.getpid(),int(time.time()))
             pf_sha=pf.active_sha();require(pf_sha==SHA,'ACTIVE_SHA_CHANGED')
@@ -867,7 +894,7 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
                 except ValueError:show(status(st,cases));raise
                 ds=group[0]['dataset'];ensure_seal(pf,ds,bool(authority and SHA!=PREVIOUS_SHA))
                 recent=max((x.get('startedAt',0) for x in st['jobs']),default=0)
-                gap=1 if authority and SHA!=PREVIOUS_SHA else 125 if authority else 35
+                gap=0 if session_host is not None else 1 if authority and SHA!=PREVIOUS_SHA else 125 if authority else 35
                 time.sleep(min(gap,max(0,gap-(time.time()-recent))))
                 used=int(sql(db,'SELECT count(*) FROM finance.analyzer_chat WHERE user_id='+as_text(owners[ds])))
                 require(0<=used<=100-len(group),'CHAT_SLOTS_INSUFFICIENT_NO_DELETION')
@@ -884,6 +911,7 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
             require(str(uuid.UUID(run))==draft['runId']==run and ds==draft['dataset'] and draft['userId']==owners[ds] and
                not(set(j['ids'])&set(closed)) and sum(len(s['turns']) for s in group)*PER_TURN==int(draft['quoteAtoms'])==j['quote']<=limit-spent,'FROZEN_BUDGET_OR_OWNER_CHANGED')
             pp=PERMITS/('authorization-'+run+'.json')
+            register_session_scope(session_host,j,group,draft)
             if j['phase']=='draft':
                 show({'phase':'ISSUING_NATIVE_CHILD_PERMIT' if authority else 'AWAITING_NATIVE_OWNER_APPROVAL','dataset':ds,'run':run,'cases':j['ids'],'turns':len(draft['requests']),
                       'quoteRub':rub(j['quote']),'alreadySettledRub':rub(spent),'overallCapRub':rub(limit),'previousAuthorizationNotReused':True})
@@ -896,12 +924,12 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
                     cmd=['/usr/bin/python3','-IB',str(OPS/'scripts/staging-operations/authorize-acceptance.py'),*role]
                     if authority:
                         ensure_seal(pf,ds,True)
-                        wait_login_headroom(db,owners[ds])
+                        if session_host is None:wait_login_headroom(db,owners[ds])
                         if dt.datetime.now(dt.timezone.utc)>=dt.datetime.fromisoformat(draft['expiresAt']):continue
                         try:authorization_result(cmd)
                         except ValueError as exc:
                             if str(exc)=='STAGING_ACCEPTANCE_WINDOW_INVALID' and dt.datetime.now(dt.timezone.utc)>=dt.datetime.fromisoformat(draft['expiresAt']) and not os.path.lexists(pp) and not os.path.lexists(JOBS/run):continue
-                            if str(exc)!='PREFLIGHT_HTTP_SIGN_IN_RATE_LIMITED' or j.get('authCooldownUsed'):raise
+                            if session_host is not None or str(exc)!='PREFLIGHT_HTTP_SIGN_IN_RATE_LIMITED' or j.get('authCooldownUsed'):raise
                             require(not os.path.lexists(pp) and not os.path.lexists(JOBS/run),'INCOMPLETE_AUTHORIZATION_RECONCILE')
                             empty_admission(db,[r['id'] for r in draft['requests']],run);no_holds(db,owners)
                             j['authCooldownUsed']=True;atomic_json(meta,st);show({'phase':'WAIT_AUTH_RATE_LIMIT','seconds':311});time.sleep(311)
@@ -917,7 +945,7 @@ def run_campaign(args,cases,ctl,pf,db,settings,limit):
             if j['phase']=='approved':
                 require(ctl.root_request('paid status '+run)['phase']=='approved','NATIVE_STATE_REQUIRES_RECONCILIATION')
                 require(dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(draft['expiresAt']),'PERMIT_EXPIRED_NO_SEND')
-                if authority and SHA!=PREVIOUS_SHA:
+                if authority and SHA!=PREVIOUS_SHA and session_host is None:
                     wait=max(0,j.get('loginAfter',0)-int(time.time()));require(wait<=312,'LOGIN_CLOCK_INVALID')
                     if wait:show({'phase':'WAIT_WORKER_RATE_LIMIT','seconds':wait});time.sleep(wait)
                     wait_login_headroom(db,owners[ds],2)

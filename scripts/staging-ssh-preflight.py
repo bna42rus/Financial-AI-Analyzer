@@ -57,7 +57,7 @@ def read_account(path):
     return value
 
 
-def verify_account(account, isolated_quote=None, request_count=None):
+def verify_account(account, isolated_quote=None, request_count=None, *, campaign_session=None):
     if os.geteuid() != 0:
         raise ValueError("PREFLIGHT_SERVICE_REQUIRED")
     diagnostic = json.loads(run(["/usr/bin/python3", "-I",
@@ -80,7 +80,14 @@ def verify_account(account, isolated_quote=None, request_count=None):
     if worker.pw_uid == 0 or worker.pw_gid == 0:
         raise ValueError("PREFLIGHT_WORKER_USER_INVALID")
     try:
-        result = run(["/usr/bin/node", "--experimental-transform-types", str(ROOT / "scripts/staging-ssh-preflight-worker.ts")],
+        if campaign_session is not None:
+            import importlib.util
+            sha,run_id,stage=campaign_session
+            if isolated_quote is None or sha!=active_sha():raise ValueError("STAGING_CAMPAIGN_SCOPE_CHANGED")
+            path=ROOT/"scripts/staging-operations/campaign_session.py"
+            spec=importlib.util.spec_from_file_location("campaign_session",path);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+            result=m.relay_preflight(ROOT,sha,run_id,stage,account,accounting,worker,ENV)
+        else:result = run(["/usr/bin/node", "--experimental-transform-types", str(ROOT / "scripts/staging-ssh-preflight-worker.ts")],
                      data=json.dumps({"account": account, "accounting": accounting}).encode(), user=worker, timeout=65)
     except subprocess.CalledProcessError as error:
         match = next((match for line in (error.stdout or b"").splitlines() if (match := FAIL.fullmatch(line))), None)

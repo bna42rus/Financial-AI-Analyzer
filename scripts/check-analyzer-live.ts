@@ -11,7 +11,7 @@ import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases,catalo
 import type {LiveCase,RoutingCase,RoutingCanaryCase} from './analyzer-live-cases.ts';
 import {novelCases} from './analyzer-live-novel-cases.ts';
 import {makeTestChatRoom,resumeFailedTestCases,resumeTestChats} from './analyzer-live-chat-slots.ts';
-import {inspectRoutingWorkspace,verifyRoutingSession,assertUnchangedRoutingWorkspace} from './analyzer-routing-preflight.ts';
+import {inspectRoutingWorkspace,verifyRoutingSession,verifyActiveRoutingSession,assertUnchangedRoutingWorkspace} from './analyzer-routing-preflight.ts';
 import {calculatorRublesMinor} from '../packages/analyzer/src/calculators.ts';
 import {knownRoutingResponseFailure,routingLedgerSafe,routingResumeResults,selectRoutingCases,stopsRoutingRun} from './analyzer-routing-selection.ts';
 import {performance} from 'node:perf_hooks';
@@ -113,6 +113,9 @@ const pace=createAcceptancePacer(()=>performance.now(),ms=>delay(ms));
 const bridgeFd=process.env.CASHNEURO_ACCEPTANCE_BRIDGE_FD;
 if(bridgeFd&&(!isolatedPermit||!/^\d{1,5}$/u.test(bridgeFd)||Number(bridgeFd)<3))
  throw Error('STAGING_ACCEPTANCE_BRIDGE_INVALID');
+const sharedSession=process.env.CASHNEURO_NATIVE_CAMPAIGN_SESSION;
+if(sharedSession!==undefined&&(sharedSession!=='cashneuro-test-client-session/1'||!bridgeFd||!isolatedPermit||!routingAccount||
+ preflightOnly||!canary||!acceptanceFixture||releaseEvidence?.runnerSha!==releaseEvidence?.deployedSha))throw Error('STAGING_CAMPAIGN_SCOPE_CHANGED');
 function bridge(payload:unknown){
  const fd=Number(bridgeFd),request=Buffer.from(JSON.stringify(payload)+'\n');
  if(request.length>32000)throw Error('STAGING_ACCEPTANCE_BRIDGE_REQUEST_TOO_LARGE');
@@ -210,11 +213,12 @@ try{
  console.log(`PREVIOUS_DIAGNOSTIC: ${accounting.previousDiagnostic.requests} requests, ${accounting.previousDiagnostic.calls} model calls, ${rub(accounting.previousDiagnostic.spentAtoms)} RUB; separate from the monthly total.`);
  console.log(`RUN_STOP: ${stopRub} RUB; checked before the next question. An in-flight question settles under the ${serverCap} RUB server cap.`);
  checkNovelBudget(accounting);
- const login=await post('/auth/sign-in/email',{email,password});
+ const login=sharedSession?null:await post('/auth/sign-in/email',{email,password});
  type SelectedCase=LiveCase&{route?:'local'|'model';status?:RoutingCanaryCase['status'];path?:RoutingCanaryCase['path'];acceptance?:FixtureLiveCase['acceptance']};
  let virtual:SelectedCase[]=[], needsStrong=false;
  if(routingAccount){
-  await verifyRoutingSession(get,login,routingAccount);
+  if(sharedSession)await verifyActiveRoutingSession(get,routingAccount);
+  else await verifyRoutingSession(get,login,routingAccount);
   const health=await get('/health');
   const virtualChat=async(title:string)=>({chatId:title,chatEpoch:title});
   const base=acceptanceFixture?await acceptanceFixtureCases(acceptanceFixture,virtualChat):canary?await routingCanaryCases(virtualChat):await routingCases(virtualChat);
@@ -400,6 +404,6 @@ finally{
  if(requestIds.length){try{const r=cost();console.log(`ACCOUNTING: run ${rub(runSpent(r))} RUB, monthly available ${rub(BigInt(r.limitAtoms)-BigInt(r.spentAtoms)-BigInt(r.heldAtoms)>0n?BigInt(r.limitAtoms)-BigInt(r.spentAtoms)-BigInt(r.heldAtoms):0n)} RUB`);
  if(acceptanceFixture)console.log('ACCEPTANCE_FINAL_ACCOUNTING '+JSON.stringify({runId,requests:r.requests.map((v:any)=>({id:v.id,calls:Number(v.calls),inputTokens:Number(v.inputTokens),outputTokens:Number(v.outputTokens),spentAtoms:v.spentAtoms,heldAtoms:v.heldAtoms})),monthlySpentAtoms:r.spentAtoms,monthlyHeldAtoms:r.heldAtoms,limitAtoms:r.limitAtoms}));
  console.log('ACCOUNT_PROJECT_PERIOD '+JSON.stringify(accountProjectPeriodCost(r)));}catch{console.error('COST_DIAGNOSTIC_FAILED');process.exitCode=1;}}
- if(cookies.size)await post('/auth/sign-out',{}).catch(()=>{});cookies.clear();
+ if(!sharedSession&&cookies.size)await post('/auth/sign-out',{}).catch(()=>{});cookies.clear();
  journal?.record({event:'runner_exit',outcome:process.exitCode===0?'complete':'stopped'});
 }

@@ -17,6 +17,7 @@ import time
 # Only this root-owned sibling is added to the isolated interpreter's path.
 sys.path.insert(0, str(Path(__file__).parent))
 import release as controller
+import campaign_session as scoped
 
 ROOT = controller.BUNDLE
 PREFLIGHT = controller.PREFLIGHT
@@ -129,7 +130,7 @@ def billing_totals(value):
     return counts
 
 
-def serve(pipe, run, ids, account, checkpoint):
+def serve(pipe, run, ids, account, checkpoint, shared_sha=None):
     pipe.settimeout(195)
     cookies = {}
     attempted = set()
@@ -149,7 +150,13 @@ def serve(pipe, run, ids, account, checkpoint):
             if type(payload) is not dict:
                 controller.fail("STAGING_PAID_BRIDGE_FRAME_INVALID")
             if payload.get("op") == "http":
-                result = bridge_http(payload, run, ids, account, cookies, record)
+                if shared_sha:
+                    if payload.get('path')=='/finance/analyzer-task':
+                        body=payload.get('body')
+                        if type(body) is not dict or body.get('id') not in ids or (PERMITS/('paused-'+run)).exists():controller.fail('STAGING_PAID_REQUEST_NOT_APPROVED')
+                        record(body['id']) # durable checkpoint BEFORE communicating with the scoped client
+                    result=scoped.rpc(shared_sha,run,'worker',payload)
+                else:result = bridge_http(payload, run, ids, account, cookies, record)
             elif payload.get("op") == "cost":
                 result = bridge_cost(payload, run, ids, account)
                 measured = billing_totals(result)
@@ -164,7 +171,7 @@ def serve(pipe, run, ids, account, checkpoint):
             pipe.sendall(wire_out)
 
 
-def launch(run, directory, descriptor, permit, account, checkpoint):
+def launch(run, directory, descriptor, permit, account, checkpoint, shared=False):
     sha = descriptor["sha"]
     source = controller.RELEASES / sha
     controller.directory_chain(source)
@@ -201,6 +208,7 @@ def launch(run, directory, descriptor, permit, account, checkpoint):
         env = dict(controller.ENV, CASHNEURO_ACCEPTANCE_BRIDGE_FD=str(right.fileno()),
                    CASHNEURO_ROUTING_ACCOUNT=account["email"], CASHNEURO_ACCEPTANCE_RUNNER_SHA=sha,
                    CASHNEURO_ACCEPTANCE_ACTIVE_SHA=sha, CASHNEURO_ACCEPTANCE_SOURCE_ROOT=str(source))
+        if shared:env['CASHNEURO_NATIVE_CAMPAIGN_SESSION']=scoped.VERSION
         args = ["/usr/bin/unshare", "--net", "--", "/usr/bin/setpriv",
                 "--reuid=" + str(user.pw_uid), "--regid=" + str(user.pw_gid), "--groups=" + str(code_group), "--no-new-privs",
                 "/usr/bin/node", "--experimental-transform-types", str(source / "scripts/check-analyzer-live.ts"),
@@ -215,7 +223,7 @@ def launch(run, directory, descriptor, permit, account, checkpoint):
             right.close()
             child.stdin.write((account["email"] + "\0bridge-managed\0").encode())
             child.stdin.close()
-            serve(left, run, ids, account, checkpoint)
+            serve(left, run, ids, account, checkpoint,sha if shared else None)
             return child.wait(timeout=20)
         finally:
             left.close()
@@ -245,7 +253,10 @@ def main():
         preflight = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(preflight)
         account = preflight.dataset_account(permit["dataset"])
-        preflight.verify_account(account, isolated_quote=permit["quoteAtoms"], request_count=len(permit["requests"]))
+        shared=scoped.marker(sha,run)
+        if shared!=os.path.lexists(directory/'session-mode.json'):controller.fail('STAGING_CAMPAIGN_MODE_CHANGED')
+        if shared and scoped.blob(directory/'session-mode.json')!={'version':scoped.VERSION,'run':run,'sha':sha}:controller.fail('STAGING_CAMPAIGN_MODE_CHANGED')
+        preflight.verify_account(account, isolated_quote=permit["quoteAtoms"], request_count=len(permit["requests"]),**({'campaign_session':(sha,run,'before_worker')} if shared else {}))
         base = {"runId":run, "sha":sha, "startedAt":int(time.time()), "requests":len(permit["requests"]), "submitted":0}
         def checkpoint(submitted, totals):
             base["submitted"] = submitted
@@ -254,7 +265,7 @@ def main():
             controller.save(status, {**base, "phase":"running"})
         controller.save(status, {**base, "phase":"running"})
         try:
-            result = launch(run, directory, descriptor, permit, account, checkpoint)
+            result = launch(run, directory, descriptor, permit, account, checkpoint, shared)
             postcheck = helper.inspect_next_release(sha)
         except Exception:
             controller.save(status, {**base, "phase":"reconciliation_required"})

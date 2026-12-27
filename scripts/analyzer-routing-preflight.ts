@@ -7,6 +7,11 @@ type ProjectBudget={spentAtoms:string;heldAtoms:string;limitAtoms:string|null};
 
 export async function verifyRoutingSession(get:(path:string)=>Promise<any>,login:unknown,authorizedEmail:string){
  if((login as {status?:string}|null)?.status!=='authenticated')throw Error('ROUTING_LOGIN_NOT_AUTHENTICATED');
+ return verifyActiveRoutingSession(get,authorizedEmail);
+}
+
+/** Fresh server-side identity check for a session already opened by the campaign client. */
+export async function verifyActiveRoutingSession(get:(path:string)=>Promise<any>,authorizedEmail:string){
  const session=await get('/session');
  if(typeof session?.email!=='string'||session.email.toLowerCase()!==authorizedEmail.toLowerCase())
   throw Error('ROUTING_ACCOUNT_MISMATCH');

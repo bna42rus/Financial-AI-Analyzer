@@ -1,6 +1,6 @@
 /** Private subprocess of the fixed staging SSH preflight service. */
-import {readFileSync} from 'node:fs';
-import {inspectRoutingWorkspace, verifyRoutingSession, assertUnchangedRoutingWorkspace} from './analyzer-routing-preflight.ts';
+import {readFileSync,readSync,writeSync} from 'node:fs';
+import {inspectRoutingWorkspace, verifyRoutingSession, verifyActiveRoutingSession, assertUnchangedRoutingWorkspace} from './analyzer-routing-preflight.ts';
 import {deepSeekStrongPilotProfile,acceptanceBatchMode} from '../packages/analyzer/src/cloud-model-prices.ts';
 import {tokenCost,tokenPrice} from '../packages/analyzer/src/cost.ts';
 
@@ -21,9 +21,24 @@ const statusLabels:Record<number,string>={
  409:'CONFLICT',422:'INVALID_INPUT',429:'RATE_LIMITED',
  500:'SERVER_ERROR',502:'BAD_GATEWAY',503:'UNAVAILABLE',504:'TIMEOUT',
 };
+const fd=process.env.CASHNEURO_PREFLIGHT_SESSION_FD;
+if(fd!==undefined&&(!/^[0-9]{1,5}$/u.test(fd)||Number(fd)<3))throw Error('PREFLIGHT_ROUTE_DENIED');
+function sessionRead(method:string,path:string,body?:unknown){
+ if(path.startsWith('/auth/'))throw Error('PREFLIGHT_ROUTE_DENIED');
+ const buf=Buffer.from(JSON.stringify({op:'http',method,path,body})+'\n');
+ let sent=0;while(sent<buf.length)sent+=writeSync(Number(fd),buf,sent,buf.length-sent);
+ const data=Buffer.alloc(1048576);let n=0;
+ while(n<data.length){const k=readSync(Number(fd),data,n,data.length-n,null);if(!k)break;n+=k;
+  if(data[n-1]===10){const r=JSON.parse(data.subarray(0,n).toString('utf8'));
+   if(r.status!==200||!Array.isArray(r.cookies)||r.cookies.length)throw Error('PREFLIGHT_HTTP_'+routeLabels[method+' '+path]+'_'+(statusLabels[r.status]??'UNEXPECTED_STATUS'));
+   return JSON.parse(r.body);}
+ }
+ throw Error('PREFLIGHT_SESSION_UNAVAILABLE');
+}
 const cookies=new Map<string,string>();
 async function request(method:'GET'|'POST',path:string,body?:unknown){
  if(!requests.has(method+' '+path))throw Error('PREFLIGHT_ROUTE_DENIED');
+ if(fd!==undefined)return sessionRead(method,path,body);
  const response=await fetch('http://127.0.0.1:3000'+path,{
   method,redirect:'error',signal:AbortSignal.timeout(6000),
   headers:{origin:'https://test.cashneuro.ru','content-type':'application/json',
@@ -51,10 +66,11 @@ try{
  if(mode==='mixed'&&health.models?.strong!=='ready')throw Error('ROUTING_MODEL_NOT_READY');
  if(accounting.acceptanceRequests!==undefined&&account.dataSet==='empty_workspace'&&mode!=='weak_only')
   throw Error('PREFLIGHT_ACCEPTANCE_QUOTE_INVALID');
- const login=await post('/auth/sign-in/email',{email:account.email,password:account.password});
+ const login=fd!==undefined?null:await post('/auth/sign-in/email',{email:account.email,password:account.password});
  let failed=false;
  try{
-  await verifyRoutingSession(get,login,account.email);
+  if(fd!==undefined){if('password'in account)throw Error('PREFLIGHT_SCOPE_CHANGED');await verifyActiveRoutingSession(get,account.email);}
+  else await verifyRoutingSession(get,login,account.email);
   const state=await post('/finance/analyzer-state',{});
   if(state.syntheticStrongEligible!==true||
      (account.dataSet==='empty_workspace'?!!state.syntheticAcceptance:state.syntheticAcceptance?.dataSet!==account.dataSet))
@@ -71,7 +87,7 @@ try{
   await assertUnchangedRoutingWorkspace(post,prepared.summary,prepared.seal);
  }catch(error){failed=true;throw error;}
  finally{
-  try{await post('/auth/sign-out',{});}
+  try{if(fd===undefined)await post('/auth/sign-out',{});}
   catch(error){if(!failed)throw error;}
  }
  console.log('PREFLIGHT_WORKER_OK');
