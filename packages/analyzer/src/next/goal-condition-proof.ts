@@ -1,9 +1,22 @@
 import {foldSource} from './source-literals.ts';
-import {goalEvidence,goalRequestSignal,moneyFields,simpleGoalOpening,foreignGoalUnit} from './goal-context.ts';
+import {goalEvidence,goalRequestSignal,moneyFields,simpleGoalOpening,foreignGoalUnit,pricedObjects} from './goal-context.ts';
 import type {GoalParameters} from './goal-context.ts';
 import {uncoveredSource,normalizedClause} from './condition-coverage.ts';
 
 const schedule=/^(?:(?:подскажи(?:те)?|посчитай(?:те)?|рассчитай(?:те)?)[,:]?\s+)?(?:сколько (?:мне |нам )?(?:(?:нужно|можно|надо|могу) )?(?:откладывать|откладывать в месяц|откладывать ежемесячно|отложить в месяц)|(?:какой|посчитай) ежемесячный взнос|(?:через сколько|когда) (?:я |мы )?(?:накоплю|накопим|достигну цели))$/u;
+/** A purchase is a purpose, NOT the amount the user is saving or a loan
+ * instruction. Bind it only to an independently labelled price of the same
+ * object AND an explicit down-payment goal with an explicit schedule question.
+ * The entire clause must be consumed; extra intent, negation, competing
+ * objects and unrecognised morphology remain for the nonlocal route. */
+function purchasePurpose(clause:string, price:string|undefined, target:string|undefined){
+ if(!price||!target||!/(?:^| )первоначальный взнос(?= |[:=—–-])/u.test(target))return null;
+ const h=/^(?:(?:я|мы) )?(?:хочу|хотим|планирую|планируем|собираюсь|собираемся) (?:купить|приобрести) ([а-я]+)$/u.exec(clause);
+ if(!h||!Object.hasOwn(pricedObjects,h[1]!))return null;
+ const asset=pricedObjects[h[1] as keyof typeof pricedObjects];
+ const labelled=/^(?:цена|стоимость) ([а-я]+)(?= |[:=—–-])/u.exec(price);
+ return labelled?.[1]===asset?'первоначальный взнос':null;
+}
 export function goalConditions(question:string){
  const q=foldSource(question);
  if(q.length>1000||foreignGoalUnit(q)||!goalRequestSignal(question))return null;
@@ -21,7 +34,10 @@ export function goalConditions(question:string){
  const rest=fragments.flatMap(v=>v.split(/[;.!?,]+/u)).map(normalizedClause).filter(Boolean);
  const hasAim=!!named||fields.has('targetRubles')&&facts.some(f=>f.field==='targetRubles'&&/накопить (?:\d|на первоначальный взнос \d)/u.test(f.quote));
  const residual=rest.filter(v=>!schedule.test(v)&&v!=='и');
- return {facts,fields,rest,residual,hasAim,named,explicitSchedule:rest.some(v=>schedule.test(v))};
+ const explicitSchedule=rest.some(v=>schedule.test(v));
+ const purchase=!named&&explicitSchedule&&residual.length===1
+  ?purchasePurpose(residual[0]!,facts.find(f=>f.field==='priceRubles')?.quote,facts.find(f=>f.field==='targetRubles')?.quote):null;
+ return {facts,fields,rest,residual:purchase?[]:residual,hasAim:hasAim||!!purchase,named:named??purchase,explicitSchedule};
 }
 export function provedGoalOpening(question:string):GoalParameters|null{
  const c=goalConditions(question);if(!c||!c.fields.has('targetRubles')||!c.fields.has('monthlyIncomeRubles')||!c.hasAim||!c.explicitSchedule&&!c.named||c.residual.length)return null;

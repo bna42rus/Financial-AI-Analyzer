@@ -36,3 +36,14 @@ test('a currency in a free-form goal name cannot turn unconverted amounts into r
   }
  }
 });
+
+test('purchase purpose is bound across distinct price and down-payment roles, never across unknown qualifiers',()=>{
+ const q='Хочу купить квартиру, нужно накопить на первоначальный взнос 3,5 млн, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, цена квартиры 10 млн, сколько откладывать?';
+ for(const text of [q,'На жизнь 100 тыс; мы планируем приобрести автомобиль; зарплата 200 тыс; стоимость автомобиля 10 млн; первоначальный взнос 3,5 млн; уже есть 50 тыс. Сколько можно откладывать в месяц?']){
+  const proof=provedGoalOpening(text);assert.ok(proof,text);assert.equal(proof.purpose,'первоначальный взнос');
+  const draft=mergeGoal(proof,text);assert.deepEqual(draft.values,{targetRubles:'3500000.00',priceRubles:'10000000.00',monthlyIncomeRubles:'200000.00',monthlyLivingRubles:'100000.00',initialRubles:'50000.00'});
+ }
+ for(const text of [q.replace('цена квартиры','цена дома'),q.replace('купить квартиру','купить квартиру или машину'),q.replace('Хочу','Не хочу'),q+' Затем сравни вклады.',q.replace('10 млн','10 млн евро'),q.replace('сколько откладывать','как накопить быстрее'),q.replace('первоначальный взнос','ремонт'),q.replace('купить квартиру','купить квартиру в кредит'),q.replace('зарплата 200к','зарплата 200к, доход 150к')]){
+  assert.equal(provedGoalOpening(text),null,text);
+ }
+});

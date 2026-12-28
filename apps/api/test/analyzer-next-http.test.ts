@@ -6362,3 +6362,19 @@ test('fresh operand slots carry locked sibling facts through native HTTP and ref
  assert.deepEqual(failure.calls.map((c:any)=>[c.phase,c.state]),[['understand','received']]);
  const bills=(await pg.owner.query('SELECT state,settled_atoms FROM commerce.ai_cost_reservation WHERE request_id=$1',[bad.id])).rows;assert.equal(bills.length,1);assert.equal(bills[0].state,'settled');assert.ok(BigInt(bills[0].settled_atoms)>0n);
 });
+
+test('A: purchase goal keeps five roles on both original dialogue openings without a provider request',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const {parseAcceptanceFixture}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
+ const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-goal-advice.json',import.meta.url),'utf8'));
+ for(const id of ['goal-apartment-mortgage','goal-family-mortgage-split']){
+  const scenario=fixture.scenarios.find(s=>s.id===id)!;const b=await body();
+  const result=await run({...b,text:scenario.turns[0]!.text});assert.equal(result.statusCode,200,result.body);
+  const x=result.json();assert.equal(x.result.status,'completed',result.body);assert.equal(x.answer.calculation.input.monthlyAdditionRubles,'100000.00');assert.equal(x.answer.calculation.metrics.find((m:any)=>m.id==='months'||m.key==='months')?.value??x.answer.calculation.metrics[2].value,'35');
+  const history=(await saved(b)).history;const last=history.at(-1);assert.ok(last?.kind==='calculation'&&last.goal);
+  assert.deepEqual(last.goal.values,{targetRubles:'3500000.00',priceRubles:'10000000.00',initialRubles:'50000.00',monthlyIncomeRubles:'200000.00',monthlyLivingRubles:'100000.00'});
+  const next=await run({...b,id:randomUUID(),text:scenario.turns[1]!.text});assert.equal(next.json().result.status,scenario.turns[1]!.status,next.body);
+  assert.equal(next.json().result.preparation.code,'TASK_GOAL_RELATED_INPUT_REQUIRED',next.body);assert.equal(next.json().answer.calculation,undefined);
+ }
+ assert.equal(calls,0);assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
+});
