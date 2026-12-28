@@ -36,20 +36,45 @@ def assess3(case,idx,t):
  if case=='payment-split' and idx==1:check('cash_principal_costs_separate',all(number(label,n) for label,n in [('Платежи по кредиту',4000000),('Основной долг в платежах',3000000),('Проценты, комиссии и страховые расходы',1000000)]))
  if case=='credit-reserve':check('prepayment_relevant',bool(re.search('погаш|досрочн',text)) and bool(re.search('обязател|платеж|график',text)) and bool(re.search('резерв|подушк',text)))
  return failed
+def assess4(case,idx,t):
+ # Additive: old verdicts remain visible. Evaluate evidence AND the actual
+ # published output, not how long it is or whether a model call was made.
+ o=t['observed'];a=o.get('advice') or {};raw=o['answer'].lower().replace('ё','е')
+ text=re.sub(r'\s+',' ',raw);fails=list(assess3(case,idx,t))
+ if re.search(r'₽\s*₽|%\s*%',text):fails.append('single_unit')
+ if (case,idx) in [('liquidity',1),('trim-expense',2),('payment-split',2)]:
+  main=' '.join(b.get('text','').lower().replace('ё','е') for b in a.get('blocks',[]) if b.get('kind') in ['conclusion','recommendation','explanation'])
+  if not main.strip() or all(x.strip().endswith('?') for x in main.splitlines() if x.strip()):fails.append('answer_not_question')
+  topics={'liquidity':(r'сня|снять|доступ|ликвид',r'счет|вклад|резерв|депозит'), 'trim-expense':(r'обязател|необходим|лечени|жиль|договор',r'провер|сокра|уменьш|сниж'), 'payment-split':(r'процент|переплат',r'вклад|депозит|доходност')}
+  if not all(re.search(pattern,main) for pattern in topics[case]):fails.append('answered_requested_method')
+ if (case,idx)==('payment-split',1):
+  group=next((x.get('parts') for x in o.get('facts',[]) if x.get('label')=='Платежи по кредиту' and x.get('parts')),None)
+  parts={v['label']:v['value'] for parent in (group or []) for v in parent.get('parts',[])}
+  compact=text.replace(' ','')
+  if parts.get('Проценты')!='800000' or parts.get('Комиссии')!='200000' or not all(n in compact for n in ('8000','2000')):fails.append('verified_component_breakdown')
+ if (case,idx)==('housing-advice',1):
+  facts=o.get('facts',[])
+  candidates=[f for f in facts if f.get('label') in ('Взнос для сокращения срока на месяц','Срок при условном сохранении ставки') and f.get('sourceKind')=='calculation' and f.get('coverage')=='conditional']
+  def visible(f):
+   from decimal import Decimal as D
+   val=D(f['value'])/(100 if f['unit']=='money' else 1);digits=format(val,'f')
+   return bool(re.search(r'(?<![\d.])'+re.escape(digits)+r'(?:\.00)?(?![\d.])',text.replace(' ','').replace(',','.'))) and (not f.get('sourceRefs') or a.get('sources'))
+  if not any(visible(f) for f in candidates):fails.append('comparable_conditional_alternative')
+ return fails
 def main():
  s,p,n=sys.argv[1:];assert re.fullmatch('[a-f0-9]{40}',s) and p in ('smoke-v1','advice-v1') and re.fullmatch('[a-z][a-z0-9-]{0,40}',n)
  f=Path('/var/lib/cashneuro-agent-native')/s/p/n/'campaign.json'
  for x in [*f.parents,f]:
   z=x.lstat();assert z.st_uid==0 and not z.st_mode&0o022 and (stat.S_ISREG(z.st_mode) and z.st_nlink==1 and not z.st_mode&0o077 if x==f else stat.S_ISDIR(z.st_mode))
  assert f.stat().st_size<16000000;st=json.loads(f.read_bytes());assert [st[k] for k in ('sha','package','trial')]==[s,p,n]
- ok=bad=skipped=0;reviews=0;old_bad=0
+ ok=bad=skipped=0;reviews=0;old_bad=0;v3_bad=0
  for j in st['jobs']:
   for t in j['turns'].values():
    if 'observed' not in t:skipped+=1;continue
-   prior=assess(t['case'],t['turn'],t);old_bad+=bool(prior);failed=assess3(t['case'],t['turn'],t);bad+=bool(failed);ok+=not failed;reviews+=bool(t['observed'].get('advice'))
-   print(json.dumps(dict(case=t['case'],turn=t['turn'],v1=t['status'],v2='FAIL' if prior else 'MACHINE_PASS',v2failed=prior,v3='FAIL' if failed else 'MACHINE_PASS',failed=failed,actionIssues=t['observed'].get('actionIssues',[])),ensure_ascii=False))
+   prior=assess(t['case'],t['turn'],t);old_bad+=bool(prior);v3=assess3(t['case'],t['turn'],t);v3_bad+=bool(v3);failed=assess4(t['case'],t['turn'],t);bad+=bool(failed);ok+=not failed;reviews+=bool(t['observed'].get('advice'))
+   print(json.dumps(dict(case=t['case'],turn=t['turn'],v1=t['status'],v2='FAIL' if prior else 'MACHINE_PASS',v2failed=prior,v3='FAIL' if v3 else 'MACHINE_PASS',v3failed=v3,v4='FAIL' if failed else 'MACHINE_PASS',failed=failed,answerOrigin=t['observed'].get('answerOrigin'),actionIssues=t['observed'].get('actionIssues',[])),ensure_ascii=False))
  expected=14 if p=='smoke-v1' else 28
  if len(st['datasets'])!=4:expected=None
- print(json.dumps(dict(rubric='financial-agent-usefulness/3',v2Failed=old_bad,machinePassed=ok,failed=bad,notExecutedOrUnreconciled=None if expected is None else expected-ok-bad,skippedOrPendingMarkers=skipped,recommendationsForHumanReview=reviews,formalAcceptance=False,paidCallsAdded=0)))
+ print(json.dumps(dict(rubric='financial-agent-usefulness/4',v2Failed=old_bad,v3Failed=v3_bad,machinePassed=ok,failed=bad,notExecutedOrUnreconciled=None if expected is None else expected-ok-bad,skippedOrPendingMarkers=skipped,recommendationsForHumanReview=reviews,formalAcceptance=False,paidCallsAdded=0)))
  return 3 if bad else 4 if expected!=ok else 0
 if __name__=='__main__':sys.exit(main())

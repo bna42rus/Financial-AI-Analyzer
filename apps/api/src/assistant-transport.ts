@@ -64,9 +64,15 @@ export function createCloudAssistantModel(credentials: unknown, fetcher: typeof 
 }
 
 export function assistantWireBody(call:CompletionInput,bound:{modelVersion:string;outputTokens:number},protocol?:'cashneuro-intent-prototype/1'){
+ // Agent tool schemas live once, in the system response contract. The user
+ // context contains the offered tool/kind index, not a second schema copy.
+ let payload=call.input;
+ if(call.protocol==='cashneuro-agent/1'&&payload&&typeof payload==='object'&&'schemas'in payload&&Array.isArray(payload.schemas)){
+  payload={...payload,schemas:payload.schemas.map((v:{tool:string;kind?:string})=>({tool:v.tool,...(v.kind?{kind:v.kind}:{})}))};
+ }
  const encode=(schema:unknown)=>JSON.stringify({model:bound.modelVersion,messages:[
   {role:'system',content:'Protocol '+(call.protocol??protocol??assistantVersion)+'\n'+call.prompt+'\nJSON Schema:\n'+JSON.stringify(schema)},
-  {role:'user',content:JSON.stringify(call.input)},
+  {role:'user',content:JSON.stringify(payload)},
  ],temperature:0,stream:false,n:1,max_completion_tokens:bound.outputTokens,response_format:{type:'json_object'}});
  if(protocol&&call.phase==='understand')return encode(compactUnderstandingWireSchema(call.schema));
  const ordinary=encode(compactAssistantSchema(call.schema));

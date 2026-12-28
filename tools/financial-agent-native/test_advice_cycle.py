@@ -17,15 +17,15 @@ case "$*" in
 esac
 ''')
    for f in ['systemctl','sudo']:(tmp/f).chmod(0o700)
-   def call(*,exists='0',ready='{"targetedVerified":true,"allDatasetsReady":true,"fullOfflineNotRequested":true,"paidCalls":0,"formalAcceptance":false}',pr=0,rc=0,qc=0,cap='97.46'):
+   def call(*,exists='0',ready='{"targetedVerified":true,"allDatasetsReady":true,"fullOfflineNotRequested":true,"paidCalls":0,"formalAcceptance":false}',pr=0,rc=0,qc=0,cap='95.40'):
     log.write_text('');env={**os.environ,'PATH':str(tmp)+':'+os.environ['PATH'],'S':sha,'EXISTS':exists,'LOG':str(log),'RC':str(rc),'PR':str(pr),'QC':str(qc),'READY':ready}
-    r=subprocess.run(['bash',str(script),str(repo),sha,tree,'--max-rub',cap,'--confirm','targeted-smoke-v1'],cwd=repo,env=env,capture_output=True);return r.returncode,log.read_text().splitlines()
+    r=subprocess.run(['bash',str(script),str(repo),sha,tree,'--max-rub',cap,'--confirm','targeted-smoke-v1'],cwd=tmp,env=env,capture_output=True);return r.returncode,log.read_text().splitlines()
    self.assertEqual(call(),(0,['prepare','submit','quality']))
    self.assertEqual(call(rc=3,qc=4),(3,['prepare','submit','quality']))
    self.assertEqual(call(rc=2),(2,['prepare','submit']))
    self.assertEqual(call(exists='1'),(0,['report','quality']))
    self.assertNotEqual(call(ready='{}')[0],0);self.assertEqual(call(pr=2),(2,['prepare']))
-   self.assertNotEqual(call(cap='97.47')[0],0);self.assertNotIn('submit',call(ready='{}')[1])
+   self.assertNotEqual(call(cap='95.41')[0],0);self.assertNotIn('submit',call(ready='{}')[1])
  def test_rubric_requires_grounded_figures_and_does_not_confuse_credit_with_liquidity(self):
   import runpy
   judge=runpy.run_path(str(Path(__file__).parent/'quality-report.py'))['assess3']
@@ -33,4 +33,11 @@ esac
   row={'observed':ob,'status':'PASS'}
   self.assertEqual(judge('housing-advice',2,row),[]);ob['facts'].pop();self.assertIn('relative_deadline_and_contribution',judge('housing-advice',2,row))
   ob['answer']='Выберите вклад с удобным снятием';self.assertIn('prepayment_relevant',judge('credit-reserve',1,row))
+ def test_v4_rejects_bare_question_duplicate_unit_and_unproven_parts(self):
+  import runpy
+  assess=runpy.run_path(str(Path(__file__).parent/'quality-report.py'))['assess4']
+  ob={'state':'reconciled','answer':'Какая зарплата?','advice':{'status':'clarify','blocks':[{'kind':'conclusion','text':'Какая зарплата?'}]}}
+  row={'observed':ob,'status':'PASS'}
+  self.assertIn('answered_requested_method',assess('liquidity',1,row))
+  ob['answer']='Стоимость 10 000 ₽ ₽, проценты 8 000 и комиссии 2 000.';self.assertIn('single_unit',assess('payment-split',1,row));self.assertIn('verified_component_breakdown',assess('payment-split',1,row))
 if __name__=='__main__':unittest.main()

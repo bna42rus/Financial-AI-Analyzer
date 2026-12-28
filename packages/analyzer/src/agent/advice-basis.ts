@@ -1,3 +1,5 @@
+import {calculateFinancial} from '../calculators.ts';
+import {requiredFinancialMetric} from '../financial-metrics.ts';
 import {foldSource} from '../next/source-literals.ts';
 import type {AgentMemo} from './answer.ts';
 import type {Known} from './context.ts';
@@ -34,7 +36,7 @@ export function relativeGoal(q:string,m:AgentMemo|undefined,b:AgentBasis,day:str
  const hits=[...s.matchAll(/(?:на (полгода|год)|на (\d{1,2}|один|два|три|четыре|пять|шесть|двенадцать) месяц\p{L}*) (раньше|позже)/gu)];if(hits.length!==1)return;
  // Do not interpret simultaneous amount/role/rate changes as a pure shift.
  if((s.match(/\d+/gu)??[]).length>(hits[0]![2]?.match(/^\d+$/u)?1:0)||/(?:рубл|тысяч|млн|миллион|удво|вдвое|втрое|(?:больше|меньше) (?:доход|трат)|пополам)/u.test(s))return;
- const prior=(m.facts??[]).filter(f=>f.unit==='months'&&f.sourceKind==='calculation');if(prior.length!==1||!prior[0]!.label.includes('базовый сценарий')||!m.answer.includes(prior[0]!.display))return;
+ const prior=(m.facts??[]).filter(f=>f.unit==='months'&&f.sourceKind==='calculation'&&f.label.includes('базовый сценарий'));if(prior.length!==1||!m.answer.includes(prior[0]!.display))return;
  const f=(role:string)=>known.find(k=>k.field===role),labels=['targetRubles','initialRubles','monthlyIncomeRubles','monthlyLivingRubles'];
  if(labels.some(k=>!f(k)||f(k)!.value!==m.known.find(o=>o.field===k)?.value)||f('annualRatePercent')&&f('annualRatePercent')!.value!=='0'||f('incomeBasis')?.value!=='На руки')return;
  const shift=hits[0]![1]==='полгода'?6:hits[0]![1]==='год'?12:months[hits[0]![2]!]??Number(hits[0]![2]);
@@ -44,4 +46,29 @@ export function relativeGoal(q:string,m:AgentMemo|undefined,b:AgentBasis,day:str
  const monthly=(rem+BigInt(target)-1n)/BigInt(target),deps=refs.filter(r=>labels.includes(r.field)).map(r=>r.ref);
  for(const [label,unit,val] of [['Исходный срок', 'months',base],['Новый срок','months',BigInt(target)],['Нужное пополнение в месяц','money',monthly],['Изменение ежемесячного взноса','money',monthly-flow]] as const)facts.add(b,{label,unit,value:String(val),sourceKind:'calculation',coverage:'conditional',dependencies:deps,sourceRefs:[]});
  return true;
+}
+
+// A generic saving-goal comparison, not a quoted bank offer. Use only a
+// complete same-basis personal baseline and an admissible published term band.
+// The alternative is explicitly hypothetical and never changes the goal.
+export function compareTargetYield(facts:AgentFacts,b:AgentBasis,known:{field:string;ref:FactRef}[]){
+ const all=facts.list(b),base=all.filter(f=>f.sourceKind==='calculation'&&f.unit==='months'&&f.label.includes('базовый сценарий')),cash=all.find(f=>f.label==='Доступное базовое пополнение'&&f.unit==='money'&&f.sourceKind==='calculation');
+ if(base.length!==1||!cash||BigInt(cash.value)<=0n||all.some(f=>f.label==='Срок при условном сохранении ставки'))return;
+ const term=Number(base[0]!.value);if(term<1||term>600)return;
+ const rateLabel='Средневзвешенная ставка: '+(term<=12?'до 1 года':'свыше 1 года');
+ const rates=all.filter(f=>f.label===rateLabel&&f.sourceKind==='public'&&f.unit==='percent'&&f.coverage==='conditional'&&f.bindFields?.includes('annualRatePercent')&&f.sourceRefs.length===1);
+ const by=(field:string)=>{const k=known.find(k=>k.field===field);return k?facts.get(b,k.ref):undefined;},target=by('targetRubles'),initial=by('initialRubles');
+ if(!target||!initial||by('annualRatePercent'))return;
+ const rub=(s:string)=>{const n=BigInt(s);return (n/100n)+'.'+String(n%100n).padStart(2,'0');};
+ if(rates.length!==1||BigInt(rates[0]!.value)<=0n||BigInt(rates[0]!.value)>10000n){
+  // Sensitivity rather than a made-up bank yield: one contribution period
+  // earlier, same target/capital, end-of-month contributions and zero yield.
+  if(term<=1||all.some(f=>f.label==='Взнос для сокращения срока на месяц'))return;
+  const r=calculateFinancial({kind:'savings_goal',targetRubles:rub(target.value),initialRubles:rub(initial.value),months:term-1,annualRatePercent:'0'});
+  const amount=requiredFinancialMetric(r,'monthly_addition'),refs=[base[0]!.ref,cash.ref,initial.ref,target.ref];
+  if(BigInt(amount)>BigInt(cash.value))facts.add(b,{label:'Взнос для сокращения срока на месяц',unit:'money',value:amount,coverage:'conditional',sourceKind:'calculation',dependencies:refs,sourceRefs:[]});return;
+ }
+ const rate=rates[0]!,result=calculateFinancial({kind:'goal_term',targetRubles:rub(target.value),initialRubles:rub(initial.value),annualRatePercent:rub(rate.value),monthlyAdditionRubles:rub(cash.value)});
+ const months=requiredFinancialMetric(result,'months');if(Number(months)<1||Number(months)>term)return;
+ facts.add(b,{label:'Срок при условном сохранении ставки',sourceKind:'calculation',coverage:'conditional',unit:'months',value:months,dependencies:[target.ref,initial.ref,cash.ref,rate.ref],sourceRefs:rate.sourceRefs});
 }

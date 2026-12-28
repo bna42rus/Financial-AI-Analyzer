@@ -3,7 +3,7 @@ import {readCapability,type Query} from '../registry.ts';
 import type {Answer} from '../types.ts';
 import {sectionFacts} from '../report.ts';
 import {canonicalQuery} from '../next/financial-equality.ts';
-import {assertSameAgentBasis,type AgentBasis,type NewFact} from './facts.ts';
+import {assertSameAgentBasis,type AgentBasis,type NewFact,type AmountPart} from './facts.ts';
 import {resultSummary,type ToolAdapter} from './registry.ts';
 import {budgetViews,budgetScopedReadSchema,type BudgetReadResult,type BudgetTaskRequest} from '../budget-read.ts';
 import {metricNames} from '../../../finance-core/src/overview.ts';
@@ -14,7 +14,7 @@ type ReadFact=ReturnType<typeof sectionFacts>[number];
 type Ports={
  /** Must execute through the existing owner's authorized read transaction AND
   * register data dependencies for later erasure before the answer is published. */
- ledger?:(query:Query)=>Promise<{answer:Answer;coverage:Coverage}>;
+ ledger?:(query:Query)=>Promise<{answer:Answer;coverage:Coverage;parts?:AmountPart[]}>;
  budgets?:(q:BudgetTaskRequest)=>Promise<BudgetReadResult>;
 };
 const refuse=(s:string):never=>{throw new TypeError(s);};
@@ -48,13 +48,14 @@ export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:P
      if(!owned.exploratory||owned.query.options||owned.query.comparison!=='none')throw new TypeError('AGENT_LEDGER_SCOPE_LOCKED');
      const query=readCapability.parse({...owned.query,metric:c.args.metric??owned.query.metric,grouping:c.args.grouping??owned.query.grouping});return {label:[metricNames[query.metric],...owned.label.split(' · ').slice(1)].join(' · '),query};}return owned;},
     async execute(raw){
-     const {query,label}=raw as {query:Query;label:string};const {answer,coverage}=await read(query);
+     const {query,label}=raw as {query:Query;label:string};const {answer,coverage,parts}=await read(query);
      if(answer.generation!==basis.generation||answer.revision!==basis.dataRevision)refuse('AGENT_BASIS_CHANGED');
      if(!answer.query||canonicalQuery(answer.query)!==canonicalQuery(query)||!answer.result)throw new TypeError('AGENT_LEDGER_RESULT_MISMATCH');
      if(coverage!=='exact'&&coverage!=='partial')throw new TypeError('AGENT_COVERAGE_REQUIRED');
      if(!answer.result.operationCount&&coverage!=='exact')return empty('AGENT_NO_CONFIRMED_LEDGER_DATA');
      const {from,through}=query.filter,period=from&&through?{from,through}:undefined;
      const facts=sectionFacts({index:1,label,answer}).map(f=>fact(f,coverage,period));
+     const total=facts.find(f=>f.outputKey==='total');if(total&&parts)total.parts=parts;
      return {status:coverage==='exact'?'ok':'partial',facts,warnings:coverage==='exact'?[]:['AGENT_LEDGER_COVERAGE_PARTIAL']};
     }});
    const summary=adapters.at(-1)!;

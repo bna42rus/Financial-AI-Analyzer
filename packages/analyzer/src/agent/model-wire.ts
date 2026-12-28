@@ -7,8 +7,39 @@ const keys=(x:Obj,ks:string[])=>Object.keys(x).every(k=>ks.includes(k));
 type Issue={code:string;path:string;tool?:string;expected?:string[]};
 export class WireIssue extends Error{issue:Issue;constructor(i:Issue){super(i.code);this.issue=i;}}
 const issue=(code:string,path:string,tool?:string,expected?:string[]):never=>{throw new WireIssue({code,path,...(tool?{tool}:{}),...(expected?{expected}:{})});};
-const textField={type:'string',minLength:1,maxLength:420} as const;
+const textField={type:'string',minLength:1,maxLength:900} as const;
 export const finishSchema={type:'object',additionalProperties:false,required:['kind','answer'],properties:{kind:{type:'string',enum:['finish']},answer:textField,advice:textField,limitation:textField,next:{...textField,maxLength:200},sourceRefs:{type:'array',maxItems:20,items:{type:'string',pattern:'^src[1-9][0-9]{0,3}$'}}}} as const;
+type Pending={field:string;question:string};
+const fieldFrom=(names:readonly string[])=>({type:'string',enum:[...names]});
+// Only public, executable choices. The per-tool args schema in the same
+// request context is taken from the registry, not a second hand-written API.
+type Entry={tool:string;schema:unknown;kind?:string};
+export function actionSchema(entries:readonly Entry[],missing:readonly string[],consultation:boolean,canRead:boolean,maxCalls:number){
+ const fields=consultation?['kind','answer','advice']:['kind','answer'];
+ const answer={...finishSchema,required:fields},forms:unknown[]=[answer];
+ if(missing.length){const {next:_,...props}=answer.properties;forms.push({...answer,required:[...fields,'ask'],properties:{...props,ask:{type:'object',additionalProperties:false,required:['field','question'],properties:{field:fieldFrom(missing),question:{...textField,maxLength:200}}}}});}
+ if(canRead&&maxCalls>0&&entries.length){
+  const bindings={type:'array',maxItems:16,items:{type:'object',additionalProperties:false,required:['targetField','factRef'],properties:{targetField:{type:'string',pattern:'^[a-z][A-Za-z0-9]{0,62}$'},factRef:{type:'string',pattern:'^(?:f[1-9][0-9]{0,3}|c[1-9][0-9]{0,3}\\.[a-z][a-z0-9_]{0,40})$'}}}};
+  const choices=entries.map(e=>{const calc=e.tool==='calculator.run';
+   // Required operands of a calculator can be supplied by a checked
+   // binding instead of a literal; actual validation resolves each edge.
+   const args=calc?{...(e.schema as Obj),required:['kind']}:e.schema;
+   return {type:'object',additionalProperties:false,required:['tool','args'],properties:{tool:fieldFrom([e.tool]),args,...(calc?{bindings}:{})}};});
+  forms.push({type:'object',additionalProperties:false,required:['kind','calls'],properties:{kind:fieldFrom(['tools']),calls:{type:'array',minItems:1,maxItems:maxCalls,items:{anyOf:choices}}}});
+ }
+ return forms.length===1?answer:{anyOf:forms};
+}
+function finishWithQuestion(raw:Obj,scope:AgentActionScope){
+ const {ask,...rest}=raw;
+ for(const k of ['limitation','next'])if(typeof rest[k]==='string'&&!rest[k].trim())delete rest[k];
+ let pending:Pending|undefined;
+ if(Object.hasOwn(raw,'ask')){
+  if(!obj(ask)||!keys(ask,['field','question'])||typeof ask.field!=='string'||!scope.missingField(ask.field)||typeof ask.question!=='string'||!ask.question.trim()||ask.question.length>200||Object.hasOwn(raw,'next'))throw new WireIssue({code:'AGENT_INVALID_PENDING',path:'ask'});
+  pending={field:ask.field,question:ask.question.trim()};rest.next=pending.question;
+ }
+ if(typeof rest.answer==='string'&&rest.answer.trim().endsWith('?')&&!/[.!](?:\s|$)/u.test(rest.answer))throw new WireIssue({code:'AGENT_ANSWER_BEFORE_QUESTION',path:'answer'});
+ return {action:proseFinish(rest,scope),pending};
+}
 function proseFinish(v:Obj,scope:AgentActionScope){
  const properties=finishSchema.properties;
  if(!keys(v,Object.keys(properties)))issue('AGENT_FINISH_FIELDS','finish',undefined,Object.keys(properties));
@@ -16,7 +47,12 @@ function proseFinish(v:Obj,scope:AgentActionScope){
  for(const [key,kind] of [['answer','conclusion'],['advice','recommendation'],['limitation','limitation']] as const){
   if(key!=='answer'&&!Object.hasOwn(v,key))continue;
   const t=v[key];if(typeof t!=='string'||!t.trim()||t.length>properties[key].maxLength)throw new WireIssue({code:'AGENT_FINISH_TEXT',path:key});
-  const parts=t.split(/(\{f[1-9]\d{0,3}\})/u).filter(Boolean);
+  // Normalize layout only. No raw number, URL or unissued handle is
+  // upgraded to a fact; every segment still goes through canonical validation.
+  const normalized=t.trim().replace(/[\t\r\n]+/gu,' '),parts=normalized.split(/(\{f[1-9]\d{0,3}\})/u).filter(Boolean).flatMap(x=>{
+   if(x.length<=420)return [x];const chunks:string[]=[];let rest=x;
+   while(rest.length>420){let at=rest.lastIndexOf(' ',420);if(at<=0)at=420;chunks.push(rest.slice(0,at));rest=rest.slice(at);}if(rest)chunks.push(rest);return chunks;
+  });
   const b={kind,segments:parts.map(x=>/^\{f[1-9]\d{0,3}\}$/u.test(x)?{factRef:x.slice(1,-1)}:{text:x})};
   try{parseAgentAction({version:agentVersion,kind:'finish',blocks:[b],sourceRefs:[],unresolved:[],nextSteps:[]},scope);}catch(e){throw new WireIssue({code:e instanceof Error&&/^[A-Z_0-9]+$/u.test(e.message)?e.message:'AGENT_INVALID_ACTION',path:key});}blocks.push(b);
  }
@@ -29,7 +65,7 @@ type Catalog={id:string;effect:string;version:string}[];
 export function modelAction(raw:unknown,scope:AgentActionScope,catalog:Catalog,schema:(id:string,kind?:string)=>unknown){
  const errors:Issue[]=[];
  if(!obj(raw)||Object.hasOwn(raw,'version'))return {action:parseAgentAction(raw,scope),errors}; // exact legacy contract
- if(raw.kind==='finish'&&!Object.hasOwn(raw,'blocks'))return {action:proseFinish(raw,scope),errors};
+ if(raw.kind==='finish'&&!Object.hasOwn(raw,'blocks'))return {...finishWithQuestion(raw,scope),errors};
  if(raw.kind!=='tools'){
   if(raw.kind==='clarify'&&(!keys(raw,['kind','question','field','options'])||typeof raw.field!=='string'||!scope.missingField(raw.field)))issue('AGENT_FIELD_NOT_MISSING','field');
   const defaults=raw.kind==='finish'?{sourceRefs:[],nextSteps:[],unresolved:[]}:raw.kind==='clarify'?{options:[]}: {};

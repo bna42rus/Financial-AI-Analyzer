@@ -141,3 +141,53 @@ test('second live campaign: eighteen redacted action projections use actual cash
  }
  assert.equal(p.records().length,0);
 });
+
+test('outcome contract: useful partial with real missing operand, optional next and no phantom questions/tools',async()=>{
+ const {actionSchema,modelAction}=await import('../src/agent/model-wire.ts'),{assertClosedSchema}=await import('../src/closed-schema.ts');
+ const {p}=setup([],async()=>{});p.missingFields=['horizon'];p.consultation=true;
+ const m={kind:'finish',answer:'Деньги на ближайшие платежи оставьте доступными.',advice:'Отделите обязательные платежи от суммы для долгого размещения.',ask:{field:'horizon',question:'К какому сроку нужен капитал?'}};
+ const entry={tool:'test.first',schema:{type:'object',properties:{},required:[],additionalProperties:false}};
+ assertClosedSchema(m,actionSchema([entry],['horizon'],true,true,3));
+ for(const bad of [{...m,next:'Ещё вопрос?'},{...m,ask:{field:'net_income',question:'Зарплата?'}},{kind:'clarify',field:'horizon',question:'К какому сроку?'},{kind:'tools',calls:[{tool:'arbitrary.call',args:{}}]},{kind:'tools',calls:[{tool:'test.first',args:{madeUp:1}}]}])assert.throws(()=>assertClosedSchema(bad,actionSchema([entry],['horizon'],true,true,3)));
+ assert.throws(()=>assertClosedSchema({kind:'tools',calls:[{tool:'test.first',args:{}}]},actionSchema([entry],[],true,false,0)));
+ p.ask=async()=>m;const out=await runAgentLoop(p);assert.equal(out.field,'horizon');assert.equal(out.advice.status,'partial');assert.equal(out.modelCalls,1);assert.deepEqual(out.advice.nextSteps,[m.ask.question]);
+ const scope={maxCalls:4,admitted:()=>true,checkArgs:()=>{},fact:()=>{},source:()=>{},missingField:()=>false};
+ assert.throws(()=>modelAction({kind:'finish',answer:'Сколько доход?',advice:'Какой срок?'},scope,[],()=>null),/AGENT_ANSWER_BEFORE_QUESTION/);
+});
+test('display-only repairs keep real data checks: units/newline, wrong fact, injected raw amount, partition equality',async()=>{
+ const {p,facts}=setup([],async()=>{});p.consultation=false;
+ const ref=facts.add(basis,{label:'Сумма',value:'130000',unit:'money',sourceKind:'ledger',coverage:'partial',sourceRefs:[],dependencies:[],parts:[{label:'Погашение',value:'100000'},{label:'Затраты',value:'30000',parts:[{label:'Проценты',value:'25000'},{label:'Сбор',value:'5000'}]}]});
+ p.ask=async()=>({kind:'finish',answer:'По записям:\n{'+ref+'} ₽.',limitation:'',next:''});const out=await runAgentLoop(p);assert.equal(out.modelCalls,1);const text=out.advice.blocks.map(x=>x.text).join(' ');assert.doesNotMatch(text,/₽\s*₽/u);assert.match(text,/Проценты — 250,00/);assert.match(text,/Сбор — 50,00/);
+ assert.throws(()=>facts.add(basis,{...facts.get(basis,ref),parts:[{label:'Погашение',value:'100000'}]}),/AMOUNT_PARTITION/);
+ for(const answer of ['Верните {f999}.','Доплатите 1300 рублей.','Ставка двенадцать процентов.']){p.ask=async()=>({kind:'finish',answer});const fail=await runAgentLoop(p);assert.ok(fail.issues?.length);}
+});
+test('prefetch is not end-of-task: a materially different available calculation/read remains possible; final slot cannot dispatch unused tools',async()=>{
+ const {p}=setup([],async()=>{});p.prepared=[{tool:'test.first',args:{}}];p.consultation=false;
+ p.ask=async(i,_prompt,input:any)=>{assert.equal(input.answerNow,false);return i===0?{kind:'tools',calls:[{tool:'test.second',args:{}}]}:{kind:'finish',answer:'Сравните {f1} и {f2}.'};};
+ const r=await runAgentLoop(p);assert.equal(r.toolCalls,2);assert.equal(r.advice.status,'complete');assert.equal(r.modelCalls,2);
+ const x=setup([],async()=>assert.fail('unused late tool'));x.p.limits={...x.p.limits,maxModelCalls:1};x.p.ask=async(_i,_p,input:any)=>{assert.equal(input.canUseTools,false);return {kind:'tools',calls:[{tool:'test.first',args:{}}]};};const stopped=await runAgentLoop(x.p);assert.equal(stopped.toolCalls,0);assert.equal(stopped.modelCalls,1);
+});
+test('a different goal receives an evidenced, conditional rate comparison or a calculable no-rate sensitivity, never a made-up bank rate',async()=>{
+ const {compareTargetYield}=await import('../src/agent/advice-basis.ts');
+ for(const mode of ['published','no_rate','ambiguous'] as const){
+  const facts=new AgentFacts(basis,128,()=>true),add=(label:string,value:string,unit:'money'|'months'|'percent',kind:'user'|'public'|'calculation')=>facts.add(basis,{label,value,unit,sourceKind:kind,coverage:kind==='user'?'exact':'conditional',dependencies:[],sourceRefs:kind==='public'?['src1']:[],bindFields:kind==='public'?['annualRatePercent']:[]});
+  const t=add('Цель накопления','10000000','money','user'),initial=add('Уже накоплено','1000000','money','user');add('Срок, месяцев (базовый сценарий)','15','months','calculation');add('Доступное базовое пополнение','600000','money','calculation');
+  if(mode!=='no_rate')add('Средневзвешенная ставка: свыше 1 года','1200','percent','public');
+  if(mode==='ambiguous')add('Средневзвешенная ставка: свыше 1 года','900','percent','public');
+  const keys=[{field:'targetRubles',ref:t},{field:'initialRubles',ref:initial}];compareTargetYield(facts,basis,keys);const n=facts.list(basis).length;compareTargetYield(facts,basis,keys);assert.equal(n,facts.list(basis).length);
+  if(mode==='published'){const estimated=facts.list(basis).find(f=>f.label==='Срок при условном сохранении ставки');assert.ok(estimated);assert.ok(+estimated.value<15&&Number(estimated.value)>0);assert.equal(estimated.coverage,'conditional');assert.deepEqual(estimated.sourceRefs,['src1']);}
+  else {assert.ok(!facts.list(basis).some(f=>f.label==='Срок при условном сохранении ставки'));const amount=facts.list(basis).find(f=>f.label==='Взнос для сокращения срока на месяц');assert.ok(amount&&BigInt(amount.value)>600000n);assert.equal(amount.coverage,'conditional');}
+ }
+});
+test('a newly selected calculator can ask for its own required operand without a phrase list or reusing the value for another role',async()=>{
+ const {prepareAgentContext,operandField,knownInput}=await import('../src/agent/context.ts');
+ assert.equal(operandField('input:deposit:principalRubles')?.unit,'money');assert.equal(operandField('input:deposit:foo'),undefined);
+ const scope={ownerId:'owner',chatId:'chat',chatEpoch:'epoch',generation:'gen'},env={scope,requestId:'b',question:'12 300 рублей',date:'2026-12-28',global:{revision:1,filter:{},touched:{}},catalog:{accounts:[],categories:[],counterparties:[]},dataRevision:'4',accessRevision:'2'};
+ const memo={version:agentVersion,requestId:'a',question:'Сравнить доход двух вариантов?',answer:'Сумма?',date:env.date,dataRevision:'4',accessRevision:'2',globalRevision:1,status:'partial' as const,field:'input:deposit:principalRubles',known:[]};
+ const got=prepareAgentContext(env,memo);assert.ok(got.previous);const f=knownInput(got.known[0]!);assert.equal(f.value,'1230000');assert.equal(f.bindKind,'deposit');assert.deepEqual(f.bindFields,['principalRubles']);
+ assert.equal(prepareAgentContext({...env,question:'Новый вопрос про налоги.'},memo).previous,null);
+ const {calculatorAdapter}=await import('../src/agent/registry.ts'),facts=new AgentFacts(basis),ref=facts.add(basis,f),reg=new AgentRegistry({basis,check:async()=>basis},facts,[calculatorAdapter(()=>'conditional')]);
+ assert.throws(()=>reg.validate({...call('c1','calculator.run'),args:{kind:'loan',annualRatePercent:'10',months:12,payment:'annuity'},bindings:[{targetField:'principalRubles',factRef:ref}]}),/BINDING_ROLE/);
+ const locked={name:'query_finances' as const,metric:'expenses' as const,grouping:'none' as const,comparison:'none' as const,filter:{bankId:'tbank' as const}};
+ const ctx=prepareAgentContext(env,undefined,locked);assert.equal(ctx.issuedQueries.length,1);assert.equal(ctx.issuedQueries[0]?.query.filter.bankId,'tbank');
+});

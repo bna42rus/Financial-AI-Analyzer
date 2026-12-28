@@ -3,7 +3,7 @@ import {goalEvidence,foreignGoalUnit} from '../next/goal-context.ts';
 import {foldSource} from '../next/source-literals.ts';
 import {periodFacts} from '../next/period.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
-import {calculatorRublesMinor} from '../calculators.ts';
+import {calculatorRublesMinor,calculatorCapabilities} from '../calculators.ts';
 import {readCapability,type Query} from '../registry.ts';
 import {canonicalQuery} from '../next/financial-equality.ts';
 import type {Environment} from '../next/tasks.ts';
@@ -13,10 +13,32 @@ export type Known={field:string;value:string;unit:string;quote:string};
 const labels:Record<string,string>={targetRubles:'Цель накопления',initialRubles:'Уже накоплено',priceRubles:'Цена покупки',monthlyIncomeRubles:'Доход в месяц',monthlyLivingRubles:'Расходы на жизнь в месяц',months:'Срок в месяцах',annualRatePercent:'Заданная условная ставка',incomeBasis:'Основание дохода',risk_preference:'Отношение к риску',liquidity:'Потребность в свободном доступе',profession:'Профессия'};
 const yearWindow=(d:string)=>{const end=new Date(d.slice(0,7)+'-01T00:00:00.000Z'),start=new Date(end);start.setUTCFullYear(start.getUTCFullYear()-1);end.setUTCDate(0);return {from:start.toISOString().slice(0,10),through:end.toISOString().slice(0,10)};};
 export const consultationIntent=(q:string)=>/(?:как (?:мне |нам |лучше )?(?:накопить|собрать|сэкономить|сократить|достичь|поступить|распорядиться)|помоги(?:те)? (?:накопить|выбрать|решить|спланировать)|посоветуй|посоветуйте|что (?:выгоднее|предпочесть|лучше делать)|предложи(?:те)? (?:стратеги|план|вариант)|какие (?:есть )?(?:варианты|стратегии)|как бы (?:ты|вы) поступил|дай совет|как (?:мне |нам )?это сделать|что (?:мне |нам )?делать)/iu.test(q);
+// A typed continuation is created only for an operand of a calculator
+// actually described in this conversation. The money type alone never makes
+// an answer to a deposit question a principal for an unrelated loan.
+export function operandField(key:string){
+ const m=/^input:([a-z][a-z0-9_]{0,40}):([a-z][A-Za-z0-9]{0,60})$/u.exec(key);if(!m)return;
+ const cap=calculatorCapabilities.find(c=>c.kind===m[1]);const name=m[2]!;
+ if(!cap||!(cap.schema.required as readonly string[]).includes(name)||!Object.hasOwn(cap.schema.properties,name))return;
+ const unit=name.endsWith('Rubles')?'money':name.endsWith('Percent')?'percent':name==='months'||name.endsWith('Months')?'months':null;
+ return unit?{calculator:cap.kind,name,unit} as const:undefined;
+}
+function operandReply(key:string,q:string):Known|undefined{
+ const spec=operandField(key);if(!spec||q.length>75||foreignGoalUnit(q))return;
+ const s=foldSource(q).replace(/[.!?]+$/u,'');let value:string;
+ try{if(spec.unit==='money')value=parseMoneyLiteral(s);
+  else if(spec.unit==='percent'){const n=/^(\d+(?:[.,]\d{1,2})?)\s*%?(?: годовых)?$/u.exec(q.trim().replace(/[.!?]+$/u,''));if(!n)return;value=calculatorRublesMinor(n[1]!);}
+  else{const n=/^(?:на |за )?(\d{1,3})(?: (мес\p{L}*|год\p{L}*|лет))?$/u.exec(s);if(!n)return;value=String(+n[1]!*(n[2]&&!n[2].startsWith('мес')?12:1));if(+value<1||+value>600)return;}
+ }catch{return;}
+ return {field:key,value,unit:spec.unit,quote:q};
+}
 export function prepareAgentContext(env:Environment,memo?:AgentMemo,lockedQuery?:Query){
- const q=env.question;const continuation=!!memo&&memo.dataRevision===env.dataRevision&&memo.accessRevision===env.accessRevision&&memo.globalRevision===env.global.revision&&
-  (memo.status==='clarify'&&!/^(?:новый запрос|отмена|забудь|покажи расходы за)/iu.test(q)||/^(?:а (?:если|теперь|почему)|а что если|если|тогда|сравни (?:их|эти)|продолжи|да(?:[,!. ]|$)|подробнее|тот же|вместо)/iu.test(q));
- const known=new Map<string,Known>();if(continuation)for(const k of memo!.known)known.set(k.field,k);
+ const q=env.question;
+ const operand=memo?.field?operandReply(memo.field,q):undefined;
+ const pendingReply=!!operand||!!memo?.field&&memo.date===env.date&&q.length<=100&&(memo.field==='horizon'?/^(?:на |за )?(?:[0-9]+|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять)\s+(?:мес|год|лет)/iu.test(q.trim()):(()=>{try{parseMoneyLiteral(q.trim().replace(/[.!?]+$/u,''));return true;}catch{return false;}})());
+ const continuation=!!memo&&memo.dataRevision===env.dataRevision&&memo.accessRevision===env.accessRevision&&memo.globalRevision===env.global.revision&&
+  ((memo.status==='clarify'||memo.status==='partial'&&!!memo.field)&&pendingReply&&!/^(?:новый запрос|отмена|забудь|покажи расходы за)/iu.test(q)||/^(?:а (?:если|теперь|почему)|а что если|если|тогда|сравни (?:их|эти)|продолжи|да(?:[,!. ]|$)|подробнее|тот же|вместо)/iu.test(q));
+ const known=new Map<string,Known>();if(continuation){for(const k of memo!.known)known.set(k.field,k);if(operand)known.set(operand.field,operand);}
  const byRole=new Map<string,Known[]>();if(!foreignGoalUnit(q))for(const e of goalEvidence(q)){
   if(typeof e.value!=='string'&&typeof e.value!=='number'||!Object.hasOwn(labels,e.field))continue;
   const before=foldSource(q).slice(0,e.start).split(/[;.!?,]/u).at(-1)??'';
@@ -27,7 +49,7 @@ export function prepareAgentContext(env:Environment,memo?:AgentMemo,lockedQuery?
  }
  // The original missing field is bound to this chat and data revision.
  // A bare number is not silently assigned when no such question was asked.
- if(continuation&&memo?.status==='clarify'&&memo.field&&!foreignGoalUnit(q)){
+ if(continuation&&memo&&(memo.status==='clarify'||memo.status==='partial')&&memo.field&&!foreignGoalUnit(q)){
   const reply=foldSource(q).replace(/[.!?]+$/u,'');
   const moneyRole:Record<string,string>={net_income:'monthlyIncomeRubles',living_expenses:'monthlyLivingRubles',initial_savings:'initialRubles',goal_amount:'targetRubles'};
   if(memo.field==='horizon'){
@@ -48,7 +70,8 @@ export function prepareAgentContext(env:Environment,memo?:AgentMemo,lockedQuery?
  // unresolved date. Respect active account/category scope on every query.
  const windows=periods.length?periods.map(p=>({label:p.source,from:p.period.from!,through:p.period.through!})):
   global.from||global.through?[{label:'активный период',from:global.from,through:global.through}]:[{label:'последние двенадцать завершённых месяцев',...yearWindow(env.date)}];
- for(const w of windows)for(const [metric,label] of [['income','Доходы'],['expenses','Расходы']] as const){
+ const exactScope=lockedQuery&&Object.keys(lockedQuery.filter).some(k=>!['from','through'].includes(k));
+ for(const w of (exactScope?[]:windows))for(const [metric,label] of [['income','Доходы'],['expenses','Расходы']] as const){
   // An explicit question selects a period, but cannot silently widen an active global filter.
   const from=w.from&&global.from?(w.from>global.from?w.from:global.from):w.from??global.from;
   const through=w.through&&global.through?(w.through<global.through?w.through:global.through):w.through??global.through;
@@ -60,6 +83,8 @@ export function prepareAgentContext(env:Environment,memo?:AgentMemo,lockedQuery?
  return {known:[...known.values()],conflicts,periodKnown:periods.length>0||!!(global.from&&global.through),issuedQueries:queryList,previous:continuation?{question:memo!.rootQuestion??memo!.question,lastQuestion:memo!.question,answer:memo!.answer,field:memo!.field??null}:null};
 }
 export function knownInput(k:Known):NewFact{
+ const op=operandField(k.field);
+ if(op&&k.unit===op.unit)return {label:op.unit==='money'?'Указанная сумма для расчёта':op.unit==='percent'?'Указанный процент для расчёта':'Указанный срок для расчёта',unit:op.unit,value:k.value,sourceKind:'user',coverage:'exact',dependencies:[],sourceRefs:[],bindFields:[op.name],bindKind:op.calculator};
  if(!Object.hasOwn(labels,k.field)||!['money','months','percent','text'].includes(k.unit))throw new TypeError('AGENT_LOCKED_FACT_INVALID');
  return {label:labels[k.field]!,unit:k.unit as NewFact['unit'],value:k.value,sourceKind:'user',coverage:'exact',dependencies:[],sourceRefs:[],bindFields:k.unit==='text'?[]:[k.field]};
 }

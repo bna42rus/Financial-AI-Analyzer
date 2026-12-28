@@ -639,3 +639,6 @@ S-A calendar checks no longer freeze a relative date against an outdated wall cl
 
 ### 2026-12-26 — compound interest follow-up, role-grounded goals, duplicate review
 On staging 76b12950, the opening 14 public dialogue turns yielded four original FAILs: two duplicate goal heads and one deposit edit were correctly understood but a semantic reviewer rejected them; a duration definition lacked an expected literal. See condition-route-audit.md. A separate worker pre-start failure produced no evidence of any further submitted turn; an account-level auth window is a plausible cause, not a model failure. Prior costs are kept in a separate immutable campaign receipt.
+
+### Финансовый агент: три пустых уточнения при зелёной диагностике
+На 8b3c5757 локальный расчёт и записи проходили v1, но публичный контракт разрешал только голый вопрос, а предзагрузка ошибочно сигнализировала завершение. Исправление и контрпримеры: [аудит prompt × server](financial-agent/prompt-server-audit-v4.md). Платный повтор отдельно от бесплатной изолированной проверки; до живого отчёта исправление не считается подтверждённым провайдером.

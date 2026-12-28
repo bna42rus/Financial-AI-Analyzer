@@ -45,7 +45,14 @@ const plan = (changes: unknown[], mode = 'new') => ({ version: assistantVersion,
 const fetcher: typeof fetch = async (_url, options) => {
   const body=String(options?.body);
   wireBytes.push(Buffer.byteLength(body));
-  const input = JSON.parse(JSON.parse(body).messages[1].content);
+  const messages=JSON.parse(body).messages;
+  const input = JSON.parse(messages[1].content);
+  if(input.protocol==='cashneuro-agent/1'&&Array.isArray(input.schemas)){
+   const schema=JSON.parse(messages[0].content.split('\nJSON Schema:\n').at(-1));
+   const expand=(v:any):any=>Array.isArray(v)?v.map(expand):v&&typeof v==='object'?v.$ref?expand(schema.$defs[v.$ref.split('/').at(-1)!]):Object.fromEntries(Object.entries(v).filter(([k])=>k!=='$defs').map(([k,x])=>[k,expand(x)])):v;
+   const shapes=(expand(schema).anyOf??[]).find((s:any)=>s.properties?.calls)?.properties.calls.items.anyOf??[];
+   for(const e of input.schemas){const entry=shapes.find((s:any)=>s.properties.tool.enum[0]===e.tool&&(!e.kind||s.properties.args?.properties?.kind?.enum?.includes(e.kind)));if(entry)e.schema=entry.properties.args;}
+  }
   outgoing.push(input); calls++;
   // Observe a committed reservation from an independent DB connection BEFORE
   // simulating the HTTP response. No workspace transaction can be held here.
@@ -6854,7 +6861,7 @@ for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledg
    const b={...chat,id:randomUUID(),text:v.text},before=calls;
    agentResponder=p=>{
     const schema=(id:string)=>p.schemas?.find((s:any)=>s.tool===id)?.schema;
-    assert.ok(schema('catalog.describe')?.properties.id);
+    if(p.canUseTools)assert.ok(schema('catalog.describe')?.properties.id);
     if(!idx&&['housing-advice','liquidity','cashflow-vs-assets','credit-reserve'].includes(sc.id))return {kind:'clarify',field:({'housing-advice':'risk_preference',liquidity:'goal_amount','cashflow-vs-assets':'current_balance','credit-reserve':'initial_savings'} as Record<string,string>)[sc.id],question:'Каковы дополнительные условия?'};
     if(!idx&&p.step===0){let tool='',args:Record<string,unknown>={};
      if(sc.id==='payment-split'){tool='obligations.read';}
@@ -6886,7 +6893,7 @@ for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledg
    if(sc.id==='trim-expense'&&!idx){assert.match(y.answer.text,/Продукты/);assert.doesNotMatch(y.answer.text,/Зарплата/);assert.match(tidy,/4000/);}
    if(sc.id==='saving-plan'){assert.match(tidy,/174500/);assert.match(tidy,/169500/);}
    if(sc.id==='remove-one-expense'&&!idx){assert.match(y.answer.text,/Еда вне дома/);assert.match(tidy,/20000/);}
-   if(sc.id==='payment-split'&&!idx){assert.match(tidy,/40000/);assert.match(tidy,/30000/);assert.match(tidy,/10000/);}
+   if(sc.id==='payment-split'&&!idx){assert.match(tidy,/8000/);assert.match(tidy,/2000/);assert.doesNotMatch(tidy,/₽₽/u);assert.match(tidy,/40000/);assert.match(tidy,/30000/);assert.match(tidy,/10000/);}
    if(sc.id==='payment-split'&&idx)assert.match(y.answer.text,/процент/);
    if(sc.id==='saving-plan'&&idx)assert.match(tidy,/91500/);
    if(sc.id==='credit-reserve')assert.match(y.answer.text,/досрочн|погашен/iu);
@@ -6896,6 +6903,23 @@ for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledg
  }}finally{await app.close();}
 });
 
+test('A4: stock HTTP generic advice has no private scopes or bare-question action; optional continuation is not a mandatory operand',async()=>{
+ const app=await createServer({...config,...featureForFixture});try{
+  for(const text of ['Помоги выбрать способ накопления, если деньги могут срочно понадобиться. Не обещай доходность.','Посоветуй, как выбирать между доступностью денег и процентом, когда дата покупки неизвестна.']){
+   agentResponder=p=>{assert.deepEqual(p.missing,[]);assert.deepEqual(p.ledgerScopes,[]);assert.ok(!p.capabilities.some((x:any)=>x.id==='analytics.cashflow'||x.id==='obligations.read'));return {kind:'finish',answer:'Деньги на срочные траты оставьте на счёте со свободным снятием.',advice:'Перед вкладом проверьте, как при досрочном снятии изменятся проценты.',next:'Сравнить условия двух продуктов?'};};
+   const b={...await body(),text},before=calls;const r=await run(b,app);assert.equal(r.statusCode,200,r.body);assert.equal(r.json().answer.advice?.status,'complete',r.body);assert.equal(calls-before,1);assert.equal((await saved(b)).agentLast?.field,undefined);
+  }
+ }finally{await app.close();}
+});
+test('A4: a useful partial answer and one typed missing input continue across the actual chat without a second understanding call',async()=>{
+ const app=await createServer({...config,...featureForFixture});try{
+  const b={...await body(),text:'Помоги выбрать стратегию накопления, цель 6000000 рублей.'};
+  agentResponder=p=>{assert.ok(p.missing.includes('horizon'));const f=p.locked.find((x:any)=>x.field==='targetRubles');return {kind:'finish',answer:'Цель — {'+f.ref+'}. Сумму ближайших платежей оставьте доступной.',advice:'Для длинного срока сравните вклад с пополнениями и счёт с доступом к деньгам.',ask:{field:'horizon',question:'За какой срок хотите накопить?'}};};
+  const r=await run(b,app);assert.equal(r.statusCode,200,r.body);assert.equal(r.json().answer.advice.status,'partial');assert.equal((await saved(b)).agentLast?.field,'horizon');assert.match(r.json().answer.text,/Цель[\s\S]+За какой срок/);assert.equal(calls,1);
+  agentResponder=p=>{assert.equal(p.previous.question,b.text);const months=p.confirmed.find((f:any)=>f.unit==='months'&&f.value==='24');assert.ok(months);return {kind:'finish',answer:'Рассмотрим срок {'+months.ref+'}.',advice:'При фиксированной дате сохраните резерв отдельно.'};};
+  const follow={...b,id:randomUUID(),text:'На 2 года'};const r2=await run(follow,app);assert.equal(r2.statusCode,200,r2.body);assert.match(r2.json().answer.text,/24 мес/);assert.equal(calls,2);assert.equal((await saved(follow)).agentLast?.field,undefined);
+ }finally{await app.close();}
+});
 test('N: targeted diagnostic is loopback-only, distinct from formal authority and evidence, budgeted and idempotent',async()=>{
  const {readFileSync}=await import('node:fs'),{nativeHash,targetedVersion,parseTargetedPermit,parseNativeAgentPermit}=await import('../../../packages/analyzer/src/agent/native-permit.ts');
  const {checkTargetedProof,targetGate}=await import('../src/analyzer-targeted-proof.ts'),{reconcileAgentJob}=await import('../src/analyzer-native-agent-reconcile.ts');

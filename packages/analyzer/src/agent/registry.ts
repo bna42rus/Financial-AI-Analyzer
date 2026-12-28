@@ -57,7 +57,7 @@ export class AgentRegistry{
   if(kind!==undefined)throw new TypeError('AGENT_DESCRIPTOR_INVALID');
   return structuredClone(e.descriptor);
  }
- catalog(){return [...this.#entries.values()].map(({descriptor:{id,version,title,effect}})=>({id,version,title,effect}));}
+ catalog(){return [...this.#entries.values()].map(({descriptor:{id,version,title,description,effect}})=>({id,version,title,description,effect}));}
  admitted=(id:string,v:string)=>this.#entries.get(id)?.descriptor.version===v;
  #entry(call:ToolCall){const e=this.#entries.get(call.tool);if(!e||e.descriptor.version!==call.toolVersion)throw new TypeError('AGENT_TOOL_UNAVAILABLE');return e;}
  #context():Context{return {basis:this.#basis,facts:{get:(b,r)=>this.#facts.get(b,r)}};}
@@ -121,7 +121,7 @@ function boundCalculator(call:ToolCall,ctx:Context){
  const cap=calculatorCapabilities.find(c=>c.kind===call.args.kind);if(!cap)throw new TypeError('AGENT_CALCULATOR_UNKNOWN');
  const args={...call.args};for(const b of call.bindings){
   if(!Object.hasOwn(cap.schema.properties,b.targetField)||Object.hasOwn(args,b.targetField))invalid('AGENT_BINDING_CONFLICT');
-  args[b.targetField]=boundValue(ctx.facts.get(ctx.basis,b.factRef),b.targetField);
+  const fact=ctx.facts.get(ctx.basis,b.factRef);if(fact.bindKind&&fact.bindKind!==call.args.kind)invalid('AGENT_BINDING_ROLE');args[b.targetField]=boundValue(fact,b.targetField);
  }
  return parseCalculatorInput(args);
 }

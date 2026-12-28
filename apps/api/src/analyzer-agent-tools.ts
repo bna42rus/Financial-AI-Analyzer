@@ -1,4 +1,7 @@
 import type {PoolClient} from 'pg';
+import {createOperationSelector,type OperationRow} from '../../../packages/finance-core/src/operations.ts';
+import {metricMatches} from '../../../packages/finance-core/src/metrics.ts';
+import type {AmountPart} from '../../../packages/analyzer/src/agent/facts.ts';
 import {LedgerScopeBook,nativeReadAdapters} from '../../../packages/analyzer/src/agent/read-tools.ts';
 import type {AgentBasis} from '../../../packages/analyzer/src/agent/facts.ts';
 import type {BudgetTaskRequest} from '../../../packages/analyzer/src/budget-read.ts';
@@ -12,6 +15,19 @@ import {obligationAdapter} from '../../../packages/analyzer/src/agent/other-tool
 import {calendarDay} from '../../../packages/finance-core/src/budgets.ts';
 type Within=<T>(fn:(db:PoolClient)=>Promise<T>)=>Promise<T>;
 import type {AgentLineage as Lineage} from './analyzer-agent-lineage.ts';
+export function observedCreditParts(ops:readonly OperationRow[],total:string):AmountPart[]|undefined{
+ if(!ops.length||ops.length>5000||!/^\d+$/u.test(total))return;
+ const sums={principal:0n,interest:0n,fee:0n,insurance:0n};
+ for(const o of ops)for(const p of o.parts){
+  if(!p.included||!metricMatches('loan_payments',p,o))continue;
+  const k=o.componentTypes?.[p.componentId??''];if(!k||!Object.hasOwn(sums,k))return;
+  if(k!=='principal'&&!metricMatches('loan_costs',p,o))return;
+  sums[k as keyof typeof sums]-=BigInt(p.amountMinor);
+ }
+ const cost=sums.interest+sums.fee+sums.insurance;if(sums.principal+cost!==BigInt(total))return;
+ const children=[['Проценты',sums.interest],['Комиссии',sums.fee],['Страховка',sums.insurance]] as const;
+ return [{label:'Погашение основного долга',value:String(sums.principal)},{label:'Стоимость кредита',value:String(cost),...(cost?{parts:children.filter(([,v])=>v>0n).map(([label,v])=>({label,value:String(v)}))}:{})}];
+}
 /** Construct only inside a Next request with its guarded transaction runner.
  * Data never comes from model-supplied identities. The caller must retain
  * lineage (privately) for final publication and source erasure. */
@@ -36,7 +52,10 @@ export function assembleOwnedAgentReads(input:{basis:AgentBasis;book:LedgerScope
     }
    }
    await keepLineage({transactionIds:dependencyIds,fileIds:files},db);
-   return {answer,coverage:complete?'exact':'partial'};
+   // Preserve the native selector; do not aggregate connected lineage rows.
+   const f=query.filter,eligible=query.metric==='loan_payments'&&query.grouping==='none'&&query.comparison==='none'&&!query.options&&f.kind==='loan_payment'&&Object.keys(f).every(k=>k==='kind'||k==='from'||k==='through');
+   const parts=eligible&&answer.result?observedCreditParts(createOperationSelector(dataset.operations,dataset.state)(f),answer.result.totals.loan_payments??''):undefined;
+   return {answer,...(parts?{parts}:{}),coverage:complete?'exact':'partial'};
   }),
   ...(input.allowBudget?{budgets:(q:BudgetTaskRequest)=>within(async db=>{
    const {view,...request}=q,result=await readAnalyzerBudgets(db,basis.ownerId,request,calendar.now,view);
