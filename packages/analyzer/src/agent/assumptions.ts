@@ -1,7 +1,7 @@
 import {assertClosedSchema} from '../closed-schema.ts';
 import {calculatorRublesMinor} from '../calculators.ts';
 import {resultSummary,type ToolAdapter} from './registry.ts';
-const choices={annualRatePercent:['Сценарная годовая ставка','percent'],inflationPercent:['Сценарная инфляция','percent'],
+const choices={initialRubles:['Сценарная начальная сумма','money'],principalRubles:['Сценарная сумма размещения','money'],annualRatePercent:['Сценарная годовая ставка','percent'],inflationPercent:['Сценарная инфляция','percent'],
  gainPercent:['Сценарный рост цены','percent'],lossPercent:['Сценарное снижение цены','percent'],months:['Сценарный горизонт','months'],
  monthlyAdditionRubles:['Сценарный взнос в месяц','money'],monthlyIncomeRubles:['Сценарный доход в месяц','money'],
  monthlyExpensesRubles:['Сценарные расходы в месяц','money']} as const;
@@ -13,5 +13,5 @@ export function assumptionAdapter():ToolAdapter{
    if(unit==='months'&&(!/^[1-9]\d{0,2}$/u.test(v)||Number(v)>600)||unit==='percent'&&BigInt(calculatorRublesMinor(v))>100000n)throw new TypeError('AGENT_ASSUMPTION_OUT_OF_BOUNDS');
    return {fld,unit,label,value:unit==='months'?v:calculatorRublesMinor(v)};},
   async execute(raw){const f=raw as {fld:keyof typeof choices;unit:'money'|'percent'|'months';label:string;value:string};
-   return {status:'ok',warnings:['AGENT_HYPOTHETICAL_ONLY'],facts:[{sourceKind:'assumption',coverage:'conditional',dependencies:[],sourceRefs:[],bindFields:[f.fld],label:f.label,unit:f.unit,value:f.value}]};}};
+   return {status:'ok',warnings:['AGENT_HYPOTHETICAL_ONLY'],facts:[{outputKey:'assumption',sourceKind:'assumption',coverage:'conditional',dependencies:[],sourceRefs:[],bindFields:[f.fld],label:f.label,unit:f.unit,value:f.value}]};}};
 }

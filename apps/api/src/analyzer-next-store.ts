@@ -3519,7 +3519,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    }
    await db.query(`INSERT INTO finance.assistant_conversation(user_id,chat_id,chat_epoch,generation,conversation) VALUES($1,$2,$3,$4,$5)
     ON CONFLICT(user_id,chat_id) DO UPDATE SET conversation=EXCLUDED.conversation,generation=EXCLUDED.generation`,[userId,body.chatId,body.chatEpoch,body.generation,JSON.stringify(checkpoint)]);
-   await finalizeUsage(db,receipt.calls.length>0&&(result.status==='completed'||result.status==='explanation'));
+   await finalizeUsage(db,receipt.calls.length>0&&(result.status==='completed'||result.status==='explanation'||advice&&result.status==='partial'&&!!memo?.facts?.length));
    const reply:NextReply={id:body.id,answer,result,quota:await analyzerQuota(db,userId,true)};
    const completeReceipt={...receipt,result:{...reply,...(execution.timings?{timings:execution.timings}:{})},conversation:{version:nextCheckpointVersion,mac:checkpoint.mac}};
    if(Buffer.byteLength(JSON.stringify(completeReceipt))>2097152)fail('ASSISTANT_JOURNAL_TOO_LARGE');

@@ -48,3 +48,12 @@ test('a clarification restores its own current scope and period without reinterp
  assert.equal(prepareAgentContext({...env,global:{...env.global,revision:2}},memo).previous,null);
  assert.equal(prepareAgentContext({...env,question:'Не зарплата 200к, а расходы 90к.'}).known.some(k=>k.field==='monthlyIncomeRubles'),false);
 });
+test('a dependent calculator consumes an issued semantic result in the SAME model batch, never a guessed future f ID',async()=>{
+ const {calculatorAdapter}=await import('../src/agent/registry.ts');const log:AgentStep[]=[];const {p,facts}=setup(log,async()=>{});p.registry=new AgentRegistry({basis,check:async()=>basis},facts,[calculatorAdapter(()=>'conditional')]);
+ p.ask=async n=>n===0?{version:agentVersion,kind:'tools',calls:[
+  {...call('c2','calculator.run',['c1']),args:{kind:'deposit',months:2,capitalization:true,annualRatePercent:'0'},bindings:[{targetField:'principalRubles',factRef:'c1.ending'}]},
+  {...call('c1','calculator.run'),args:{kind:'deposit',principalRubles:'1200',months:1,capitalization:true,annualRatePercent:'12'}}]}:
+ {version:agentVersion,kind:'finish',blocks:[{kind:'conclusion',segments:[{factRef:'f4'}]},{kind:'recommendation',segments:[{text:'Сопоставьте сроки обоих вариантов.'}]}],sourceRefs:[],nextSteps:[],unresolved:[]};
+ const out=await runAgentLoop(p);assert.equal(out.advice.status,'complete');assert.equal(out.modelCalls,2);assert.equal(log.length,2);
+ assert.equal(facts.get(basis,'f4').value,'121200');assert.deepEqual(facts.get(basis,'f4').dependencies,['f1']);
+});

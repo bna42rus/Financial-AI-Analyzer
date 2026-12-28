@@ -1,0 +1,7 @@
+.root{display:grid;gap:.55rem;min-width:0;overflow-wrap:anywhere;line-height:1.45}
+.root p,.root ul{margin:0}.root p:first-child{font-weight:550}
+.root summary,.actions button{cursor:pointer}.root small,.note{display:block;color:var(--text-secondary,#626a74);font-size:.875rem}
+.root details{min-width:0}.root details>p,.root ul{padding-top:.4rem}
+.actions{display:flex;align-items:stretch;gap:.5rem;flex-wrap:wrap}.actions>span{width:100%;font-size:.85rem}
+.actions button{font:inherit;text-align:start;padding:.55rem .8rem;min-height:44px;background:transparent;color:inherit;border:1px solid currentColor;border-radius:.65rem}
+.actions button:disabled{opacity:.55;cursor:default}@media(max-width:600px){.actions{display:grid}.actions button{width:100%}}

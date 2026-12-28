@@ -50,6 +50,12 @@ function DiagnosticsJournal({days,errors,refresh}:{days:string;errors:boolean;re
     <div><dt>Ошибок обработки</dt><dd>{journal.summary.errors}</dd></div>
     <div><dt>Списано по квитанциям</dt><dd>{journal.monetary?rubles(journal.monetary.paid_atoms):'Нет полной сводки'}</dd></div>
    </dl>
+   {journal.financialAgent&&journal.financialAgent.runs>0&&<section aria-label="Финансовый помощник"><h3>Финансовый помощник</h3>
+    <p>Диалоговых запросов: {journal.financialAgent.runs}. Завершено: {journal.financialAgent.complete}, частичных ответов: {journal.financialAgent.partial}, уточнений: {journal.financialAgent.clarify}, без результата: {journal.financialAgent.unavailable}.</p>
+    <p>Завершённых действий с данными: {journal.financialAgent.finishedTools}.</p>
+    {journal.financialAgent.sourceProblems>0&&<p role="status">Внешних шагов без результата: {journal.financialAgent.sourceProblems}. Проверьте раздел источников; это не обязательно отказ всех сайтов.</p>}
+    {journal.financialAgent.truncated&&<p>Показаны данные ограниченной выборки за период.</p>}
+   </section>}
    <h3>Запросы из сохранённых диалогов</h3>
    {journal.summary.requests===0?<p>За этот период сохранённых запросов нет. Скорость и качество по ним оценить нельзя.</p>:<>
    <dl className={shell.detailList}>

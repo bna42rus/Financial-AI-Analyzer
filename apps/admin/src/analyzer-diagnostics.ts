@@ -37,6 +37,7 @@ export function parseAnalyzerDiagnostics(input:unknown){
   if(v.monetary!==undefined){const m=object(v.monetary);monetary={calls:count(m.calls),paid_atoms:atoms(m.paid_atoms),held_atoms:atoms(m.held_atoms),detached_calls:count(m.detached_calls),detached_paid_atoms:atoms(m.detached_paid_atoms),detached_held_atoms:atoms(m.detached_held_atoms),outstanding_unknown:count(m.outstanding_unknown),outstanding_active:count(m.outstanding_active),outstanding_held_atoms:atoms(m.outstanding_held_atoms)};}
   return {version:v.version,generatedAt:date(v.generatedAt),sampleLimited:bool(v.sampleLimited),omitted:count(v.omitted),summary,records,
    ...(v.from!==undefined?{from:date(v.from)}:{}),...(v.through!==undefined?{through:date(v.through)}:{}),...(v.errorsOnly!==undefined?{errorsOnly:bool(v.errorsOnly)}:{}),
+   ...(v.financialAgent?{financialAgent:(()=>{const a=object(v.financialAgent);return {runs:count(a.runs),complete:count(a.complete),partial:count(a.partial),clarify:count(a.clarify),unavailable:count(a.unavailable),finishedTools:count(a.finishedTools),sourceProblems:count(a.sourceProblems),truncated:bool(a.truncated)};})()}:{}),
    ...(routeCounts?{routeCounts}:{}),...(monetary?{monetary}:{})};
  }catch{return null;}
 }

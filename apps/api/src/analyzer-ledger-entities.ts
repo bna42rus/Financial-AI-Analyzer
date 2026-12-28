@@ -110,6 +110,14 @@ export function mentionedLedgerNames(env:Environment,x:ExtraEntities){
  }
  return out;
 }
+/** Private adapter only: a literal mention yields a labelled *option*, never
+ * an assertion that all mentioned entities should be conjoined. Do not select
+ * an ambiguous duplicate visible path or expose its internal ID to the model. */
+export function mentionedLedgerScopeOptions(env:Environment,x:ExtraEntities){
+ const d=directory(env,x),labels=mentionedLedgerNames(env,x);
+ return labels.flatMap(o=>{const matches=d.rows.filter(r=>r.field===o.field&&r.label===o.label);
+  return matches.length===1?[{...o,filter:structuredClone(matches[0]!.value)}]:[];});
+}
 type NameCache=Map<string,string|null>;
 function exact(r:Ref,s:string,env:Environment,cache:NameCache){
  if(r.aliases.includes(clean(s)))return true;

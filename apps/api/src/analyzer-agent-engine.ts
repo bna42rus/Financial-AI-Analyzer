@@ -15,6 +15,7 @@ import {assistantWireBody} from './assistant-transport.ts';
 import {agentModelCall} from './analyzer-next-model-call.ts';
 import {assembleAgentTools} from './analyzer-agent-registry.ts';
 import {persistAgentLineage} from './analyzer-agent-lineage.ts';
+import {mentionedLedgerScopeOptions,extraEntityNames,ledgerContextSignal} from './analyzer-ledger-entities.ts';
 import {canonicalFinancial} from '../../../packages/analyzer/src/next/financial-equality.ts';
 /** The choice is subordinate to the existing deterministic proof and pending
  * state, not the presence of a word such as “complex”. */
@@ -27,7 +28,7 @@ export function handOffToAgent(q:string,local:Intent|undefined,ctx:NextStoreCont
  if(consultationIntent(q))return true;
  return !!s.agentLast&&s.agentLast.status==='clarify'&&local.binding.mode==='continue';
 }
-export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefined,scoped:Intent|undefined,model:AssistantModel,deadline:number):Promise<NextExecution>{
+export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefined,scoped:Intent|undefined,model:AssistantModel,deadline:number,web?:import('./analyzer-agent-web.ts').WebConfig):Promise<NextExecution>{
  const {environment:e,session,journal}=ctx,policy=journal.receipt.agent;
  if(!policy||!journal.recordToolStep||model.bound.modelVersion!=='openai/gpt-oss-120b')throw new Error('AGENT_CONFIGURATION_DENIED');
  const state=session.snapshot(),basis={...e.scope,requestId:e.requestId,dataRevision:e.dataRevision,accessRevision:e.accessRevision,globalRevision:e.global.revision};
@@ -36,8 +37,20 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  const input=prepareAgentContext(e,state.agentLast,lockedQuery);const deps=new Set<string>();
  const sourceByRole=new Map(input.known.map(k=>[k.field,k]));
  const goalFields=new Set(['targetRubles','initialRubles','monthlyIncomeRubles','monthlyExpensesRubles','priceRubles']);
- const tools=assembleAgentTools({basis,state,issuedQueries:input.issuedQueries,within:ctx.within,calendar:ctx.calendar,questionDate:e.date,allowObligations:true,
-  allowBudget:()=>true,reference:true,scenarios:consultationIntent(e.question)?true:undefined,guard:async()=>ctx.within(async()=>basis),
+ const needsPrivate=!!input.previous||!!lockedQuery||!!input.known.length||ledgerContextSignal(e.question)||
+  /(?:накоп|бюджет|долг|платеж|обязательств|квартир|взнос|сбережени|зарплат|свои финансы|мо[иеях] счет)/iu.test(e.question);
+ if(!needsPrivate)input.issuedQueries.length=0;
+ if(needsPrivate&&!lockedQuery&&ledgerContextSignal(e.question)){
+  const opts=mentionedLedgerScopeOptions(e,await ctx.within(db=>extraEntityNames(db,basis.ownerId,e.question)));
+  const base=input.issuedQueries.filter(s=>s.query.grouping==='none');
+  for(const opt of opts)for(const item of base){
+   if(input.issuedQueries.length>=36)break;
+   if(Object.entries(opt.filter).some(([k,v])=>Object.hasOwn(item.query.filter,k)&&canonicalFinancial((item.query.filter as Record<string,unknown>)[k])!==canonicalFinancial(v)))continue;
+   input.issuedQueries.push({label:item.label+' · '+opt.label,query:{...item.query,filter:{...item.query.filter,...opt.filter}}});
+  }
+ }
+ const tools=assembleAgentTools({basis,state,environment:e,issuedQueries:input.issuedQueries,within:ctx.within,calendar:ctx.calendar,questionDate:e.date,allowObligations:needsPrivate?true:undefined,allowHistory:!!input.previous||/(?:предыдущ|прошл(?:ый|ого) расч[её]т)/iu.test(e.question),
+  allowBudget:needsPrivate?()=>true:undefined,reference:true,...(web&&policy.maxExternalRequests?{web:{config:web,deadline,maxTransfers:policy.maxExternalRequests}}:{}),scenarios:consultationIntent(e.question)?true:undefined,guard:async()=>ctx.within(async()=>basis),
   keepLineage:async(l,db)=>{await persistAgentLineage(db,basis,l);for(const id of l.transactionIds)deps.add(id);},
   ground:(args,c)=>{
    // Locked roles keep their own meaning. A scalar without a verified input
@@ -58,6 +71,20 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
   }});
  const known=input.known.map(k=>({field:k.field,ref:tools.facts.add(basis,knownInput(k))}));
  if(input.previous&&state.agentLast)await ctx.within(db=>persistAgentLineage(db,basis,{transactionIds:[],fileIds:[],messageIds:[state.agentLast!.requestId]}));
+ // Reissue facts only after verifying the same signed chat/versions/date and
+ // binding the new answer to its predecessor for erasure. A changed input
+ // invalidates derived scenarios; never borrow a former handle by number.
+ const prior=state.agentLast,changed=prior?.known.some(k=>sourceByRole.get(k.field)?.value!==k.value);
+ if(input.previous&&prior&&prior.date===e.date&&!changed&&!/(?:если|вместо|измени|поменяй|исправь)/iu.test(e.question)){
+  const refMap=new Map<string,import('../../../packages/analyzer/src/agent/facts.ts').FactRef>(),sourceMap=new Map<string,string>();
+  for(const s of prior.citations??[]){const id=tools.sources.add(basis,{...s,id:s.ref,facts:[]});sourceMap.set(s.ref,id);}
+  for(const f of prior.facts??[]){
+   if(f.dependencies.some(d=>!refMap.has(d))||f.sourceRefs.some(r=>!sourceMap.has(r)))continue;
+   const already=tools.facts.list(basis).find(k=>k.label===f.label&&k.unit===f.unit&&k.value===f.value&&k.sourceKind===f.sourceKind&&k.coverage===f.coverage&&canonicalFinancial(k.period)===canonicalFinancial(f.period)&&canonicalFinancial(k.bindFields)===canonicalFinancial(f.bindFields)&&k.dependencies.length===0&&f.dependencies.length===0&&k.sourceRefs.length===0&&f.sourceRefs.length===0);
+   const id=already?.ref??tools.facts.add(basis,{label:f.label,value:f.value,unit:f.unit,coverage:f.coverage,sourceKind:f.sourceKind,bindFields:f.bindFields,period:f.period,dependencies:f.dependencies.map(d=>refMap.get(d)!),sourceRefs:f.sourceRefs.map(r=>sourceMap.get(r)!)});
+   refMap.set(f.ref,id);
+  }
+ }
  // An optional *baseline*, never the whole answer to a strategy request. Do
  // not trust goalEvidence alone: every amount passed here was independently
  // established from this request and must match the merged native draft.
@@ -73,17 +100,18 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  const policies=['goal_amount','period','net_income','living_expenses','initial_savings','risk_preference','horizon','liquidity','profession','source','reference','criterion'];
  const filled:Record<string,string>={goal_amount:'targetRubles',living_expenses:'monthlyLivingRubles',initial_savings:'initialRubles',horizon:'months'};
  const missing=policies.filter(k=>!(filled[k]&&sourceByRole.has(filled[k]!))&&!(k==='net_income'&&sourceByRole.has('monthlyIncomeRubles')&&sourceByRole.get('incomeBasis')?.value==='На руки')&&!(k==='period'&&(input.periodKnown||lockedQuery?.filter.from&&lockedQuery?.filter.through||consultationIntent(e.question)&&!/(?:тот|этот|прошлый) период/iu.test(e.question))));
- const initial=tools.registry.catalog().filter(d=>['ledger.query','calculator.describe','scenario.assume','scenario.compare','sources.reference'].includes(d.id)).map(v=>({tool:v.id,schema:tools.registry.describe(v.id).inputSchema}));
+ const initial=tools.registry.catalog().filter(d=>['ledger.query','analytics.cashflow','calculator.describe','scenario.assume','scenario.compare','sources.reference'].includes(d.id)).map(v=>({tool:v.id,schema:tools.registry.describe(v.id).inputSchema}));
  const result=await runAgentLoop({limits:policy,basis,facts:tools.facts,sources:tools.sources,registry:tools.registry,scopes:tools.scopes,previous:input.previous,
-  known,consultation:consultationIntent(e.question),question:e.question,date:e.date,timezone:ctx.calendar.timezone,initialSchemas:initial,missingFields:missing,deadline,now:()=>performance.now(),
+  known,webPolicy:tools.web?.fingerprint,restoreWeb:tools.web?.restore,consultation:consultationIntent(e.question),question:e.question,date:e.date,timezone:ctx.calendar.timezone,initialSchemas:initial,missingFields:missing,deadline,now:()=>performance.now(),
   guard:()=>ctx.within(async()=>{}),records:()=>journal.receipt.toolSteps??[],record:s=>journal.recordToolStep!(s),digest:s=>createHash('sha256').update(s).digest('hex'),
   ask:async(i,prompt,wire)=>{
    const call={phase:'agent_action' as const,protocol:agentVersion,prompt,input:wire,schema:{type:'object',required:['version','kind'],properties:{version:{const:agentVersion},kind:{enum:['tools','clarify','finish']}}}};
    if(Buffer.byteLength(assistantWireBody(call,model.bound,'cashneuro-intent-prototype/1'))>policy.maxContextBytes)throw new Error('AGENT_CONTEXT_LIMIT');
    return (await agentModelCall(model,journal,call,i,deadline)).value;
   }});
- const advice=result.advice,text=adviceText(advice),memo:AgentMemo={version:agentVersion,requestId:e.requestId,question:e.question,answer:text,date:e.date,
-  dataRevision:e.dataRevision,accessRevision:e.accessRevision,globalRevision:e.global.revision,status:advice.status,known:input.known,...(result.field?{field:result.field}:{})};
+ const advice=result.advice,text=adviceText(advice),recentFacts=tools.facts.list(basis).slice(0,32),
+  citationIds=[...new Set(recentFacts.flatMap(f=>f.sourceRefs))],memo:AgentMemo={version:agentVersion,requestId:e.requestId,question:e.question,answer:text,date:e.date,
+  dataRevision:e.dataRevision,accessRevision:e.accessRevision,globalRevision:e.global.revision,status:advice.status,rootQuestion:input.previous?.question??e.question,facts:recentFacts,citations:citationIds.map(r=>tools.sources.get(basis,r)),known:input.known,...(result.field?{field:result.field}:{})};
  session.rememberAgentTurn(e,memo);
  const base={advice:true as const,replayed:false,historical:false,asOfRevision:e.dataRevision,understandingCalls:result.modelCalls};
  const turn:AgentTurnResult=advice.status==='complete'?{...base,status:'completed',outcome:{kind:'agent_answer',requestId:e.requestId}}:

@@ -15,13 +15,15 @@ const version=en(agentVersion);
 const clarify=obj({version,kind:en('clarify'),field:str(80),question:str(360),options:{...arr(str(120),6),uniqueItems:true}});
 const finish=obj({version,kind:en('finish'),blocks:arr(obj({kind:en('conclusion','explanation','recommendation','limitation'),segments:arr({anyOf:[obj({text:str(420)}),obj({factRef:ref})]},12,1)}),8,1),
  sourceRefs:{...arr(src,20),uniqueItems:true},nextSteps:arr(str(200),3),unresolved:arr(str(200),6)});
-const callMeta={id:cid,tool:str(50),toolVersion:str(12),bindings:arr(obj({targetField:{...str(64),pattern:'^[a-z][A-Za-z0-9]*$'},factRef:ref}),16),after:{...arr(cid,16),uniqueItems:true}};
+export const callFact=(r:string)=>/^(c[1-9]\d{0,3})\.([a-z][a-z0-9_]{0,40})$/u.exec(r);
+const bindingRef={anyOf:[ref,{type:'string',minLength:4,maxLength:48,pattern:'^c[1-9][0-9]{0,3}\\.[a-z][a-z0-9_]{0,40}$'}]};
+const callMeta={id:cid,tool:str(50),toolVersion:str(12),bindings:arr(obj({targetField:{...str(64),pattern:'^[a-z][A-Za-z0-9]*$'},factRef:bindingRef}),16),after:{...arr(cid,16),uniqueItems:true}};
 const err=(code:string):never=>{throw new TypeError(code);};
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&(Object.getPrototypeOf(v)===Object.prototype||Object.getPrototypeOf(v)===null);
 export type AgentActionScope={
  maxCalls:number;admitted:(tool:string,version:string)=>boolean;
  /** Schema and parameter/handle checks for the exact advertised tool. Do not execute here. */
- checkArgs:(call:ToolCall)=>void; fact:(ref:string)=>void; source:(ref:string)=>void; missingField:(field:string)=>boolean;
+ checkArgs:(call:ToolCall)=>void;checkDeferred?:(call:ToolCall)=>void; fact:(ref:string)=>void; source:(ref:string)=>void; missingField:(field:string)=>boolean;
 };
 function uniqueFields(call:ToolCall){
  const seen=new Set<string>();
@@ -54,7 +56,9 @@ export function parseAgentAction(raw:unknown,scope:AgentActionScope):AgentAction
   const {args,...meta}=rawCall;assertClosedSchema(meta,obj(callMeta));const c={...meta,args} as ToolCall;
   if(ids.has(c.id))err('AGENT_DUPLICATE_CALL');ids.add(c.id);
   if(!scope.admitted(c.tool,c.toolVersion))err('AGENT_TOOL_UNAVAILABLE');
-  uniqueFields(c);for(const b of c.bindings)scope.fact(b.factRef);scope.checkArgs(c);calls.push(c);
+  uniqueFields(c);let deferred=false;for(const b of c.bindings){const symbolic=callFact(b.factRef);
+   if(symbolic){if(!c.after.includes(symbolic[1]!))err('AGENT_BINDING_EDGE_REQUIRED');deferred=true;}else scope.fact(b.factRef);
+  }if(deferred){if(!scope.checkDeferred)throw new TypeError('AGENT_BINDING_UNSUPPORTED');scope.checkDeferred(c);}else scope.checkArgs(c);calls.push(c);
  }
  const done=new Set<string>();while(done.size<calls.length){const ready=calls.filter(c=>!done.has(c.id)&&c.after.every(d=>done.has(d)));if(!ready.length)err('AGENT_DEPENDENCY_INVALID');for(const c of ready)done.add(c.id);}
  return {version:agentVersion,kind:'tools',calls:structuredClone(calls)};

@@ -23,7 +23,7 @@ export function scenarioAdapters(comparable:(a:AgentFact,b:AgentFact,op:Operatio
     const label={difference:'Разница',sum:'Сумма',ratio:'Отношение',percentage:'Доля',multiply:'Произведение',divide:'Частное'}[op];
     const d=deriveReportFact({kind:'derive',operation:op,left:left.ref,right:{ref:right.ref},label},1,[old(left),old(right)]);
     const coverage=left.coverage==='partial'||right.coverage==='partial'?'partial':left.coverage==='conditional'||right.coverage==='conditional'?'conditional':'exact';
-    const fact:NewFact={label,unit:(op==='difference'||op==='sum')?left.unit:d.unit,value:d.value,sourceKind:'calculation',coverage,dependencies:[left.ref,right.ref],sourceRefs:[...new Set([...left.sourceRefs,...right.sourceRefs])]};
+    const fact:NewFact={outputKey:'result',label,unit:(op==='difference'||op==='sum')?left.unit:d.unit,value:d.value,sourceKind:'calculation',coverage,dependencies:[left.ref,right.ref],sourceRefs:[...new Set([...left.sourceRefs,...right.sourceRefs])]};
     return {status:coverage==='partial'?'partial':'ok',facts:[fact],warnings:coverage==='partial'?['AGENT_INCOMPLETE_INPUT']:[]};
    }};
  });

@@ -43,6 +43,7 @@ const accessPayments=accessEnabled?paymentProvider:undefined;
 const testPayments=topupsEnabled?{...testYooKassa(shopId,secret,process.env.WEB_ORIGIN!),readRefund:paymentProvider?.readRefund}:undefined;
 const config:Config={ profile, pool, baseURL: process.env.API_BASE_URL!, origin: process.env.WEB_ORIGIN!, authSecret: process.env.AUTH_SECRET!,
   ...(profile==='finance'&&process.env.CASHNEURO_FINANCIAL_AGENT_POLICY?{
+    ...(process.env.CASHNEURO_FINANCIAL_AGENT_WEB?{financialAgentWeb:JSON.parse(process.env.CASHNEURO_FINANCIAL_AGENT_WEB)}:{}),
     financialAgent:JSON.parse(process.env.CASHNEURO_FINANCIAL_AGENT_POLICY),financialAgentEmails:nextEmailSetting(process.env.CASHNEURO_FINANCIAL_AGENT_EMAILS)
   }:{}),wrappingKey: key.bytes, kmsKey: key.kmsKey, environment, yandexAnalyzer, assistantProvider, analyzerNextEmails:nextEmailSetting(process.env.CASHNEURO_ANALYZER_NEXT_EMAILS),analyzerNextAll:nextAllSetting(process.env.CASHNEURO_ANALYZER_NEXT_ALL),classificationEnabled,testPayments,accessPayments,launchLegal:process.env.CASHNEURO_LEGAL_REQUIRED==='1' };
 const server=applicationSource?await (await import('./analyzer-recognition-application-startup.ts')).createRecognitionApplicationServer(config):

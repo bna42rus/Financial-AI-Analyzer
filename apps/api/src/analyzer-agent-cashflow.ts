@@ -1,0 +1,64 @@
+import type {PoolClient} from 'pg';
+import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
+import {goalBudgetQueries,buildGoalBudget} from '../../../packages/analyzer/src/next/goal-budget.ts';
+import {assessMonthlyFlow,fullCalendarMonths} from '../../../packages/finance-core/src/monthly-flow-evidence.ts';
+import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
+import {readCapability} from '../../../packages/analyzer/src/registry.ts';
+import {resultSummary,type ToolAdapter} from '../../../packages/analyzer/src/agent/registry.ts';
+import type {NewFact,AgentBasis} from '../../../packages/analyzer/src/agent/facts.ts';
+import type {AgentLineage} from './analyzer-agent-lineage.ts';
+import {calculateAnalyzerQuery} from './analyzer.ts';
+import {operationsDataset} from './operations.ts';
+import {readStatementCoverageWithLineage} from './import-statement-coverage.ts';
+type Input={env:Environment;basis:AgentBasis;calendar:{now:Date;timezone:string};within:<T>(fn:(db:PoolClient)=>Promise<T>)=>Promise<T>;keepLineage:(l:AgentLineage,db:PoolClient)=>void|Promise<void>};
+const unavailable=(code:string)=>({status:'unavailable' as const,facts:[],warnings:[code]});
+export function cashflowAdapter({env,basis,calendar,within,keepLineage}:Input):ToolAdapter|null{
+ // A filtered/partial account is not a household. Do not silently widen the
+ // user's global scope to compute a household plan.
+ if(Object.keys(env.global.filter).some(k=>!['from','through'].includes(k)))return null;
+ const schema={type:'object',properties:{window:{type:'string',enum:['three_closed_months','twelve_closed_months']}},required:['window'],additionalProperties:false};
+ return {descriptor:{id:'analytics.cashflow',version:'1',title:'Средние доходы, расходы и запас',description:'По закрытым месяцам. Для трёх месяцев также обязательные оттоки, категории для анализа и стресс; годовой оборот не выдаётся за доступный капитал.',effect:'read',inputSchema:schema,outputSchema:resultSummary},
+  parse(c){if(c.bindings.length)throw Error('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,schema);return c.args.window;},
+  async execute(w){return within(async db=>{
+   const dataset=await operationsDataset(db,basis.ownerId);if(dataset.state.generation!==basis.generation||dataset.state.revision!==basis.dataRevision)throw new Error('AGENT_BASIS_CHANGED');
+   const scope=async(from:string,through:string)=>{
+    const lineage=await readStatementCoverageWithLineage(db,basis.ownerId,dataset,{from,through});
+    await keepLineage({transactionIds:[],fileIds:lineage.fileIds},db);return lineage.coverage;
+   };
+   const facts:NewFact[]=[];
+   if(w==='twelve_closed_months'){
+    const end=new Date(env.date.slice(0,7)+'-01T00:00:00Z'),start=new Date(end);start.setUTCFullYear(start.getUTCFullYear()-1);end.setUTCDate(0);const period={from:start.toISOString().slice(0,10),through:end.toISOString().slice(0,10)};
+    if(env.global.filter.from&&env.global.filter.from>period.from||env.global.filter.through&&env.global.filter.through<period.through)return unavailable('AGENT_PERIOD_OUTSIDE_SCOPE');
+    const cov=await scope(period.from,period.through);let any=false;
+    for(const [metric,label,role] of [['income','Средний доход в месяц за год','monthlyIncomeRubles'],['expenses','Средние расходы в месяц за год','monthlyExpensesRubles']] as const){
+     const q=readCapability.parse({name:'query_finances',metric,grouping:'time',comparison:'none',filter:period,options:{granularity:'month'}});
+     const v=await calculateAnalyzerQuery(db,basis.ownerId,q,calendar.now,{mode:'deterministic',periodFromQuestion:true,followUp:false,timezone:calendar.timezone,monthlyEvidence:true},dataset);
+     const r=v.answer.result;if(!r||v.answer.revision!==basis.dataRevision)throw new Error('AGENT_BASIS_CHANGED');
+     await keepLineage({transactionIds:v.dependencyIds,fileIds:[]},db);const evidence=assessMonthlyFlow(period,r.operationCount,r.monthlyObservations,cov);
+     if(!r.operationCount&&evidence?.status!=='reconciled')continue;any=true;
+     const n=fullCalendarMonths(period),total=r.totals[metric];if(n!==12||total===undefined)continue;
+     if(evidence?.status!=='reconciled'){facts.push({label:'Наблюдаемые '+(metric==='income'?'доходы':'расходы')+' за год',value:total,unit:'money',coverage:'partial',sourceKind:'ledger',period,dependencies:[],sourceRefs:[]});continue;}
+     // Round the exact recorded year sum to a minor-unit mean, symmetrically.
+     const t=BigInt(total),a=t<0n?-t:t,vv=(a+6n)/12n;facts.push({label,value:String(t<0n?-vv:vv),unit:'money',coverage:'exact',sourceKind:'ledger',period,dependencies:[],sourceRefs:[],bindFields:[role]});
+    }
+    if(!any||!facts.length)return unavailable('AGENT_NO_CONFIRMED_LEDGER_DATA');
+    return {status:facts.every(f=>f.coverage==='exact')?'ok':'partial',facts,warnings:['AGENT_FLOWS_NOT_TOTAL_ASSETS']};
+   }
+   const queries=goalBudgetQueries(env,true);if(!queries)return unavailable('AGENT_HOUSEHOLD_SCOPE_REQUIRED');
+   const {from,through}=queries[0]!.query.filter;if(!from||!through||env.global.filter.from&&env.global.filter.from>from||env.global.filter.through&&env.global.filter.through<through)return unavailable('AGENT_PERIOD_OUTSIDE_SCOPE');
+   const cover=await scope(from,through);const results=[];
+   for(const {query} of queries){const v=await calculateAnalyzerQuery(db,basis.ownerId,query,calendar.now,{mode:'deterministic',periodFromQuestion:true,followUp:false,timezone:calendar.timezone},dataset);
+    if(!v.answer.result||v.answer.revision!==basis.dataRevision)throw new Error('AGENT_BASIS_CHANGED');
+    await keepLineage({transactionIds:v.dependencyIds,fileIds:[]},db);results.push(v.answer.result);}
+   results[0]!.statementCoverage=cover;
+   const h=buildGoalBudget(queries,results,{dataRevision:env.dataRevision,accessRevision:env.accessRevision,global:{revision:env.global.revision},date:env.date,timezone:env.timezone});
+   if(h.months.every(m=>m.operationCount==='0')&&h.coverageAssessment?.status!=='reconciled')return unavailable('AGENT_NO_CONFIRMED_LEDGER_DATA');
+   const exact=h.eligible&&h.coverageAssessment?.status==='reconciled',coverage=exact?'exact':'partial',period={from,through};
+   const add=(label:string,value:string,bindFields:string[]=[])=>facts.push({label,value,unit:'money',sourceKind:'ledger',coverage,period,dependencies:[],sourceRefs:[],bindFields:exact?bindFields:[]});
+   add('Средний доход в месяц за три месяца',h.averageIncomeMinor,['monthlyIncomeRubles']);add('Средний обязательный и наблюдаемый отток в месяц',h.averageOutflowMinor,['monthlyExpensesRubles']);
+   add('Средний остаток после учтённых оттоков',h.averageRemainingMinor);add('Наименьший остаток месяца',h.minimumRemainingMinor);
+   for(const c of h.optimization?.recurring.slice(0,6)??[])add('Повторяющиеся расходы для разбора: '+c.label,c.minimumMinor);
+   // No automatic binding of all remaining money as a monthly pledge.
+   return {status:exact?'ok':'partial',facts,warnings:['AGENT_RESERVE_AND_OTHER_GOALS_NOT_DEDUCTED',...(!exact?['AGENT_LEDGER_COVERAGE_PARTIAL']:[])]};
+  });}};
+}

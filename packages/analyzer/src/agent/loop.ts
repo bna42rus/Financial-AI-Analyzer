@@ -1,14 +1,14 @@
-import {agentVersion,parseAgentAction,type AgentAction,type ToolCall} from './contracts.ts';
+import {agentVersion,parseAgentAction,callFact,type AgentAction,type ToolCall} from './contracts.ts';
 import {agentSystemPrompt,actionShape} from './prompt.ts';
 import {renderAdvice,type AgentAdvice} from './answer.ts';
 import {AgentFacts,type AgentBasis} from './facts.ts';
 import {SourceBook} from './reference.ts';
-import {AgentRegistry,type ToolResult} from './registry.ts';
+import {AgentRegistry,type ToolResult,type WebEvidence} from './registry.ts';
 import type {AgentLimits} from './limits.ts';
 import type {AgentStep} from './progress.ts';
 import {canonicalFinancial} from '../next/financial-equality.ts';
 type Port={limits:AgentLimits;basis:AgentBasis;facts:AgentFacts;sources:SourceBook;registry:AgentRegistry;question:string;date:string;timezone:string;previous:unknown;
- scopes:{id:string;label:string}[];known:{field:string;ref:string}[];initialSchemas:{tool:string;schema:unknown}[];missingFields:string[];consultation?:boolean;deadline:number;
+ scopes:{id:string;label:string}[];known:{field:string;ref:string}[];initialSchemas:{tool:string;schema:unknown}[];missingFields:string[];consultation?:boolean;webPolicy?:string;restoreWeb?:(w:WebEvidence)=>void;deadline:number;
  ask:(index:number,prompt:string,input:unknown)=>Promise<unknown>;guard:()=>Promise<void>;digest:(s:string)=>string;
  records:()=>readonly AgentStep[];record:(s:AgentStep)=>Promise<void>;now:()=>number};
 const safeCode=(e:unknown)=>e instanceof Error&&/^[A-Z][A-Z_0-9]{2,79}$/u.test(e.message)?e.message:'AGENT_TOOL_FAILED';
@@ -27,6 +27,7 @@ type CheckpointPayload={result:ToolResult;sources:ReturnType<SourceBook['get']>[
 function restore(p:Port,step:AgentStep):ToolResult{
  if(step.state==='started')throw new Error('AGENT_UNKNOWN_TOOL_RESULT');
  const saved=step.payload as CheckpointPayload;if(!saved||!Array.isArray(saved.sources)||!saved.result||!Array.isArray(saved.result.facts))throw new Error('AGENT_CHECKPOINT_INVALID');
+ if(saved.result.web){if(!p.restoreWeb)throw new Error('AGENT_CHECKPOINT_INVALID');p.restoreWeb(saved.result.web);}
  for(const s of saved.sources){const ref=p.sources.add(p.basis,{id:s.ref,title:s.title,url:s.url,retrievedAt:s.retrievedAt,publishedDate:s.publishedDate,facts:[]});if(ref!==s.ref)throw new Error('AGENT_CHECKPOINT_INVALID');}
  for(const f of saved.result.facts){const {ref,display:_display,...input}=f;const issued=p.facts.add(p.basis,input);if(issued!==ref||canonicalFinancial(p.facts.get(p.basis,ref))!==canonicalFinancial(f))throw new Error('AGENT_CHECKPOINT_INVALID');}
  return structuredClone(saved.result);
@@ -62,9 +63,9 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
  for(let i=0;i<p.limits.maxModelCalls;i++){
   if(p.now()>=p.deadline)return finish('AGENT_DEADLINE');await p.guard();
   const context={protocol:agentVersion,step:i,question:p.question,calendar:{date:p.date,timezone:p.timezone},previous:p.previous,
-   confirmed:p.facts.list(p.basis),locked:p.known,missing:p.missingFields,capabilities:p.registry.catalog(),ledgerScopes:p.scopes,
+   webPolicy:p.webPolicy??null,confirmed:p.facts.list(p.basis),locked:p.known,missing:p.missingFields,capabilities:p.registry.catalog(),ledgerScopes:p.scopes,
    schemas:i===0?p.initialSchemas:observed.flatMap(o=>o.descriptions??[]).slice(-4),shape:actionShape,
-   results:observed.map(r=>({tool:r.toolId,status:r.status,facts:r.facts.map(f=>f.ref),warnings:r.warnings})),...(repair?{wireCorrection:repair}:{})};
+   results:observed.map(r=>({tool:r.toolId,status:r.status,facts:r.facts.map(f=>f.ref),warnings:r.warnings,...(r.web?.candidates?{candidates:r.web.candidates.map(c=>({ref:c.ref,title:c.title,host:new URL(c.url).hostname,authority:c.authority}))}:{})})),...(repair?{wireCorrection:repair}:{})};
   if(new TextEncoder().encode(agentSystemPrompt+JSON.stringify(context)).length>p.limits.maxContextBytes)return finish('AGENT_CONTEXT_LIMIT');
   let raw:unknown;try{raw=await p.ask(i,agentSystemPrompt,context);calls++;}catch(e){
    const code=safeCode(e);if(['AGENT_CONTEXT_LIMIT','ASSISTANT_REQUEST_CONTEXT_LIMIT'].includes(code))return finish('AGENT_CONTEXT_LIMIT');
@@ -72,7 +73,7 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
    if(['AI_PROJECT_COST_EXHAUSTED','AI_USER_COST_EXHAUSTED','AI_ALLOWANCE_EXHAUSTED'].includes(code))return finish('AGENT_COST_LIMIT');throw e;
   }
   let action:AgentAction;
-  try{action=parseAgentAction(raw,{maxCalls:Math.min(16,p.limits.maxToolActions),admitted:p.registry.admitted,checkArgs:p.registry.validate,
+  try{action=parseAgentAction(raw,{maxCalls:Math.min(16,p.limits.maxToolActions),admitted:p.registry.admitted,checkArgs:p.registry.validate,checkDeferred:p.registry.validateDeferred,
     fact:r=>p.facts.get(p.basis,r),source:r=>p.sources.get(p.basis,r),missingField:f=>p.missingFields.includes(f)});
    if(action.kind==='finish'){
     if(p.consultation&&!action.blocks.some(b=>b.kind==='recommendation'))throw new TypeError('AGENT_RECOMMENDATION_MISSING');
@@ -100,7 +101,13 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
    // and calculations share bounded concurrency and stable publication order.
    const parallel=(c:ToolCall)=>['read','calculate'].includes(effectOf(c));
    const batch=parallel(todo[0]!)?todo.filter(parallel).slice(0,p.limits.maxConcurrentTools):[todo[0]!];
-   try{for(const r of await runReady(batch,i)){completed.set(r.callId,r);observed.push(r);}}
+   const material:ToolCall[]=[];for(const c of batch){
+    try{const bindings=c.bindings.map(b=>{const edge=callFact(b.factRef);if(!edge)return b;const parent=completed.get(edge[1]!),candidates=parent?.facts.filter(f=>f.outputKey===edge[2])??[];
+      if(candidates.length!==1)throw new TypeError('AGENT_DEPENDENCY_RESULT_UNKNOWN');return {...b,factRef:candidates[0]!.ref};});
+     const resolved={...c,bindings};p.registry.validate(resolved);material.push(resolved);
+    }catch(e){if(fatal(safeCode(e)))throw e;const r:ToolResult={callId:c.id,toolId:c.tool,toolVersion:c.toolVersion,status:'failed',facts:[],warnings:[safeCode(e)]};completed.set(c.id,r);observed.push(r);}
+   }
+   try{for(const r of await runReady(material,i)){completed.set(r.callId,r);observed.push(r);}}
    catch(e){if(safeCode(e)==='AGENT_UNKNOWN_TOOL_RESULT')return finish('AGENT_UNKNOWN_TOOL_RESULT');throw e;}
 
   }

@@ -11,7 +11,8 @@ import {assertClosedSchema} from '../closed-schema.ts';
 export type ToolEffect='read'|'calculate'|'public_read'|'propose';
 export type ToolStatus='ok'|'partial'|'needs_input'|'unavailable'|'denied'|'failed';
 export type Descriptor={id:string;version:'1';title:string;description:string;effect:ToolEffect;inputSchema:unknown;outputSchema:unknown};
-export type ToolOutput={status:ToolStatus;facts:AgentFact[];warnings:string[];descriptions?:{id:string;version:string;kind?:string;schema:unknown}[]};
+export type WebEvidence={transfers:number;candidates?:{ref:string;url:string;title:string;authority:'official'|'background'}[]};
+export type ToolOutput={web?:WebEvidence;status:ToolStatus;facts:AgentFact[];warnings:string[];descriptions?:{id:string;version:string;kind?:string;schema:unknown}[]};
 export type ToolResult=ToolOutput & {callId:string;toolId:string;toolVersion:string};
 type AdapterOutput=Omit<ToolOutput,'facts'> & {facts:NewFact[]};
 type Context={basis:AgentBasis;facts:Pick<AgentFacts,'get'>};
@@ -50,7 +51,8 @@ export class AgentRegistry{
   const e=this.#entries.get(id);if(!e)throw new TypeError('AGENT_TOOL_UNAVAILABLE');
   if(id==='calculator.run'){
    const cap=calculatorCapabilities.find(c=>c.kind===kind);if(!cap)throw new TypeError('AGENT_CALCULATOR_KIND_REQUIRED');
-   return structuredClone({...e.descriptor,inputSchema:cap.schema});
+   const published=cap.kind==='loan'?compositionLoanFacts:calculatorCompositionFacts(cap.kind as GeneralCalculatorKind);
+   return structuredClone({...e.descriptor,inputSchema:cap.schema,description:e.descriptor.description+(published?' Доступные ключи результата: '+Object.keys(published).join(', ')+'.':'')});
   }
   if(kind!==undefined)throw new TypeError('AGENT_DESCRIPTOR_INVALID');
   return structuredClone(e.descriptor);
@@ -60,6 +62,12 @@ export class AgentRegistry{
  #entry(call:ToolCall){const e=this.#entries.get(call.tool);if(!e||e.descriptor.version!==call.toolVersion)throw new TypeError('AGENT_TOOL_UNAVAILABLE');return e;}
  #context():Context{return {basis:this.#basis,facts:{get:(b,r)=>this.#facts.get(b,r)}};}
  validate=(call:ToolCall)=>{this.#entry(call).parse(call,this.#context());};
+ validateDeferred=(c:ToolCall)=>{
+  if(c.tool!=='calculator.run'||c.toolVersion!=='1'||!this.admitted(c.tool,c.toolVersion))invalid('AGENT_BINDING_UNSUPPORTED');
+  const cap=calculatorCapabilities.find(v=>v.kind===c.args.kind);if(!cap)throw new TypeError('AGENT_CALCULATOR_UNKNOWN');
+  const targets=c.bindings.map(b=>b.targetField);if(targets.some(t=>!Object.hasOwn(cap.schema.properties,t)||Object.hasOwn(c.args,t)))invalid('AGENT_BINDING_CONFLICT');
+  assertClosedSchema(c.args,{...cap.schema,required:cap.schema.required.filter(t=>!targets.includes(t))});
+ };
  async execute(call:ToolCall):Promise<ToolResult>{return (await this.defer(call))();}
  /** Read/calculate independently; publish facts in the scheduler's stable DAG
   * order. A deferred result cannot be published twice or after scope change. */
@@ -73,9 +81,9 @@ export class AgentRegistry{
   assertSameAgentBasis(this.#basis,await this.#guard(c.tool,entry.descriptor.effect));
   const args=entry.parse(c,this.#context()),output=await entry.execute(args,this.#context(),c);
   assertSameAgentBasis(this.#basis,await this.#guard(c.tool,entry.descriptor.effect));
-  const {status,warnings,descriptions}=output;
+  const {status,warnings,descriptions,web}=output;
   const before=output.facts.length;
-  const projection={status,factCount:before,warnings,...(descriptions?{described:descriptions.map(d=>d.id)}:{})};
+  const projection={status,factCount:before,warnings,...(web?{webTransfers:web.transfers,webCandidates:web.candidates?.length??0}:{}),...(descriptions?{described:descriptions.map(d=>d.id)}:{})};
   if(descriptions)for(const d of descriptions){const target=this.describe(d.id,d.kind);
    if(target.version!==d.version||JSON.stringify(target.inputSchema)!==JSON.stringify(d.schema))invalid('AGENT_DESCRIPTOR_INVALID');
   }
@@ -85,7 +93,7 @@ export class AgentRegistry{
    if(used)throw new TypeError('AGENT_RESULT_ALREADY_PUBLISHED');used=true;
    assertSameAgentBasis(this.#basis,await this.#guard(c.tool,entry.descriptor.effect));
    const facts=this.#facts.addBatch(this.#basis,output.facts);
-   return {callId:c.id,toolId:c.tool,toolVersion:c.toolVersion,status,facts,warnings:[...warnings],...(descriptions?{descriptions:structuredClone(descriptions)}:{})};
+   return {callId:c.id,toolId:c.tool,toolVersion:c.toolVersion,status,facts,warnings:[...warnings],...(web?{web:structuredClone(web)}:{}),...(descriptions?{descriptions:structuredClone(descriptions)}:{})};
   };
  }
 }
@@ -95,7 +103,7 @@ function boundValue(f:AgentFact,target:string){
  // A type match alone cannot turn transaction turnover or a forecast into
  // current cash. This first adapter consumes server-authorized assumptions or
  // calculator facts only; real ledger bindings need flow/stock proof.
- if(f.coverage!=='exact'&&f.coverage!=='conditional'||f.sourceKind==='ledger'||f.sourceKind==='public'&&!(target==='annualRatePercent'&&f.unit==='percent'&&f.coverage==='conditional'&&f.sourceRefs.length))invalid('AGENT_BINDING_BASIS_REQUIRED');
+ if(f.coverage!=='exact'&&f.coverage!=='conditional'||f.sourceKind==='ledger'&&!(f.coverage==='exact'&&f.period&&['monthlyIncomeRubles','monthlyExpensesRubles'].includes(target))||f.sourceKind==='public'&&!(target==='annualRatePercent'&&f.unit==='percent'&&f.coverage==='conditional'&&f.sourceRefs.length))invalid('AGENT_BINDING_BASIS_REQUIRED');
  if(!f.bindFields?.includes(target))invalid('AGENT_BINDING_ROLE');
  if(target==='months'||target.endsWith('Months')){
   if(f.unit!=='months'||!/^\d{1,4}$/u.test(f.value))invalid('AGENT_BINDING_UNIT');return Number(f.value);
@@ -133,7 +141,7 @@ export function calculatorAdapter(checkGrounding:(args:ReturnType<typeof parseCa
     const [alias,d]=entries.length===1?entries[0]!:[null,null];
     const fields=['months','reserveMonths','baseRubles','principalRubles','targetRubles','reserveRubles','monthlyIncomeRubles','monthlyExpensesRubles','monthlyPaymentRubles','monthlyAdditionRubles',...explicitCapitalFields];
     const bindFields=d&&alias?fields.filter(field=>compositionFactAccepts(d,field)||explicitCapitalFact(result.kind,alias,field)):[];
-    const input:NewFact={label:f.label,value:f.value,unit:d?.role==='duration'?'months':f.unit,sourceKind:'calculation',coverage:effective,dependencies:deps,sourceRefs:[],bindFields};
+    const input:NewFact={...(alias?{outputKey:alias}:{}),label:f.label,value:f.value,unit:d?.role==='duration'?'months':f.unit,sourceKind:'calculation',coverage:effective,dependencies:deps,sourceRefs:[],bindFields};
     return input;
    });
    return {status:facts.length?'ok':'partial',facts,warnings:facts.length?[]:['AGENT_NO_PROJECTABLE_FACTS']};

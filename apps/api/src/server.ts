@@ -54,6 +54,8 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
   if(config.financialAgent&&(!['test','staging'].includes(config.environment)||config.profile!=='finance'||!config.assistantProvider||
    !config.financialAgentEmails?.length||config.financialAgentEmails.some(v=>!v||v.trim().toLowerCase()!==v)))throw Error('AGENT_CONFIGURATION_DENIED');
   const agentPolicy=config.financialAgent?(await import('../../../packages/analyzer/src/agent/limits.ts')).parseAgentLimits(config.financialAgent):undefined;
+  if(config.financialAgentWeb&&!agentPolicy)throw Error('AGENT_WEB_CONFIGURATION_DENIED');
+  const agentWeb=config.financialAgentWeb?(await import('./analyzer-agent-web.ts')).parseWebConfig(config.financialAgentWeb):undefined;
   const nextEmails=validateNextConfiguration(config.analyzerNextEmails,config.profile,config.environment,config.assistantProvider,config.analyzerNextAll??false);
   if (recognitionTestRuntime && (config.profile !== 'finance' || config.environment !== 'test' ||
       !config.assistantProvider || !nextEmails?.length || config.analyzerNextAll)) throw new Error('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
@@ -379,7 +381,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
         if(!state||state.indefinite&&path!=='/access/renewal')throw new HttpError(409,'CYCLE_UNAVAILABLE');
         if(config.accessPayments&&path!=='/access/renewal')throw new HttpError(409,'PAYMENT_CHANNEL_CHANGED');
         result=path==='/access/renewal'?await renewalApplication.ownRenewal(db,s.user.id):await renewalApplication.renewalApplication(db,request,s.user,seal,path.slice('/access/renewal-'.length) as 'create'|'change'|'cancel'|'claim');
-      } else if (finance && ['/finance/profile','/finance/assistant-profile','/finance/analyzer-state','/finance/analyzer-answer-rows','/finance/ai-packages','/finance/ai-topup','/finance/analyzer-context','/finance/analyzer-task','/finance/analyzer-task-cancel','/finance/analyzer-chat','/finance/analyzer-query','/finance/analyzer-propose','/finance/overview','/finance/overview-views','/finance/budgets','/finance/obligations','/finance/payment-plan','/finance/operations-page','/finance/operations-selection','/finance/operations-views','/finance/state','/finance/epoch','/finance/summary','/finance/operation','/finance/rule-candidates','/finance/preview','/finance/commit','/finance/edit','/finance/history','/finance/history-query','/finance/import-context','/finance/import-validation','/finance/import-accept','/finance/import-status','/finance/imports','/finance/classification','/finance/review-queue','/finance/review-sessions','/finance/review-command','/finance/obligations-change','/finance/payment-plan-change'].includes(path)) {
+      } else if (finance && ['/finance/profile','/finance/assistant-profile','/finance/analyzer-state','/finance/analyzer-answer-rows','/finance/ai-packages','/finance/ai-topup','/finance/analyzer-progress','/finance/analyzer-context','/finance/analyzer-task','/finance/analyzer-task-cancel','/finance/analyzer-chat','/finance/analyzer-query','/finance/analyzer-propose','/finance/overview','/finance/overview-views','/finance/budgets','/finance/obligations','/finance/payment-plan','/finance/operations-page','/finance/operations-selection','/finance/operations-views','/finance/state','/finance/epoch','/finance/summary','/finance/operation','/finance/rule-candidates','/finance/preview','/finance/commit','/finance/edit','/finance/history','/finance/history-query','/finance/import-context','/finance/import-validation','/finance/import-accept','/finance/import-status','/finance/imports','/finance/classification','/finance/review-queue','/finance/review-sessions','/finance/review-command','/finance/obligations-change','/finance/payment-plan-change'].includes(path)) {
         const methodAllowed=path==='/finance/imports'?['GET','POST'].includes(request.method):['/finance/state','/finance/history','/finance/epoch'].includes(path)?request.method==='GET':request.method==='POST';
         if(request.url.includes('?')||!methodAllowed)throw new HttpError(404,'NOT_FOUND');
         const s=await current(auth,request);if(!s||!s.user.emailVerified)throw new HttpError(401,'AUTH_REQUIRED');
@@ -443,7 +445,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
             ?await recognitionEngine.executeRecognitionHttpRequest(config.pool,s.user.id,request.body,selectedProvider!,config.wrappingKey,authorize,recognitionTestRuntime!)
             :nextSelected
             ?await nextEngine!.executeNextRequest(config.pool,s.user.id,request.body,selectedProvider!,config.wrappingKey,authorize,
-              selectedProvider===config.assistantProvider&&config.financialAgentEmails?.includes(s.user.email.toLowerCase())?agentPolicy:undefined)
+              selectedProvider===config.assistantProvider&&config.financialAgentEmails?.includes(s.user.email.toLowerCase())?agentPolicy:undefined,agentWeb)
             :assistant
             ?await assistant.executeAssistant(config.pool,s.user.id,request.body,config.assistantProvider!,authorize)
             :await tasks.executeAnalyzerTask(config.pool,s.user.id,request.body,config.taskProvider!,authorize);
@@ -453,6 +455,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
         else if(path==='/finance/classification')result=await classification!.classificationStatus(db,s.user.id,request.body,config.classificationEnabled?readyAssistant:undefined);
         else if(path==='/finance/assistant-profile'){if(!assistantProfileStore)throw new HttpError(503,'AI_UNAVAILABLE');result=await assistantProfileStore.assistantProfile(db,s.user.id,request.body);}
         else if(tasks&&path==='/finance/analyzer-context')result=await tasks.analyzerTaskContext(db,s.user.id,request.body);
+        else if(tasks&&path==='/finance/analyzer-progress'&&request.method==='POST')result=await (await import('./analyzer-agent-progress-read.ts')).readAgentProgress(db,s.user.id,request.body);
         else if(tasks&&path==='/finance/analyzer-task-cancel')result=await tasks.cancelAnalyzerTask(db,s.user.id,request.body);
         else if(['/finance/analyzer-context','/finance/analyzer-task','/finance/analyzer-task-cancel'].includes(path))throw new HttpError(503,'AI_UNAVAILABLE');
         else if(path==='/finance/ai-packages')result=await checkout!.aiPackCatalog(db,s.user.id,config.testPayments,seal);
@@ -472,7 +475,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
           }
           result={...(assistantProfileStore?{assistantProtocol:assistantWorkflowVersion,assistantProfile:await assistantProfileStore.assistantProfile(db,s.user.id,{}),modelAvailability:config.assistantProvider?.readiness,
           ...(config.assistantProvider?.environment==='staging'&&config.assistantProvider.acceptanceWorkspace?
-            await syntheticAcceptanceState(config.assistantProvider,db,s.user.id):{})}:{}),customerBudget:await customerBudget!.customerAiBudget(db,s.user.id),taskProtocol:tasks?'analyzer-task-protocol/2':undefined,...(tasks?{pendingTasks:await tasks.pendingAnalyzerTasks(db,s.user.id)}:{}),...safeTranscript};
+            await syntheticAcceptanceState(config.assistantProvider,db,s.user.id):{})}:{}),customerBudget:await customerBudget!.customerAiBudget(db,s.user.id),financialAgentEnabled:!!agentPolicy&&!!config.financialAgentEmails?.includes(s.user.email.toLowerCase()),taskProtocol:tasks?'analyzer-task-protocol/2':undefined,...(tasks?{pendingTasks:await tasks.pendingAnalyzerTasks(db,s.user.id)}:{}),...safeTranscript};
         }
         else if(diagnosticChat){
           if(stagingRuntime||candidateSurface||!config.assistantProvider)throw new HttpError(403,'STAGING_DIAGNOSTIC_CHAT_DENIED');
@@ -542,7 +545,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
         const days=params.get('days')??'7',errors=params.get('errors')??'0';
         if(!['1','7','30'].includes(days)||!['0','1'].includes(errors)||[...params.keys()].some(key=>key!=='days'&&key!=='errors'))
           throw new HttpError(400,'ANALYZER_DIAGNOSTICS_FILTER_INVALID');
-        result=(await db.query('SELECT control.analyzer_diagnostics($1,$2) AS projection',[Number(days),errors==='1'])).rows[0].projection;
+        result=(await db.query("SELECT control.analyzer_diagnostics($1,$2)||jsonb_build_object('financialAgent',control.financial_agent_summary($1)) AS projection",[Number(days),errors==='1'])).rows[0].projection;
       } else if(config.profile==='control'&&path==='/control/history'&&request.method==='POST'){
         await requireAdmin(auth,db,request);result=await adminHistory(db,request);
       } else if (path === '/control/requests' && config.profile === 'control' && request.method === 'GET') {

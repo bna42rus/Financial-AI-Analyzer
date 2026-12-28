@@ -678,6 +678,8 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
         sql('BEGIN;\n' + (source / 'packages/database/migrations/0083_named_statement_banks.sql').read_text() + '\nCOMMIT;')
     if sql("SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('finance.assistant_run') AND conname='assistant_versioned_calls_v1' AND convalidated)") != 't':
         sql('BEGIN;\n' + (source / 'packages/database/migrations/0084_financial_agent_runtime.sql').read_text() + '\nCOMMIT;')
+    if sql("SELECT to_regprocedure('control.financial_agent_summary(integer)') IS NOT NULL") != 't':
+        sql('BEGIN;\n' + (source / 'packages/database/migrations/0085_financial_agent_summary.sql').read_text() + '\nCOMMIT;')
     if not reference_schema_ready(sql):
         raise m.InstallationError('PUBLIC_REFERENCE_SCHEMA_UNVERIFIED')
     ensure_native_execution_fence(source, sql)

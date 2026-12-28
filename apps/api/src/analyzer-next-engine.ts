@@ -56,7 +56,7 @@ function checksFirstRequestStatus(question:string):boolean{
 
 /** The only HTTP engine assembly: mandatory semantic review before private read,
  * existing deterministic tools, no pilot oracle or permissive test callbacks. */
-export function executeNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>,agent?:AgentLimits){
+export function executeNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>,agent?:AgentLimits,web?:import('./analyzer-agent-web.ts').WebConfig){
  const received=performance.now();
  return runNextRequest(pool,userId,value,provider,key,authorize,async(ctx)=>{
   const {session,environment:env,calendar,journal,strong,within,readCacheBasis}=ctx;
@@ -290,7 +290,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    }).catch(async error=>{
     const policy=journal.receipt.agent;if(!policy||!(error instanceof FinancialAgentHandoff))throw error;
     const deadline=performance.now()+Math.max(0,policy.turnDeadlineMs-Math.max(0,Date.now()-calendar.now.getTime()));
-    return executeAgentTurn(ctx,error.local,error.scopedIntent,observed(provider.forNextRequest()),deadline);
+    return executeAgentTurn(ctx,error.local,error.scopedIntent,observed(provider.forNextRequest()),deadline,web);
    });
   timings.serverWallBeforeCommitMs=Math.round(performance.now()-received);
   if(journal.receipt.route)timings.routeReason=journal.receipt.route.reason;

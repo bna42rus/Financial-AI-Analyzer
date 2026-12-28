@@ -6,6 +6,7 @@ import {canonicalQuery} from '../next/financial-equality.ts';
 import {assertSameAgentBasis,type AgentBasis,type NewFact} from './facts.ts';
 import {resultSummary,type ToolAdapter} from './registry.ts';
 import {budgetViews,budgetScopedReadSchema,type BudgetReadResult,type BudgetTaskRequest} from '../budget-read.ts';
+import {metricNames} from '../../../finance-core/src/overview.ts';
 import {dateFact} from '../../../finance-core/src/model.ts';
 
 type Coverage='exact'|'partial';
@@ -19,19 +20,19 @@ type Ports={
 const refuse=(s:string):never=>{throw new TypeError(s);};
 const empty=(warning:string)=>({status:'unavailable' as const,facts:[],warnings:[warning]});
 function fact(f:ReadFact,coverage:Coverage,period?:{from:string;through:string}):NewFact{
- return {label:f.label,value:f.value,unit:f.unit,coverage,sourceKind:'ledger',dependencies:[],sourceRefs:[],...(period?{period}:{})};
+ return {outputKey:f.ref.slice('s1.'.length),label:f.label,value:f.value,unit:f.unit,coverage,sourceKind:'ledger',dependencies:[],sourceRefs:[],...(period?{period}:{})};
 }
 /** A named read scope holds server-resolved filters and versions. Neither a
  * prompt nor a tool result may supply replacement UUIDs, set another user's
  * ID, change the reporting interval, or turn a flow into available capital. */
 export class LedgerScopeBook{
- readonly #basis:AgentBasis;readonly #scopes=new Map<string,{query:Query;label:string}>();
+ readonly #basis:AgentBasis;readonly #scopes=new Map<string,{query:Query;label:string;exploratory:boolean}>();
  constructor(basis:AgentBasis){this.#basis=Object.freeze({...basis});}
- issue(b:AgentBasis,label:string,q:Query){
+ issue(b:AgentBasis,label:string,q:Query,exploratory=false){
   assertSameAgentBasis(this.#basis,b);if(this.#scopes.size>=40||!label.trim()||label.length>160)throw new TypeError('AGENT_LEDGER_SCOPE_LIMIT');
-  const id='r'+(this.#scopes.size+1);this.#scopes.set(id,{label,query:structuredClone(readCapability.parse(q))});return id;
+  const id='r'+(this.#scopes.size+1);this.#scopes.set(id,{label,exploratory,query:structuredClone(readCapability.parse(q))});return id;
  }
- handles(b:AgentBasis){assertSameAgentBasis(this.#basis,b);return [...this.#scopes.entries()].map(([id,{label}])=>({id,label}));}
+ handles(b:AgentBasis){assertSameAgentBasis(this.#basis,b);return [...this.#scopes.entries()].map(([id,{label,exploratory}])=>({id,label,exploratory}));}
  resolve(b:AgentBasis,ref:string){assertSameAgentBasis(this.#basis,b);const q=this.#scopes.get(ref);if(!q)throw new TypeError('AGENT_LEDGER_SCOPE_UNKNOWN');return structuredClone(q);}
 }
 const {overrunOnly:_legacyOverrun,...budgetArgs}=budgetScopedReadSchema.properties;
@@ -41,9 +42,11 @@ export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:P
  if(ports.ledger){
   const read=ports.ledger,scopes=book.handles(basis);
   if(scopes.length){
-   const schema={type:'object',additionalProperties:false,required:['scopeRef'],properties:{scopeRef:{type:'string',enum:scopes.map(s=>s.id)}}};
+   const schema={type:'object',additionalProperties:false,required:['scopeRef'],properties:{scopeRef:{type:'string',enum:scopes.map(s=>s.id)},metric:{type:'string',enum:readCapability.metrics},grouping:{type:'string',enum:readCapability.groupings}}};
    adapters.push({descriptor:{id:'ledger.query',version:'1',title:'Доходы и расходы',description:'Прочитать одобренную область операций по непрозрачной ссылке текущего запроса.',effect:'read',inputSchema:schema,outputSchema:resultSummary},
-    parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)refuse('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,schema);return book.resolve(x.basis,c.args.scopeRef as string);},
+    parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)refuse('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,schema);const owned=book.resolve(x.basis,c.args.scopeRef as string);if(c.args.metric!==undefined||c.args.grouping!==undefined){
+     if(!owned.exploratory||owned.query.options||owned.query.comparison!=='none')throw new TypeError('AGENT_LEDGER_SCOPE_LOCKED');
+     const query=readCapability.parse({...owned.query,metric:c.args.metric??owned.query.metric,grouping:c.args.grouping??owned.query.grouping});return {label:[metricNames[query.metric],...owned.label.split(' · ').slice(1)].join(' · '),query};}return owned;},
     async execute(raw){
      const {query,label}=raw as {query:Query;label:string};const {answer,coverage}=await read(query);
      if(answer.generation!==basis.generation||answer.revision!==basis.dataRevision)refuse('AGENT_BASIS_CHANGED');
