@@ -6680,7 +6680,7 @@ test('F: legacy unlimited staging project is not monetary authorization for an a
  }finally{await app.close();}
 });
 
-async function localNativeAgent(){
+async function localNativeAgent(targeted=false){
  const {createNativeAgentLocalHarness,syntheticStrongWorkspace}=await import('../src/analyzer-assistant-provider.ts');
  const {defaultNativeLimits}=await import('../src/analyzer-native-agent-inventory.ts');
  const {parseNativeAgentPermit,nativeAgentQuote,nativeAgentVersion,nativeHash}=await import('../../../packages/analyzer/src/agent/native-permit.ts');
@@ -6688,10 +6688,10 @@ async function localNativeAgent(){
  const ro=async<T>(fn:(c:PoolClient)=>Promise<T>)=>{const db=await pg.finance.connect();try{await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await db.query("SELECT set_config('app.user_id','first',true)");return await fn(db);}finally{await db.query('ROLLBACK');db.release();}};
  await pg.owner.query("TRUNCATE finance.workspace CASCADE");await within(async db=>{generation=(await financeView(db,'first')).generation;});
  await request('/finance/assistant-profile',{timezone:'Europe/Moscow'});
- const base=provider(),stable={releaseSha:'a'.repeat(40),sourceSha256:'b'.repeat(64),manifestSha256:'c'.repeat(64)},permits=new Map<string,any>();
+ const base=provider(),stable={releaseSha:'a'.repeat(40),sourceSha256:'b'.repeat(64),manifestSha256:targeted?'5c61b470cdce4f265d860953cda768397e40637720c586fe97c32cbcf131976e':'c'.repeat(64)},permits=new Map<string,any>();
  let now=new Date(),stop=false,webHash:string|null=null;
  const port={...stable,now:()=>now,freeWeb:async()=>({digest:webHash??'',config:{searchEndpoint:'https://search.provider.org/search',officialHosts:['cbr.ru']}}),read:async(id:string)=>{const a=permits.get(id);return a&&!stop?{permit:a,binding:nativeHash(JSON.stringify(a))}:undefined;},synthetic:async(db:PoolClient,u:string,a:{dataset:string})=>a.dataset==='empty_workspace'&&await syntheticStrongWorkspace(db,u)};
- const harness=createNativeAgentLocalHarness(base,port);const app=await createServer({...config,assistantProvider:harness});
+ const harness=createNativeAgentLocalHarness(base,port,targeted?port:undefined);const app=await createServer({...config,assistantProvider:harness});
  const send=async(b:Awaited<ReturnType<typeof body>>,run:string)=>await app.fastify.inject({method:'POST',url:'/finance/analyzer-task',payload:b,headers:{origin:config.origin,cookie,'content-type':'application/json','x-cashneuro-acceptance-run':run}});
  const near=new Date(now.getTime()-2000).toISOString(),far=new Date(now.getTime()+3600000).toISOString();
  const make=async(b:Awaited<ReturnType<typeof body>>,slots=8,shared?:{campaignId:string;cap:string})=>{
@@ -6877,6 +6877,28 @@ for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledg
     if(sc.id==='payment-split')assert.match(y.answer.text,/основного долга/);
    }
    const settled=calls;const replay=await run(b,app);assert.equal(replay.statusCode,200);assert.equal(replay.json().answer.text,y.answer.text);assert.equal(calls,settled);
+   console.log('AGENT_TARGETED_ROW '+JSON.stringify([ds,sc.id,idx+1,createHash('sha256').update(v.text).digest('hex')]));
   }
  }}finally{await app.close();}
+});
+
+test('N: targeted diagnostic is loopback-only, distinct from formal authority and evidence, budgeted and idempotent',async()=>{
+ const {readFileSync}=await import('node:fs'),{nativeHash,targetedVersion,parseTargetedPermit,parseNativeAgentPermit}=await import('../../../packages/analyzer/src/agent/native-permit.ts');
+ const {checkTargetedProof,targetGate}=await import('../src/analyzer-targeted-proof.ts'),{reconcileAgentJob}=await import('../src/analyzer-native-agent-reconcile.ts');
+ const raw=readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url)),sets=JSON.parse(raw.toString()).datasets;
+ const x=await localNativeAgent(true);try{
+  const b={...await body(),text:sets.empty_workspace[2].turns[0].text},formal=await x.make(b,3);
+  const rows=['empty_workspace','standard_ledger','goal_history','credit_ledger'].flatMap(d=>sets[d].flatMap((c:any)=>c.turns.map((t:any,i:number)=>[d,c.id,i+1,nativeHash(t.text)])));
+  const proof={version:targetGate,completedAt:new Date().toISOString(),formalAcceptance:false,paidProviderCalls:0,method:'isolated-loopback-pg18-synthetic',releaseSha:formal.releaseSha,sourceSha256:formal.sourceSha256,manifestSha256:nativeHash(raw),rows,tests:5,testLogSha256:'d'.repeat(64)};
+  const bytes=Buffer.from(JSON.stringify(proof)),{offlineSha256:_,...rest}=formal,diag=parseTargetedPermit({...rest,version:targetedVersion,targetedSha256:nativeHash(bytes)});checkTargetedProof(bytes,raw,diag,Date.now());
+  for(const patch of [{rows:rows.slice(1)},{formalAcceptance:true},{releaseSha:'9'.repeat(40)},{paidProviderCalls:1},{tests:2220},{completedAt:'2000-01-01T00:00:00.000Z'}]){
+   const v=Buffer.from(JSON.stringify({...proof,...patch}));assert.throws(()=>checkTargetedProof(v,raw,{...diag,targetedSha256:nativeHash(v)},Date.now()));}
+  assert.throws(()=>parseNativeAgentPermit(diag));assert.throws(()=>parseTargetedPermit(formal));assert.throws(()=>parseTargetedPermit({...diag,campaignCapRub:'101'}));
+  const call=async(body=b,headers:Record<string,string>={},addr='127.0.0.1',url='/finance/analyzer-targeted-smoke')=>x.app.fastify.inject({method:'POST',url,remoteAddress:addr,payload:body,headers:{origin:config.origin,cookie,host:'127.0.0.1:3000','content-type':'application/json','x-cashneuro-agent-targeted-run':diag.runId,...headers}});
+  assert.equal((await call()).statusCode,403);x.permits.set(diag.runId,formal);assert.equal((await call()).statusCode,403);x.permits.set(diag.runId,diag);
+  for(const denied of [()=>call(b,{'x-forwarded-for':'127.0.0.1'}),()=>call(b,{},'192.0.2.1'),()=>call(b,{},'127.0.0.1','/finance/analyzer-task'),()=>call({...b,text:'Что-то другое'}),()=>x.send(b,diag.runId)])assert.equal((await denied()).statusCode,403);
+  assert.equal(calls,0);agentResponder=()=>agentFinish('Сначала проверьте доступность денег.');
+  const res=await call();assert.equal(res.statusCode,200,res.body);assert.equal(calls,1);const report=await x.ro(db=>reconcileAgentJob(db,diag));assert.equal(report.modelCalls,1);assert.equal(report.heldAtoms,'0');assert.equal(report.projectSpentAtoms,report.spentAtoms);
+  assert.equal((await call()).statusCode,200);assert.equal(calls,1);x.setPause(true);assert.equal((await call()).statusCode,403);assert.equal(calls,1);
+ }finally{await x.app.close();}
 });

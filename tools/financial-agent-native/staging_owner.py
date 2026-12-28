@@ -275,15 +275,21 @@ class Native:
                 try:self.bridge.bridge_http({'op':'http','method':'POST','path':'/auth/sign-out','body':{}},'00000000-0000-4000-8000-000000000001',set(),self.accounts[ds],jar,lambda _:None)
                 except Exception:pass
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('mode',choices=['preflight','prepare-fixtures','fix-empty-zone','run','status','cancel']);parser.add_argument('sha');parser.add_argument('--package',choices=['smoke-v1','advice-v1'],default='smoke-v1');parser.add_argument('--trial',default='first');parser.add_argument('--max-rub',required=True);parser.add_argument('--slots',type=int,default=3);parser.add_argument('--dataset',choices=['all',*ALLOWED],default='all');parser.add_argument('--confirm');parser.add_argument('--renew-existing-test-seals',action='store_true');parser.add_argument('--reviewed-free-public-search',action='store_true')
+    parser=argparse.ArgumentParser();parser.add_argument('mode',choices=['preflight','prepare-fixtures','fix-empty-zone','run','status','cancel','targeted-prepare','targeted-run','targeted-status','targeted-cancel']);parser.add_argument('sha');parser.add_argument('--package',choices=['smoke-v1','advice-v1'],default='smoke-v1');parser.add_argument('--trial',default='first');parser.add_argument('--max-rub',required=True);parser.add_argument('--slots',type=int,default=3);parser.add_argument('--dataset',choices=['all',*ALLOWED],default='all');parser.add_argument('--confirm');parser.add_argument('--renew-existing-test-seals',action='store_true');parser.add_argument('--reviewed-free-public-search',action='store_true')
     a=parser.parse_args();need(re.fullmatch('[a-f0-9]{40}',a.sha) and re.fullmatch('[a-z][a-z0-9-]{0,40}',a.trial) and 1<=a.slots<=8,'AGENT_ARGUMENT_INVALID');core.atoms(a.max_rub)
+    isTarget=a.mode.startswith('targeted-')
+    if isTarget:
+        need(not installed and not hotfix and q==RELEASES/a.sha/'tools/financial-agent-native/staging_owner.py' and a.package=='smoke-v1' and a.trial.startswith('diag-') and 1<=a.slots<=3 and core.atoms(a.max_rub)<=100*core.ATOM and a.dataset=='all' and not a.reviewed_free_public_search,'AGENT_TARGETED_SCOPE_DENIED')
+        a.mode={'targeted-prepare':'prepare-fixtures','targeted-run':'run','targeted-status':'status','targeted-cancel':'cancel'}[a.mode]
+        if a.mode!='status':need(a.confirm=='targeted-smoke-v1','AGENT_EXPLICIT_TARGETED_OWNER_REQUIRED')
+    else:need(not a.trial.startswith('diag-'),'AGENT_DIAGNOSTIC_TRIAL_SEPARATE')
     if hotfix:need(a.sha==HOTFIX_TARGET and a.mode in ('preflight','prepare-fixtures') and not a.reviewed_free_public_search,'AGENT_HOTFIX_READ_OR_FIXTURES_ONLY')
     if installed:
         need(a.sha==HOTFIX_TARGET,'AGENT_INSTALLED_RELEASE_CHANGED')
         lane=q.parent.parent.name
         need(lane=='maintenance' and a.mode in ('fix-empty-zone','preflight','prepare-fixtures') or lane=='campaign' and a.mode in ('run','status','cancel'),'AGENT_OPERATOR_LANE_DENIED')
     if a.mode=='fix-empty-zone':need(installed and a.dataset=='empty_workspace' and a.confirm=='fix-empty-zone' and not a.renew_existing_test_seals and not a.reviewed_free_public_search,'AGENT_REGISTERED_EMPTY_OWNER_REQUIRED')
-    if a.mode in ('run','cancel','prepare-fixtures'):need(a.confirm==a.package,'AGENT_EXPLICIT_COMMAND_CONFIRM_REQUIRED')
+    if not isTarget and a.mode in ('run','cancel','prepare-fixtures'):need(a.confirm==a.package,'AGENT_EXPLICIT_COMMAND_CONFIRM_REQUIRED')
     if a.mode=='cancel':
         need(os.geteuid()==0 and (Path(__file__).resolve()==RELEASES/a.sha/'tools/financial-agent-native/staging_owner.py' or installed and a.sha==HOTFIX_TARGET),'AGENT_TRUSTED_OPERATOR_REQUIRED')
         f=STATE/a.sha/a.package/a.trial/'campaign.json';st=json.loads(read(f));need((st['sha'],st['trial'],st['package'])==(a.sha,a.trial,a.package),'AGENT_CAMPAIGN_CHANGED')
@@ -291,7 +297,11 @@ def main():
         for j in st['jobs']:
             need(str(uuid.UUID(j['run']))==j['run'],'AGENT_FROZEN_CAMPAIGN_CHANGED');write(PERMITS/('paused-'+j['run']),1,True,True)
         show({'status':'CANCELLED_NO_NEW_DISPATCH','inFlightMustReconcile':True,'paidCallsAdded':0});return
-    io=Native(a);datasets=ALLOWED if a.dataset=='all' else [a.dataset]
+    if isTarget:
+        module=load(RELEASES/a.sha/'tools/financial-agent-native/targeted_owner.py')
+        io=module.adapter(sys.modules[__name__],a);show({'classification':'DIAGNOSTIC_ONLY','formalAcceptance':False,'mode':a.mode})
+    else:io=Native(a)
+    datasets=ALLOWED if a.dataset=='all' else [a.dataset]
     try:
         if a.mode=='fix-empty-zone':
             if not io.fix_empty_zone():sys.exit(2)
@@ -327,9 +337,11 @@ def main():
                 try:
                     v=io.inventory(ds);good &= bool(v['capFits']);show({'dataset':ds,'state':'ready' if v['capFits'] else 'limit_below_largest_scenario',**v})
                 except Exception as e:show({'dataset':ds,'state':'blocked',**diagnostic(e)});good=False
-            good=bool(good and len(set(io.owners.values()))==4);show({'sha':a.sha,'package':a.package,'groups':io.meta['rows'],'offlineVerified':bool(evidence),'allDatasetsReady':good,'publicResearch':'reviewed_free_source_no_fetch' if io.webDigest else 'disabled','paidCalls':0,'changedData':False})
+            good=bool(good and len(set(io.owners.values()))==4);show({'sha':a.sha,'package':a.package,'groups':io.meta['rows'],'offlineVerified':bool(evidence) and not isTarget,'allDatasetsReady':good,'publicResearch':'reviewed_free_source_no_fetch' if io.webDigest else 'disabled','paidCalls':0,'changedData':False})
+            if isTarget:show({'targetedVerified':bool(evidence),'allDatasetsReady':good,'fullOfflineNotRequested':True,'formalAcceptance':False,'paidCalls':0})
             if not good or not evidence:sys.exit(2)
             return
+        if isTarget:need(evidence,'AGENT_TARGETED_PROOF_REQUIRED')
         need(evidence,'AGENT_EXACT_OFFLINE_GATE_REQUIRED');io.acquire()
         if io.cancelled():raise ValueError('AGENT_CAMPAIGN_CANCELLED')
         marker=STATE/'active-trial.json'

@@ -1,0 +1,61 @@
+"""Separate diagnostic root action. No normal/legacy permit is constructed
+or published. Targeted state may not be opened as an ordinary trial."""
+import datetime as dt,fcntl,hashlib,http.client,json,os,re
+from pathlib import Path
+TARGET='cashneuro-agent-targeted-diagnostic/1'
+def adapter(m,a):
+ m.need(m.q==m.RELEASES/a.sha/'tools/financial-agent-native/staging_owner.py' and not m.hotfix and not m.installed,'TARGET_CURRENT_RELEASE_REQUIRED')
+ gate=m.load(m.q.with_name('target_gate.py'))
+ class Target(m.Native):
+    def node(self,mode,obj):
+        return super().node({'draft':'targeted-draft','report':'targeted-report'}.get(mode,mode),obj)
+    def check_proof(self,h):
+        m.need(type(h)is str and re.fullmatch('[a-f0-9]{64}',h),'AGENT_TARGETED_PROOF_REQUIRED')
+        raw=m.read(m.PERMITS/('agent-targeted-proof-'+h+'.json'),16384);p=json.loads(raw)
+        m.need(m.sha(raw)==h and p['version']==gate.VERSION and p['releaseSha']==self.a.sha and p['sourceSha256']==self.source and p['manifestSha256']==self.meta['manifestSha256'] and p['tests']==5 and p['paidProviderCalls']==0 and p['formalAcceptance'] is False and p['method']=='isolated-loopback-pg18-synthetic' and re.fullmatch('[a-f0-9]{64}',p['testLogSha256']),'AGENT_TARGETED_PROOF_INVALID')
+        age=dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(p['completedAt']);m.need(dt.timedelta()<=age<dt.timedelta(days=1),'AGENT_TARGETED_PROOF_EXPIRED')
+        log=m.read(m.STATE/a.sha/('targeted-log-'+p['testLogSha256']+'.json'));tap=json.loads(log)['tap'].encode()
+        m.need(m.sha(tap)==p['testLogSha256'] and gate.verify(tap,self.cases)==p['rows'],'AGENT_TARGETED_TRANSCRIPT_INVALID')
+        return h
+    def evidence(self,preferred=None):
+        self.active();directory=m.private(m.private(m.STATE)/a.sha);marker=directory/'targeted-proof-index.json'
+        fd=os.open(directory/'targeted-proof.lock',os.O_CREAT|os.O_NOFOLLOW|os.O_RDWR,0o600)
+        try:
+            try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:raise ValueError('TARGET_TESTS_ALREADY_RUNNING')
+            if preferred:return self.check_proof(preferred)
+            if marker.exists():
+                h=json.loads(m.read(marker))['proof']
+                try:return self.check_proof(h)
+                except ValueError as e:
+                    if str(e)!='AGENT_TARGETED_PROOF_EXPIRED' or a.mode!='prepare-fixtures':raise
+            m.need(a.mode=='prepare-fixtures','AGENT_TARGETED_PROOF_REQUIRED')
+            m.show({'phase':'RUNNING_ISOLATED_TARGETED_TESTS','registeredTurns':14,'paidCalls':0,'formalAcceptance':False})
+            tap,p=gate.isolated(self);self.active()
+            m.write(directory/('targeted-log-'+p['testLogSha256']+'.json'),{'tap':tap.decode()},True)
+            raw=(json.dumps(p,ensure_ascii=False,sort_keys=True,separators=(',',':'))+'\n').encode();h=m.sha(raw)
+            m.write(m.PERMITS/('agent-targeted-proof-'+h+'.json'),p,True,True)
+            self.check_proof(h);m.write(marker,{'proof':h});return h
+        finally:os.close(fd)
+    def publish(self,j):
+        self.active();m.need(not self.cancelled(),'AGENT_PAUSED');self.check_proof(self.state['evidence'])
+        p=j['permit'];ds=j['ds'];owner=self.owners.get(ds) or self.resolve(ds)
+        picks=[next(s for s in self.cases[ds] if s['id']==name) for name in j['cases']]
+        m.core.validate_root_plan(p,j,self.state,self.price,self.unit,picks,self.state['fixtures'][ds],owner,dt.datetime.now(dt.timezone.utc),targeted=True)
+        m.need(p['version']==TARGET and all(not os.path.lexists(m.PERMITS/(s+j['run']+e)) for s,e in [('authorization-','.json'),('agent-authorization-','.json'),('paused-','')]),'AGENT_DIAGNOSTIC_GRANT_COLLISION')
+        m.write(m.PERMITS/('agent-targeted-authorization-'+j['run']+'.json'),p,True,True)
+    def http(self,j,path,body=None):
+        if path!='/finance/analyzer-task':return super().http(j,path,body)
+        m.need(self.a.mode=='run' and self.a.confirm=='targeted-smoke-v1' and j['state']=='approved' and self.state['jobs'] and j in self.state['jobs'] and body['id'] in j['turns'] and j['turns'][body['id']]=={'status':'send_requested'} and j['permit']['version']==TARGET,'AGENT_TARGETED_REQUEST_NOT_AUTHORIZED')
+        ds=j['ds'];self.resolve(ds);acc=self.accounts[ds];jar=self.cookies.setdefault(ds,{})
+        if not jar:
+            def req(path,method):return self.bridge.bridge_http({'op':'http','method':method,'path':path},j['run'],set(),acc,jar,lambda _:m.need(False,'AGENT_SYNTHETIC_LOGIN_ONLY'))
+            m.need(req('/auth/sign-in/email','POST')['status']==200 and json.loads(req('/session','GET')['body']).get('email','').lower()==acc['email'].lower(),'AGENT_SYNTHETIC_SESSION_CHANGED')
+        # Fixed direct connection; no configurable host/path/forwarded headers,
+        # no automatic redirect or send retry; journal already fsynced by core.
+        conn=http.client.HTTPConnection('127.0.0.1',3000,timeout=180)
+        try:
+            conn.request('POST','/finance/analyzer-targeted-smoke',body=json.dumps(body).encode(),headers={'Content-Type':'application/json','Origin':'https://test.cashneuro.ru','Cookie':'; '.join(jar.values()),'X-CashNeuro-Agent-Targeted-Run':j['run']})
+            r=conn.getresponse();b=r.read(1000001);m.need(len(b)<=1000000 and r.status==200,'AGENT_TARGETED_HTTP_NOT_CONFIRMED_NO_RESEND');return json.loads(b)
+        finally:conn.close()
+ return Target(a)

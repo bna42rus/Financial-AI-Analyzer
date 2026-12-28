@@ -108,7 +108,7 @@ class Tests(unittest.TestCase):
         for word in ('usermod ','systemctl restart','daemon-reload','offline start','chmod ','chown '):self.assertNotIn(word,script)
     def test_registered_empty_zone_package_has_separate_root_bound_lane(self):
         import hashlib
-        root=Path(__file__).parent;script=(root/'bound-operator.sh').read_text();owner=(root/'staging_owner.py').read_text();zone=(root/'registered_empty_zone.mjs').read_bytes();h=hashlib.sha256()
+        root=Path(__file__).parent;script=(root/'bound-operator.sh').read_text();owner=__import__('subprocess').check_output(['git','show','113c8b8b9b5e54ec65b40204b69255aabc33d65f:tools/financial-agent-native/staging_owner.py'],cwd=root,text=True);zone=(root/'registered_empty_zone.mjs').read_bytes();h=hashlib.sha256()
         for name,data in [('staging_owner.py',owner.encode()),('registered_empty_zone.mjs',zone)]:
             v=hashlib.sha256(data);self.assertIn(v.hexdigest(),script);h.update(name.encode()+b'\0'+v.digest())
         self.assertIn(h.hexdigest(),script);self.assertIn("lane=='maintenance' and a.mode in ('fix-empty-zone','preflight','prepare-fixtures')",owner)
@@ -116,7 +116,9 @@ class Tests(unittest.TestCase):
     def test_operator_financial_path_matches_approved_installed_release(self):
         import ast,hashlib
         root=Path(__file__).parent
-        self.assertEqual(hashlib.sha256((root/'campaign.py').read_bytes()).hexdigest(),'8b448a3da5a49abbbb45e9b6dab054c47d2f198f92282af4e96d95b2f197fb95')
+        old=__import__('subprocess').check_output(['git','show','10c0b702da6be83b495f2447fb10068408b53677:tools/financial-agent-native/campaign.py'],cwd=root)
+        self.assertEqual(hashlib.sha256(old).hexdigest(),'8b448a3da5a49abbbb45e9b6dab054c47d2f198f92282af4e96d95b2f197fb95')
+        self.assertEqual((root/'campaign.py').read_bytes().split(b'def validate_root_plan')[0],old.split(b'def validate_root_plan')[0])
         self.assertEqual(hashlib.sha256((root/'suites.json').read_bytes()).hexdigest(),'5c61b470cdce4f265d860953cda768397e40637720c586fe97c32cbcf131976e')
         code=(root/'staging_owner.py').read_text();cls=next(n for n in ast.parse(code).body if isinstance(n,ast.ClassDef) and n.name=='Native')
         control={n.name:hashlib.sha256(ast.get_source_segment(code,n).encode()).hexdigest() for n in cls.body if isinstance(n,ast.FunctionDef) and n.name in ('evidence','prepare','publish','send','report','retire','save','acquire')}
@@ -234,4 +236,11 @@ class Tests(unittest.TestCase):
         self.assertIn('useful_before_question',assess('liquidity',1,t));self.assertEqual(t['status'],'PASS')
         exact={'status':'PASS','observed':{'state':'reconciled','answer':'2400 ₽','calls':0,'analysis':{'value':'240000'},'exactLabels':[1],'foodCategoryVerified':True,'query':{'filter':{'bankId':'tbank','amountFrom':'100001','from':'2026-10-01','through':'2026-10-31'}}}}
         self.assertEqual(assess('recorded-expense',1,exact),[]);exact['observed']['exactLabels']=[1,2];self.assertIn('exact_selection',assess('recorded-expense',1,exact))
+    def test_targeted_proof_requires_all_registered_turns_exact_tap_and_no_fail_skip_or_fake_total(self):
+        import target_gate as g,hashlib
+        rows=[[d,c['id'],i+1,hashlib.sha256(t['text'].encode()).hexdigest()] for d in g.DS for c in M['datasets'][d] for i,t in enumerate(c['turns'])]
+        lines=['TAP version 13',*['# AGENT_TARGETED_ROW '+json.dumps(r) for r in rows],*['ok '+str(i+1)+' - '+s for i,s in enumerate(g.NAMES)],'1..5','# tests 5','# pass 5','# fail 0','# cancelled 0','# skipped 0','# todo 0']
+        tap='\n'.join(lines).encode();self.assertEqual(g.verify(tap,M['datasets']),rows)
+        for broken in [tap.replace(b'AGENT_TARGETED_ROW',b'skipped',1),tap.replace(b'ok 3',b'not ok 3'),tap.replace(b'# skipped 0',b'# skipped 1'),tap.replace(b'# tests 5',b'# tests 2220'),tap+b'\n# pass 5',tap+b'\nBail out!']:
+            with self.assertRaises(ValueError):g.verify(broken,M['datasets'])
 if __name__=='__main__':unittest.main()

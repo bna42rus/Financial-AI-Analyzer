@@ -30,6 +30,7 @@ export type AssistantProvider = { readonly pool: Pool; readonly environment: 'te
  /** Only for acceptance diagnostics. undefined = no own seal; null = failed verification. */
  acceptanceWorkspace?(db:PoolClient,userId:string):Promise<AcceptanceWorkspace|null|undefined>;
  forDiagnosticRequest?(db:PoolClient,userId:string,run:string,body:unknown):Promise<AssistantProvider>;
+ forTargetedRequest?(db:PoolClient,userId:string,run:string,body:unknown):Promise<AssistantProvider>;
  forAcceptanceRequest?(db:PoolClient,userId:string,run:string,body:unknown):Promise<AssistantProvider>; };
 const providers = new WeakSet<object>();
 /** Public facts of the original credential-backed Staging provider. Acceptance
@@ -53,9 +54,9 @@ export class AssistantModelAdmissionError extends AssistantError {
 // staging provider. No request-body flag selects a harness in production.
 const nativeLocal=new WeakSet<AssistantProvider>();
 export const isNativeAgentLocalHarness=(p:AssistantProvider|undefined)=>!!p&&p.environment==='test'&&nativeLocal.has(p);
-export function createNativeAgentLocalHarness(parent:AssistantProvider,a:import('./analyzer-native-agent-grant.ts').NativeAgentAuthority){
+export function createNativeAgentLocalHarness(parent:AssistantProvider,a:import('./analyzer-native-agent-grant.ts').NativeAgentAuthority,diag?:import('./analyzer-native-agent-grant.ts').NativeAgentAuthority){
  if(parent.environment!=='test'||!providers.has(parent))throw Error('AGENT_TEST_PROVIDER_REQUIRED');
- const out:AssistantProvider=Object.freeze({...parent,async forAcceptanceRequest(db:PoolClient,u:string,id:string,b:unknown){const {bindNativeAgent}=await import('./analyzer-native-agent-grant.ts');const child=await bindNativeAgent(parent,db,u,id,b,a);providers.add(child);return child;}});
+ const out:AssistantProvider=Object.freeze({...parent,...(diag?{async forTargetedRequest(db:PoolClient,u:string,id:string,b:unknown){const {bindNativeAgent}=await import('./analyzer-native-agent-grant.ts');const child=await bindNativeAgent(parent,db,u,id,b,diag,true);providers.add(child);return child;}}:{}),async forAcceptanceRequest(db:PoolClient,u:string,id:string,b:unknown){const {bindNativeAgent}=await import('./analyzer-native-agent-grant.ts');const child=await bindNativeAgent(parent,db,u,id,b,a);providers.add(child);return child;}});
  providers.add(out);nativeLocal.add(out);return out;
 }
 export async function syntheticAcceptanceState(provider:AssistantProvider,db:PoolClient,userId:string){
@@ -216,7 +217,7 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
       const single:AssistantProvider=Object.freeze({
        ...provider,policy,diagnosticCustomerAnchor:ordinaryStart,weakRecovery:false,readiness:Object.freeze({...readiness,strong:'disabled' as const}),
        binding:{provider:provider.binding,diagnostic:first.hash,project:policy.projectId},
-       forAcceptanceRequest:undefined,forDiagnosticRequest:undefined,strongForNextRequest:()=>undefined,
+       forAcceptanceRequest:undefined,forDiagnosticRequest:undefined,forTargetedRequest:undefined,strongForNextRequest:()=>undefined,
        async prepareDispatch(connection:PoolClient,quoted:CostPolicy,parallel=false){
         if(!isDeepStrictEqual(quoted,policy)||!parallel)return deny();
         await verify(connection);
@@ -235,9 +236,17 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
         await provider.authorizeDispatch(connection,policy,parallel);
        },
       });providers.add(single);return single;
+    },async forTargetedRequest(db:PoolClient,userId:string,run:string,body:unknown){
+      const n=await import('./analyzer-native-agent-grant.ts');
+      if(!settings.monthly||readiness.weak!=='ready'||await n.readNativeAgentPermit(run)||await readStagingAcceptancePermit(run))throw new AssistantError('STAGING_DIAGNOSTIC_DENIED');
+      const id=await n.releaseAgentIdentity(),child=await n.bindNativeAgent(provider,db,userId,run,body,{...id,sourceSha256,now,read:n.readTargetedPermit,synthetic:async(conn,owner,p)=>{
+        const enrolled=await provider.acceptanceWorkspace?.(conn,owner);
+        return p.dataset==='empty_workspace'?enrolled===undefined&&await (await import('./analyzer-native-agent-inventory.ts')).nativeEmptyFixture(conn,owner):!!enrolled&&enrolled.dataSet===p.dataset&&enrolled.sealSha256===p.sealSha256;
+      }},true);providers.add(child);return child;
     },async forAcceptanceRequest(db:PoolClient,userId:string,run:string,body:unknown){
       const approval=await readStagingAcceptancePermit(run);
       const n=await import('./analyzer-native-agent-grant.ts'),native=await n.readNativeAgentPermit(run);
+      if(await n.readTargetedPermit(run))throw new AssistantError('STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');
       if(native){
        if(approval||!settings.monthly||readiness.weak!=='ready')throw new AssistantError('STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');
        const id=await n.releaseAgentIdentity();
@@ -270,7 +279,7 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
        ...provider,policy,weakRecovery:mode==='weak_only',
        readiness:mode==='weak_only'?Object.freeze({...readiness,strong:'disabled' as const}):readiness,
        binding:{provider:provider.binding,acceptance:approval.binding,project:policy.projectId,modelMode:mode},
-       forAcceptanceRequest:undefined,forDiagnosticRequest:undefined,
+       forAcceptanceRequest:undefined,forDiagnosticRequest:undefined,forTargetedRequest:undefined,
        strongForNextRequest(){
         if(mode==='weak_only')return undefined;
         return strong?{model:()=>strong.model,policy:costPolicy({...policy,price:strong.profile.price})}:undefined;

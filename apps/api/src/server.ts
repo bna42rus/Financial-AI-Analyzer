@@ -172,6 +172,10 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
     }
     if (request.method === 'POST' && (origin !== config.origin || request.headers['content-type']?.split(';')[0] !== 'application/json')) return reply.code(403).send({ code: 'ORIGIN_DENIED' });
     const rawPath=request.url.split('?')[0]!.replace(/^\/access\/profile\//,'/account/');
+    const targeted=rawPath==='/finance/analyzer-targeted-smoke',targetRun=request.headers['x-cashneuro-agent-targeted-run'];
+    if(targeted?(request.method!=='POST'||config.profile!=='finance'||(config.environment!=='staging'||!config.analyzerNextAll)&&!(config.environment==='test'&&(await import('./analyzer-assistant-provider.ts')).isNativeAgentLocalHarness(config.assistantProvider))||!config.assistantProvider?.forTargetedRequest||
+      typeof targetRun!=='string'||request.headers.host!=='127.0.0.1:3000'||!['127.0.0.1','::ffff:127.0.0.1'].includes(request.raw.socket.remoteAddress??'')||
+      ['forwarded','via','x-forwarded-for','x-forwarded-host','x-forwarded-proto','x-real-ip','x-cashneuro-acceptance-run','x-cashneuro-diagnostic-run','x-cashneuro-diagnostic-chat'].some(k=>request.headers[k]!==undefined)):targetRun!==undefined)return reply.code(403).send({code:'STAGING_TARGETED_DIAGNOSTIC_DENIED'});
     const diagnostic=rawPath==='/finance/analyzer-diagnostic',diagnosticChat=rawPath==='/finance/analyzer-diagnostic-chat';
     // Dedicated path: a previous deployment that ignores an unknown header
     // returns 404; it can never dispatch the unsafeguarded ordinary request.
@@ -179,7 +183,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
        ['forwarded','x-forwarded-for','x-forwarded-host','x-forwarded-proto','x-real-ip'].some(k=>request.headers[k]!==undefined)||config.profile!=='finance'||config.environment!=='staging'||config.analyzerNextAll!==true||!config.assistantProvider?.forDiagnosticRequest||typeof request.headers['x-cashneuro-diagnostic-chat']!=='string'||request.headers['x-cashneuro-acceptance-run']!==undefined)||!diagnosticChat&&request.headers['x-cashneuro-diagnostic-chat']!==undefined||diagnostic&&(config.environment!=='staging'||!config.assistantProvider?.forDiagnosticRequest||
        typeof request.headers['x-cashneuro-diagnostic-run']!=='string')||
        !diagnostic&&request.headers['x-cashneuro-diagnostic-run']!==undefined)return reply.code(403).send({code:'STAGING_DIAGNOSTIC_DENIED'});
-    const path=diagnostic?'/finance/analyzer-task':diagnosticChat?'/finance/analyzer-chat':rawPath;
+    const path=(diagnostic||targeted)?'/finance/analyzer-task':diagnosticChat?'/finance/analyzer-chat':rawPath;
     if (path === '/health' && request.method === 'GET') return { status: 'ok', profile: config.profile, ...(config.assistantProvider?{assistant:assistantWorkflowVersion,models:config.assistantProvider.readiness}:{}),...(config.analyzerNextAll?{analyzerNext:'all-staging'}:{}) };
     let db: PoolClient | undefined;
     try {
@@ -413,6 +417,10 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
           const acceptanceRun=request.headers['x-cashneuro-acceptance-run'];
           let selectedProvider=config.assistantProvider;
           const diagnosticRun=request.headers['x-cashneuro-diagnostic-run'];
+          if(targeted){
+            if(!nextSelected||stagingRuntime||recognitionEngine||!selectedProvider?.forTargetedRequest||typeof targetRun!=='string')throw new HttpError(403,'STAGING_TARGETED_DIAGNOSTIC_DENIED');
+            try{selectedProvider=await selectedProvider.forTargetedRequest(db,s.user.id,targetRun,request.body);}catch{throw new HttpError(403,'STAGING_TARGETED_DIAGNOSTIC_DENIED');}
+          }
           if(diagnosticRun!==undefined){
             if(acceptanceRun!==undefined||stagingRuntime||recognitionEngine||config.environment!=='staging'||!nextSelected||
               typeof diagnosticRun!=='string'||!selectedProvider?.forDiagnosticRequest)throw new HttpError(403,'STAGING_DIAGNOSTIC_DENIED');
@@ -445,7 +453,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
             ?await recognitionEngine.executeRecognitionHttpRequest(config.pool,s.user.id,request.body,selectedProvider!,config.wrappingKey,authorize,recognitionTestRuntime!)
             :nextSelected
             ?await nextEngine!.executeNextRequest(config.pool,s.user.id,request.body,selectedProvider!,config.wrappingKey,authorize,
-              (await import('./analyzer-native-agent-grant.ts')).nativeAgentGrant(selectedProvider)??(selectedProvider===config.assistantProvider&&config.financialAgentEmails?.includes(s.user.email.toLowerCase())?agentPolicy:undefined),acceptanceRun===undefined?agentWeb:(await import('./analyzer-native-agent-grant.ts')).nativeWebFor(selectedProvider))
+              (await import('./analyzer-native-agent-grant.ts')).nativeAgentGrant(selectedProvider)??(selectedProvider===config.assistantProvider&&config.financialAgentEmails?.includes(s.user.email.toLowerCase())?agentPolicy:undefined),acceptanceRun===undefined&&!targeted?agentWeb:(await import('./analyzer-native-agent-grant.ts')).nativeWebFor(selectedProvider))
             :assistant
             ?await assistant.executeAssistant(config.pool,s.user.id,request.body,config.assistantProvider!,authorize)
             :await tasks.executeAnalyzerTask(config.pool,s.user.id,request.body,config.taskProvider!,authorize);

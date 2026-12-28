@@ -8,11 +8,11 @@ import {acceptanceSealDirectory} from './analyzer-acceptance-seal.ts';
 import {parseWebConfig,type WebConfig} from './analyzer-agent-web.ts';
 import {nativeParentScope,nativeBudgetCohort,nativeProjectPrefix,assertNativeParentHeadroom} from './analyzer-native-agent-budget.ts';
 import {costPolicy} from './analyzer-cost.ts';
-import {parseNativeAgentPermit,assertNativeAgentRequest,nativeRequestPolicy,nativeHash,denyNative,type NativeAgentPermit} from '../../../packages/analyzer/src/agent/native-permit.ts';
+import {parseNativeAgentPermit,assertNativeAgentRequest,nativeRequestPolicy,nativeHash,denyNative,targetedVersion,parseTargetedPermit,type AgentSpendScope} from '../../../packages/analyzer/src/agent/native-permit.ts';
 import type {AgentLimits} from '../../../packages/analyzer/src/agent/limits.ts';
-export type NativeGrant={permit:NativeAgentPermit;binding:string};
+export type NativeGrant={permit:AgentSpendScope;binding:string};
 export type NativeAgentAuthority={releaseSha:string;sourceSha256:string;manifestSha256:string;now:()=>Date;read:(id:string)=>Promise<NativeGrant|undefined>;
- freeWeb?:()=>Promise<{digest:string;config:WebConfig}>;synthetic:(db:PoolClient,user:string,a:NativeAgentPermit)=>Promise<boolean>};
+ freeWeb?:()=>Promise<{digest:string;config:WebConfig}>;synthetic:(db:PoolClient,user:string,a:AgentSpendScope)=>Promise<boolean>};
 const granted=new WeakMap<AssistantProvider,Readonly<AgentLimits>>();
 export const nativeAgentGrant=(p:AssistantProvider|undefined)=>p&&granted.get(p);
 const research=new WeakMap<AssistantProvider,WebConfig>(),checked=new WeakMap<AssistantProvider,(db:PoolClient)=>Promise<void>>();
@@ -27,27 +27,29 @@ export async function readNativeFreeWeb(){
   return {digest:nativeHash(raw),config:parseWebConfig(v.config)};
  }finally{await fd.close();}
 }
-export async function readNativeAgentPermit(run:string):Promise<NativeGrant|undefined>{
+async function readScopedFile(run:string,diagnostic:boolean):Promise<NativeGrant|undefined>{
  if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(run))return denyNative();
  const dir=acceptanceSealDirectory;let fd;
- try{fd=await open(dir+'/agent-authorization-'+run+'.json',constants.O_RDONLY|constants.O_NONBLOCK|constants.O_NOFOLLOW);}
+ try{fd=await open(dir+(diagnostic?'/agent-targeted-authorization-':'/agent-authorization-')+run+'.json',constants.O_RDONLY|constants.O_NONBLOCK|constants.O_NOFOLLOW);}
  catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw e;}
  try{
   for(const name of ['/etc',dir]){const s=await lstat(name);if(!s.isDirectory()||s.uid!==0||(s.mode&0o022))return denyNative();}
   try{await lstat(dir+'/paused-'+run);return denyNative();}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
   const s=await fd.stat();if(!s.isFile()||s.uid!==0||(s.mode&0o022)||s.nlink!==1||s.size<1||s.size>32768)return denyNative();
   const raw=await fd.readFile();if(raw.length!==s.size)return denyNative();
-  const permit=parseNativeAgentPermit(JSON.parse(raw.toString('utf8')));if(permit.runId!==run)return denyNative();return {permit,binding:nativeHash(raw)};
+  const permit=(diagnostic?parseTargetedPermit:parseNativeAgentPermit)(JSON.parse(raw.toString('utf8')));if(permit.runId!==run)return denyNative();if(permit.version===targetedVersion)await (await import('./analyzer-targeted-proof.ts')).verifyTargetedFile(permit);return {permit,binding:nativeHash(raw)};
  }finally{await fd.close();}
 }
+export const readNativeAgentPermit=(run:string)=>readScopedFile(run,false);
+export const readTargetedPermit=(run:string)=>readScopedFile(run,true);
 export async function releaseAgentIdentity(){
  const root=await realpath(fileURLToPath(new URL('../../../',import.meta.url)));const m=/^\/srv\/cashneuro\/staging\/backend-releases\/([a-f0-9]{40})$/u.exec(root);if(!m)return denyNative();
  return {releaseSha:m[1]!,manifestSha256:nativeHash(await readFile(root+'/tools/financial-agent-native/suites.json'))};
 }
 /** Called only by server-installed authority from authenticated staging Next.
  * Produces a separate, exact, bounded project in the existing user ledger. */
-export async function bindNativeAgent(parent:AssistantProvider,db:PoolClient,userId:string,run:string,body:unknown,authority:NativeAgentAuthority){
- const initial=await authority.read(run);if(!initial)return denyNative();const a=parseNativeAgentPermit(initial.permit);if(a.runId!==run)return denyNative();
+export async function bindNativeAgent(parent:AssistantProvider,db:PoolClient,userId:string,run:string,body:unknown,authority:NativeAgentAuthority,targeted=false){
+ const initial=await authority.read(run);if(!initial)return denyNative();const a=(targeted?parseTargetedPermit:parseNativeAgentPermit)(initial.permit);if(a.runId!==run)return denyNative();
  const parentPolicy=parent.policy,baseAnchor=parent.diagnosticCustomerAnchor??parentPolicy.projectPeriodStart;
  if(a.parentScope!==nativeParentScope(parentPolicy)||a.budgetCohort!==nativeBudgetCohort(parentPolicy))return denyNative();
  const id=(body as {id:string}).id,requestPolicy=Object.freeze(nativeRequestPolicy(a,id));let web:WebConfig|undefined;
@@ -63,9 +65,9 @@ export async function bindNativeAgent(parent:AssistantProvider,db:PoolClient,use
  };
  await verify(db);
  // All child runs (and all datasets) reserve against ONE bounded campaign row.
- const policy=costPolicy({projectId:nativeProjectPrefix(a.budgetCohort)+a.campaignId,projectPeriodStart:a.campaignStartsAt,projectPeriodEnd:a.campaignExpiresAt,projectLimitRub:a.campaignCapRub,price:a.price,...(parentPolicy.sharedCustomerMonthlyCost?{sharedCustomerMonthlyCost:parentPolicy.sharedCustomerMonthlyCost}:{})});
+ const policy=costPolicy({projectId:nativeProjectPrefix(a.budgetCohort)+(targeted?'d/':'')+a.campaignId,projectPeriodStart:a.campaignStartsAt,projectPeriodEnd:a.campaignExpiresAt,projectLimitRub:a.campaignCapRub,price:a.price,...(parentPolicy.sharedCustomerMonthlyCost?{sharedCustomerMonthlyCost:parentPolicy.sharedCustomerMonthlyCost}:{})});
  const child:AssistantProvider=Object.freeze({...parent,policy,weakRecovery:true,diagnosticCustomerAnchor:baseAnchor,readiness:Object.freeze({weak:parent.readiness?.weak??'ready',strong:'disabled' as const}),
-  binding:{provider:parent.binding,nativeAgent:a.version,approval:initial.binding,run:a.runId,campaign:a.campaignId,project:policy.projectId},forAcceptanceRequest:undefined,forDiagnosticRequest:undefined,strongForNextRequest:()=>undefined,
+  binding:{provider:parent.binding,nativeAgent:a.version,approval:initial.binding,run:a.runId,campaign:a.campaignId,project:policy.projectId},forAcceptanceRequest:undefined,forDiagnosticRequest:undefined,forTargetedRequest:undefined,strongForNextRequest:()=>undefined,
   async prepareDispatch(conn:PoolClient,p=policy,parallel=false){if(!parallel||!isDeepStrictEqual(p,policy))return denyNative();await verify(conn);await parent.prepareDispatch?.(conn,parentPolicy,true);await parent.prepareDispatch?.(conn,policy,true);},
   async authorizeDispatch(conn:PoolClient,p=policy,parallel=false){
    if(!parallel||!isDeepStrictEqual(p,policy))return denyNative();await verify(conn);

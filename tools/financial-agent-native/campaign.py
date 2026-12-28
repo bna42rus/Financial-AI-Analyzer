@@ -84,7 +84,7 @@ def execute(st,suites,unit,io):
         for s,chat in zip(picks,j['chats'],strict=True):st['closed'][s['id']]='PASS' if all(j['turns'][r]['status']=='PASS' for r in chat['ids']) else 'FAIL'
         io.save(st)
 
-def validate_root_plan(p,j,st,tariff,bound,picks,fixture,owner,now):
+def validate_root_plan(p,j,st,tariff,bound,picks,fixture,owner,now,*,targeted=False):
     """Authoritative independent validation BEFORE root publishes any bytes.
     A sidecar's JSON is not itself an authorization or path component."""
     import hashlib
@@ -103,7 +103,9 @@ def validate_root_plan(p,j,st,tariff,bound,picks,fixture,owner,now):
     uid,gen,rev,gr,seal,parent,cohort=fixture;need(uid==owner and str(uuid.UUID(gen))==gen and str(uuid.UUID(st['campaignId']))==st['campaignId'] and str(uuid.UUID(j['run']))==j['run'] and j['run']!=st['campaignId'],'AGENT_FROZEN_DATASET_CHANGED')
     a=dt.datetime.fromisoformat(p['startsAt']);b=dt.datetime.fromisoformat(p['expiresAt'])
     need(dt.datetime.fromisoformat(st['campaignStartsAt'])<=a<=now<b<=dt.datetime.fromisoformat(st['campaignExpiresAt']) and b-a<=dt.timedelta(minutes=110,seconds=1),'AGENT_DRAFT_EXPIRED_NO_SEND')
-    exact={'version':'cashneuro-native-agent-permit/1','runId':j['run'],'campaignId':st['campaignId'],'campaignStartsAt':st['campaignStartsAt'],'campaignExpiresAt':st['campaignExpiresAt'],'campaignCapRub':st['capRub'],'userId':owner,'dataset':j['ds'],'releaseSha':st['sha'],'sourceSha256':st['source'],'manifestSha256':st['manifest'],'offlineSha256':st['evidence'],'parentScope':parent,'budgetCohort':cohort,'webPolicySha256':st.get('webDigest') if any(r['publicResearch'] for r in req) else None,'generation':gen,'dataRevision':rev,'globalRevision':gr,'sealSha256':seal,
+    if targeted:need(st['package']=='smoke-v1' and not st.get('webDigest') and 0<st['slots']<=3 and len(req)<=4 and atoms(st['capRub'])<=100*ATOM,'AGENT_TARGETED_SCOPE_DENIED')
+    evidenceKey='targetedSha256' if targeted else 'offlineSha256'
+    exact={'version':'cashneuro-agent-targeted-diagnostic/1' if targeted else 'cashneuro-native-agent-permit/1','runId':j['run'],'campaignId':st['campaignId'],'campaignStartsAt':st['campaignStartsAt'],'campaignExpiresAt':st['campaignExpiresAt'],'campaignCapRub':st['capRub'],'userId':owner,'dataset':j['ds'],'releaseSha':st['sha'],'sourceSha256':st['source'],'manifestSha256':st['manifest'],evidenceKey:st['evidence'],'parentScope':parent,'budgetCohort':cohort,'webPolicySha256':st.get('webDigest') if any(r['publicResearch'] for r in req) else None,'generation':gen,'dataRevision':rev,'globalRevision':gr,'sealSha256':seal,
        'policy':{'version':'cashneuro-agent/1','maxModelCalls':st['slots'],'maxToolActions':12,'maxConcurrentTools':2,'maxExternalRequests':2 if any(r['publicResearch'] for r in req) else 0,'turnDeadlineMs':110000,'maxContextBytes':98304,'maxReceiptBytes':2097152},
        'bound':bound,'price':tariff,'quoteAtoms':str(quote),'capRub':j['remainingCapRub'],'startsAt':p['startsAt'],'expiresAt':p['expiresAt'],'requests':req}
     need(json.dumps(exact,sort_keys=True)==json.dumps(p,sort_keys=True),'AGENT_FROZEN_GRANT_CHANGED');return quote

@@ -6,11 +6,11 @@ import {isDeepStrictEqual} from 'node:util';
 import type {PoolClient} from 'pg';
 import {acceptanceQuestionHash} from '../../../packages/analyzer/src/staging-acceptance-authorization.ts';
 import {tokenCost,rubAmount} from '../../../packages/analyzer/src/cost.ts';
-import {parseNativeAgentPermit,nativeRequestPolicy,type NativeAgentPermit} from '../../../packages/analyzer/src/agent/native-permit.ts';
+import {parseNativeAgentPermit,nativeRequestPolicy,parseTargetedPermit,targetedVersion,type AgentSpendScope} from '../../../packages/analyzer/src/agent/native-permit.ts';
 const stop=():never=>{throw Error('AGENT_ACCOUNTING_RECONCILIATION_REQUIRED');};
-export async function reconcileAgentJob(db:PoolClient,a:NativeAgentPermit){
- parseNativeAgentPermit(a);
- const project=nativeProjectPrefix(a.budgetCohort)+a.campaignId,ids=a.requests.map(r=>r.id),unit=tokenCost(a.price,a.bound.inputTokens,a.bound.outputTokens);
+export async function reconcileAgentJob(db:PoolClient,a:AgentSpendScope){
+ (a.version===targetedVersion?parseTargetedPermit:parseNativeAgentPermit)(a);
+ const project=nativeProjectPrefix(a.budgetCohort)+(a.version===targetedVersion?'d/':'')+a.campaignId,ids=a.requests.map(r=>r.id),unit=tokenCost(a.price,a.bound.inputTokens,a.bound.outputTokens);
  const money=(await db.query(`SELECT c.*,ar.provider,ar.usage_state,ar.input_tokens AS ai,ar.output_tokens AS ao,ar.model_version AS am,ar.state AS ast,ar.fingerprint AS request_fingerprint FROM commerce.ai_cost_reservation c
  LEFT JOIN commerce.analyzer_request ar USING(user_id,request_id,step) WHERE c.request_id=ANY($1::uuid[]) ORDER BY c.request_id,c.step`,[ids])).rows;
  const orphan=await db.query('SELECT 1 FROM commerce.analyzer_request ar LEFT JOIN commerce.ai_cost_reservation c USING(user_id,request_id,step) WHERE ar.request_id=ANY($1::uuid[]) AND c.step IS NULL LIMIT 1',[ids]);if(orphan.rowCount)return stop();

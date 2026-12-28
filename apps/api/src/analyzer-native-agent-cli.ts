@@ -9,7 +9,7 @@ import {assistantRuntimeManifest} from './analyzer-assistant-manifest.ts';
 import {nativeParentScope,nativeBudgetCohort,assertNativeParentHeadroom} from './analyzer-native-agent-budget.ts';
 import {monthlyPolicy,monthlyBudgetState} from './assistant-monthly.ts';
 import {costPolicy} from './analyzer-cost.ts';
-import {nativeAgentQuote,parseNativeAgentPermit,nativeHash,nativeAgentVersion} from '../../../packages/analyzer/src/agent/native-permit.ts';
+import {nativeAgentQuote,parseNativeAgentPermit,nativeHash,nativeAgentVersion,targetedVersion,parseTargetedPermit} from '../../../packages/analyzer/src/agent/native-permit.ts';
 import {acceptanceQuestionHash} from '../../../packages/analyzer/src/staging-acceptance-authorization.ts';
 import {rubAmount,tokenPrice} from '../../../packages/analyzer/src/cost.ts';
 import {loadPublicAcceptanceFixtures} from '../../../scripts/analyzer-v2-coverage.mjs';
@@ -27,14 +27,15 @@ async function main(){
  if(mode==='evidence'){verifyOfflineAcceptanceEvidence(await loadPublicAcceptanceFixtures(),x.evidence,x.sha);return {verified:true,planned:x.evidence.planned};}
  if(mode==='manifest'){const rows=Object.fromEntries(Object.entries(suites).map(([k,cs])=>[k,{scenarios:cs.length,turns:cs.flatMap(c=>c.turns).length}]));
   return {version:nativeAgentVersion,manifestSha256,rows,bound,...(x.runtime?{sourceSha256:(await assistantRuntimeManifest()).sourceSha256}:{})};}
- if(mode==='draft'){
+ if(mode==='draft'||mode==='targeted-draft'){
+  const diag=mode==='targeted-draft';if(diag&&x.package!=='smoke-v1')return fail('AGENT_TARGETED_SUITE_REQUIRED');
   const all=suites[x.dataset]??fail('AGENT_REGISTERED_SUITE_REQUIRED');const cs=all.filter(c=>x.ids?.includes(c.id));if(!cs.length||!Array.isArray(x.ids)||x.ids.length!==cs.length||!Array.isArray(x.chats)||cs.length!==x.chats.length)return fail('AGENT_REGISTERED_SUITE_REQUIRED');
   const req=cs.flatMap((c,i)=>c.turns.map((t,j)=>({id:x.chats[i].ids[j],chatId:x.chats[i].id,chatEpoch:x.chats[i].epoch,questionSha256:acceptanceQuestionHash(t.text),publicResearch:!!x.webPolicySha256&&t.expect==='source_or_explicit_limitation'})));
   const webPolicySha256=req.some(r=>r.publicResearch)?x.webPolicySha256:null,policy={...defaultNativeLimits(x.slots),maxExternalRequests:webPolicySha256?2:0},price=tokenPrice(x.price),quoteAtoms=String(nativeAgentQuote(req.length,x.slots,bound,price));
-  return parseNativeAgentPermit({version:nativeAgentVersion,runId:x.runId,parentScope:x.fixture.parentScope,budgetCohort:x.fixture.budgetCohort,webPolicySha256,campaignId:x.campaignId,campaignStartsAt:x.campaignStartsAt,campaignExpiresAt:x.campaignExpiresAt,campaignCapRub:x.campaignCapRub,userId:x.userId,dataset:x.dataset,releaseSha:x.sha,sourceSha256:x.source,manifestSha256,offlineSha256:x.evidenceHash,
+  return (diag?parseTargetedPermit:parseNativeAgentPermit)({version:diag?targetedVersion:nativeAgentVersion,runId:x.runId,parentScope:x.fixture.parentScope,budgetCohort:x.fixture.budgetCohort,webPolicySha256,campaignId:x.campaignId,campaignStartsAt:x.campaignStartsAt,campaignExpiresAt:x.campaignExpiresAt,campaignCapRub:x.campaignCapRub,userId:x.userId,dataset:x.dataset,releaseSha:x.sha,sourceSha256:x.source,manifestSha256,[diag?'targetedSha256':'offlineSha256']:x.evidenceHash,
     generation:x.fixture.generation,dataRevision:x.fixture.dataRevision,globalRevision:x.fixture.globalRevision,sealSha256:x.fixture.sealSha256,policy,bound,price,quoteAtoms,capRub:x.capRub,startsAt:x.startsAt,expiresAt:x.expiresAt,requests:req});
  }
- if(!['preflight','report','renew'].includes(mode??''))return fail('AGENT_OPERATOR_ARGUMENT_INVALID');
+ if(!['preflight','report','targeted-report','renew'].includes(mode??''))return fail('AGENT_OPERATOR_ARGUMENT_INVALID');
  const url=new URL(x.dsn);
  if(!['postgres:','postgresql:'].includes(url.protocol)||!['127.0.0.1','localhost'].includes(url.hostname)||url.port!=='5411'||url.username!=='finance_api'||url.pathname!=='/finance_staging'||url.search||url.hash)return fail('AGENT_LOCAL_STAGING_DATABASE_REQUIRED');
  const pool=new Pool({connectionString:url.href,max:1,connectionTimeoutMillis:3000,options:'-c default_transaction_read_only=on -c statement_timeout=10000'});
@@ -45,8 +46,8 @@ async function main(){
    const {readAcceptanceSeal}=await import('./analyzer-acceptance-seal.ts');const old=await readAcceptanceSeal(x.dataset,x.userId);if(!old)return fail('AGENT_EXISTING_SEAL_REQUIRED');
    return {oldHash:old.snapshotSha256,fresh:await proveExistingFixture(db,x.userId,x.dataset,x.source,old)};
   }
-  if(mode==='report'){
-   const a=parseNativeAgentPermit(x.permit);if(a.userId!==x.userId||a.manifestSha256!==manifestSha256)return fail('AGENT_BATCH_CHANGED');
+  if(mode==='report'||mode==='targeted-report'){
+   const a=(mode==='targeted-report'?parseTargetedPermit:parseNativeAgentPermit)(x.permit);if(a.userId!==x.userId||a.manifestSha256!==manifestSha256)return fail('AGENT_BATCH_CHANGED');
    result=await reconcileAgentJob(db,a);
   }else{
    const cs=suites[x.dataset];if(!cs)return fail('AGENT_REGISTERED_SUITE_REQUIRED');

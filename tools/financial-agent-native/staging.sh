@@ -8,7 +8,7 @@ mode=${1:?plan|preflight|prepare-fixtures|update-and-prepare|update-and-prefligh
 test "$(git -C "$repo" rev-parse "$sha^{commit}")" = "$sha"
 test "$(git -C "$repo" rev-parse "$sha^{tree}")" = "$tree"
 git -C "$repo" merge-base --is-ancestor d66afaa9c3563f666c395eb17d4a1da3422581a6 "$sha"
-case "$mode" in quality|plan|preflight|prepare-fixtures|update-and-prepare|update-and-preflight|update-and-run|run|status|cancel);;*)exit 2;;esac
+case "$mode" in update-and-targeted-prepare|targeted-prepare|targeted-status|targeted-run|targeted-cancel|quality|plan|preflight|prepare-fixtures|update-and-prepare|update-and-preflight|update-and-run|run|status|cancel);;*)exit 2;;esac
 pkg=smoke-v1;ds=all;trial=first;cap='';slots=3;confirm='';from='';free=0;renew=0;web=0
 while (($#)); do case "$1" in
 --package)pkg=${2:?};shift 2;; --dataset)ds=${2:?};shift 2;; --trial)trial=${2:?};shift 2;;
@@ -18,6 +18,11 @@ while (($#)); do case "$1" in
 [[ "$pkg" =~ ^(smoke-v1|advice-v1)$ && "$ds" =~ ^(all|empty_workspace|standard_ledger|goal_history|credit_ledger)$ && "$trial" =~ ^[a-z][a-z0-9-]{0,40}$ && "$slots" =~ ^[1-8]$ ]]
 [[ "$cap" =~ ^(0|[1-9][0-9]{0,3})(\.[0-9]{1,2})?$ ]]
 python3 -I -c 'from decimal import Decimal as D;import sys;sys.exit(0 if 0<D(sys.argv[1])<=1000 else 2)' "$cap"
+if [[ $mode == *targeted-* ]];then
+ [[ $free == 0 && $web == 0 && $pkg == smoke-v1 && $ds == all && $trial == diag-* && $slots -le 3 ]] || { echo TARGET_SCOPE_DENIED >&2;exit 2; }
+ [[ $mode == targeted-status || $confirm == targeted-smoke-v1 ]] || { echo TARGET_CONFIRM_REQUIRED >&2;exit 2; }
+ python3 -I -c 'from decimal import Decimal as D;import sys;sys.exit(0 if D(sys.argv[1])<=100 else 2)' "$cap"
+fi
 if [[ $mode == preflight && ( $free == 1 || $renew == 1 ) ]];then echo AGENT_PREFLIGHT_READ_ONLY >&2;exit 2;fi
 if [[ $mode == plan ]];then
  git -C "$repo" show "$sha:tools/financial-agent-native/suites.json" | python3 -c 'import json,sys;r=json.load(sys.stdin);print(json.dumps({k:{d:{"scenarios":len(v),"turns":sum(len(c["turns"]) for c in v)} for d,v in r[k].items()} for k in ("datasets","broad")}))';exit
@@ -26,8 +31,8 @@ root=/srv/cashneuro/staging/backend-releases;release="$root/$sha"
 if [[ $mode == quality ]];then
  sudo /usr/bin/python3 -IB "$release/tools/financial-agent-native/quality-report.py" "$sha" "$pkg" "$trial";exit
 fi
-if [[ $mode == update-and-run || $mode == update-and-preflight || $mode == update-and-prepare ]];then
- [[ "$confirm" == "$pkg" && "$from" =~ ^[0-9a-f]{40}$ ]]; git -C "$repo" merge-base --is-ancestor "$from" "$sha"
+if [[ $mode == update-and-run || $mode == update-and-preflight || $mode == update-and-prepare || $mode == update-and-targeted-prepare ]];then
+ [[ ( "$confirm" == "$pkg" || $mode == update-and-targeted-prepare && "$confirm" == targeted-smoke-v1 ) && "$from" =~ ^[0-9a-f]{40}$ ]]; git -C "$repo" merge-base --is-ancestor "$from" "$sha"
  active=$(systemctl show --no-pager -p WorkingDirectory --value cashneuro-staging-api@finance.service)
  if [[ "$active" != "$release/apps/api" ]]; then
   [[ "$active" == "$root/$from/apps/api" ]] || { echo STAGING_BASE_CHANGED >&2;exit 1; }
@@ -42,7 +47,7 @@ if [[ $mode == update-and-run || $mode == update-and-preflight || $mode == updat
   [[ "$(systemctl show --no-pager -p WorkingDirectory --value cashneuro-staging-api@finance.service)" == "$root/$from/apps/api" ]]
   sudo /usr/bin/python3 -B "$b/scripts/update-staging-release.py" --source "$b" --sha "$sha" --full-staging --preserve-active-ai --analyzer-next-all
  fi
- case "$mode" in update-and-run)mode=run;;update-and-prepare)mode=prepare-fixtures;;*)mode=preflight;;esac
+ case "$mode" in update-and-targeted-prepare)mode=targeted-prepare;;update-and-run)mode=run;;update-and-prepare)mode=prepare-fixtures;;*)mode=preflight;;esac
 fi
 if [[ $mode == preflight ]] && ! sudo test -f "$release/tools/financial-agent-native/staging_owner.py";then echo AGENT_CANDIDATE_NOT_INSTALLED_NO_DISPATCH;exit 2;fi
 if [[ $mode == run || ( $mode == preflight || $mode == prepare-fixtures ) && $free == 1 ]];then
@@ -63,5 +68,5 @@ fi
 args=("$mode" "$sha" --package "$pkg" --trial "$trial" --slots "$slots" --max-rub "$cap" --dataset "$ds")
 if ((web));then args+=(--reviewed-free-public-search);fi
 [[ -z "$confirm" ]]||args+=(--confirm "$confirm")
-if ((renew));then [[ ( $mode == run || $mode == prepare-fixtures ) && "$confirm" == "$pkg" ]];args+=(--renew-existing-test-seals);fi
+if ((renew));then [[ ( $mode == run || $mode == prepare-fixtures ) && "$confirm" == "$pkg" || $mode == targeted-prepare && "$confirm" == targeted-smoke-v1 ]];args+=(--renew-existing-test-seals);fi
 sudo /usr/bin/python3 -IB "$release/tools/financial-agent-native/staging_owner.py" "${args[@]}"
