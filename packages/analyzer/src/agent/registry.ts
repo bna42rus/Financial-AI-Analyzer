@@ -1,6 +1,8 @@
 import {calculateFinancial,calculatorCapabilities,parseCalculatorInput} from '../calculators.ts';
 import {sectionFacts} from '../report.ts';
 import {financialMetric} from '../financial-metrics.ts';
+import {calculatorCompositionFacts,compositionLoanFacts,compositionFactAccepts,explicitCapitalFact,explicitCapitalFields} from '../next/composition-fact-registry.ts';
+import type {GeneralCalculatorKind} from '../next/calculation.ts';
 import type {AgentBasis,AgentFact,NewFact} from './facts.ts';
 import {AgentFacts,assertSameAgentBasis} from './facts.ts';
 import {parseAgentAction,agentVersion,type ToolCall} from './contracts.ts';
@@ -27,6 +29,17 @@ export class AgentRegistry{
    this.#entries.set(entry.descriptor.id,{descriptor:structuredClone(entry.descriptor),parse:entry.parse,execute:entry.execute});
   }
  }
+ /** Returns a copy of the specific requested descriptor. The full calculator
+  * union is never emitted as a default prompt attachment. */
+ describe(id:string,kind?:string):Descriptor{
+  const e=this.#entries.get(id);if(!e)throw new TypeError('AGENT_TOOL_UNAVAILABLE');
+  if(id==='calculator.run'){
+   const cap=calculatorCapabilities.find(c=>c.kind===kind);if(!cap)throw new TypeError('AGENT_CALCULATOR_KIND_REQUIRED');
+   return structuredClone({...e.descriptor,inputSchema:cap.schema});
+  }
+  if(kind!==undefined)throw new TypeError('AGENT_DESCRIPTOR_INVALID');
+  return structuredClone(e.descriptor);
+ }
  catalog(){return [...this.#entries.values()].map(({descriptor:{id,version,title,effect}})=>({id,version,title,effect}));}
  admitted=(id:string,v:string)=>this.#entries.get(id)?.descriptor.version===v;
  #entry(call:ToolCall){const e=this.#entries.get(call.tool);if(!e||e.descriptor.version!==call.toolVersion)throw new TypeError('AGENT_TOOL_UNAVAILABLE');return e;}
@@ -51,7 +64,7 @@ export class AgentRegistry{
   return {callId:c.id,toolId:c.tool,toolVersion:c.toolVersion,status,facts,warnings:[...warnings],...(descriptions?{descriptions:structuredClone(descriptions)}:{})};
  }
 }
-const resultSummary={type:'object',additionalProperties:false,properties:{status:{type:'string',enum:['ok','partial','unavailable','denied','failed','needs_input']},factCount:{type:'integer',minimum:0,maximum:128},warnings:{type:'array',maxItems:16,items:{type:'string',minLength:1,maxLength:80,pattern:'^[A-Z_0-9]+$'}}},required:['status','factCount','warnings']};
+export const resultSummary={type:'object',additionalProperties:false,properties:{status:{type:'string',enum:['ok','partial','unavailable','denied','failed','needs_input']},factCount:{type:'integer',minimum:0,maximum:128},warnings:{type:'array',maxItems:16,items:{type:'string',minLength:1,maxLength:80,pattern:'^[A-Z_0-9]+$'}}},required:['status','factCount','warnings']};
 const descriptor=(id:string,title:string,inputSchema:unknown,description:string):Descriptor=>({id,version:'1',title,description,effect:'calculate',inputSchema,outputSchema:resultSummary});
 function boundValue(f:AgentFact,target:string){
  // A type match alone cannot turn transaction turnover or a forecast into
@@ -85,13 +98,17 @@ export function calculatorAdapter(checkGrounding:(args:ReturnType<typeof parseCa
    const deps=[...new Set(c.bindings.map(b=>x.facts.get(x.basis,b.factRef).ref))];
    const effective=deps.some(d=>x.facts.get(x.basis,d).coverage==='conditional')?'conditional':coverage;
    const facts=reportFacts.map(f=>{
-    // Match the exact metric identity. Equal numeric magnitudes are not a
-    // duration proof. Scenario metric positions are validated by the registry.
-    const idx=/^s1\.metric([1-9]\d*)$/u.exec(f.ref);
-    const months=f.unit==='count'&&(f.ref==='s1.months'||!!idx&&'metrics' in result&&
-     result.metrics[Number(idx[1])-1]?.metricId==='months'&&financialMetric(result,'months','count')===f.value);
-    const binding=f.ref==='s1.ending'&&result.kind==='deposit'?['initialRubles','principalRubles']:months?['months']:[];
-    const input:NewFact={label:f.label,value:f.value,unit:months?'months':f.unit,sourceKind:'calculation',coverage:effective,dependencies:deps,sourceRefs:[],bindFields:binding};
+    const key=f.ref.slice('s1.'.length),catalogue=result.kind==='loan'?compositionLoanFacts:calculatorCompositionFacts(result.kind as GeneralCalculatorKind);
+    const entries=Object.entries(catalogue??{}).filter(([alias,d])=>{
+     if(d.unit!==f.unit)return false;
+     if(d.key===key)return true;
+     if(d.key!=='semantic:'+alias||!('metrics'in result))return false;
+     const m=/^metric([1-9]\d*)$/u.exec(key);return !!m&&result.metrics[Number(m[1])-1]?.metricId===alias&&financialMetric(result,alias,d.unit)===f.value;
+    });
+    const [alias,d]=entries.length===1?entries[0]!:[null,null];
+    const fields=['months','reserveMonths','baseRubles','principalRubles','targetRubles','reserveRubles','monthlyIncomeRubles','monthlyExpensesRubles','monthlyPaymentRubles','monthlyAdditionRubles',...explicitCapitalFields];
+    const bindFields=d&&alias?fields.filter(field=>compositionFactAccepts(d,field)||explicitCapitalFact(result.kind,alias,field)):[];
+    const input:NewFact={label:f.label,value:f.value,unit:d?.role==='duration'?'months':f.unit,sourceKind:'calculation',coverage:effective,dependencies:deps,sourceRefs:[],bindFields};
     return input;
    });
    return {status:facts.length?'ok':'partial',facts,warnings:facts.length?[]:['AGENT_NO_PROJECTABLE_FACTS']};

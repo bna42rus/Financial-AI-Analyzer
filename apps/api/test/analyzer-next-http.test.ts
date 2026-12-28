@@ -6378,3 +6378,26 @@ test('A: purchase goal keeps five roles on both original dialogue openings witho
  }
  assert.equal(calls,0);assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
 });
+
+test('B: agent owned read adapter agrees with ordinary API, carries private lineage and rejects unissued scopes',async()=>{
+ const {assembleOwnedAgentReads}=await import('../src/analyzer-agent-tools.ts');
+ const {LedgerScopeBook}=await import('../../../packages/analyzer/src/agent/read-tools.ts');
+ const {AgentFacts}=await import('../../../packages/analyzer/src/agent/facts.ts');
+ const {AgentRegistry}=await import('../../../packages/analyzer/src/agent/registry.ts');
+ const b=await body(),text='Покажи расходы за сентябрь 2026 года.';const response=await run({...b,text});assert.equal(response.statusCode,200,response.body);
+ const raw=response.json().answer;assert.ok(raw.query&&raw.result, response.body);
+ const basis={ownerId:'first',chatId:b.chatId,chatEpoch:b.chatEpoch,generation,requestId:b.id,dataRevision:raw.revision,accessRevision:'0',globalRevision:b.globalRevision};
+ const book=new LedgerScopeBook(basis),scopeRef=book.issue(basis,'Расходы за месяц',raw.query);
+ const empty=book.issue(basis,'Месяц без выписки',{...raw.query,filter:{from:'2010-01-01',through:'2010-01-31'}});
+ const factBook=new AgentFacts(basis);const retained:{transactionIds:readonly string[];fileIds:readonly string[]}[]=[];
+ const adapters=assembleOwnedAgentReads({basis,book,calendar:{now:new Date('2026-12-01T10:00:00Z'),timezone:'Europe/Moscow'},within,keepLineage:l=>{retained.push(l);},allowBudget:r=>r.view==='actual'});
+ const reg=new AgentRegistry({basis,check:async()=>basis},factBook,adapters);
+ const c={id:'c1',tool:'ledger.query',toolVersion:'1',args:{scopeRef},bindings:[],after:[]};
+ await assert.rejects(reg.execute({...c,args:{scopeRef:'r9'}}));await assert.rejects(reg.execute({...c,args:{scopeRef,ownerId:'second'}}));assert.equal(retained.length,0);
+ const value=await reg.execute(c);assert.equal(retained.length,1);assert.deepEqual([...retained[0]!.transactionIds].sort(),[...operationIds].sort());
+ assert.equal(raw.result.operationCount,2);assert.equal(value.status,'partial');assert.equal(value.facts[0]?.value,'24690');assert.equal(value.facts[0]?.value,raw.analysis.value);
+ const missing=await reg.execute({...c,id:'c2',args:{scopeRef:empty}});assert.equal(missing.status,'unavailable');assert.deepEqual(missing.facts,[]);
+ const budget={...c,id:'c3',tool:'analytics.read',args:{view:'actual'}};
+ const br=await reg.execute(budget);assert.ok(['partial','unavailable'].includes(br.status));await assert.rejects(reg.execute({...budget,args:{view:'forecast'}}),/SCOPE_DENIED/);
+ assert.equal(calls,0);assert.equal(Object.hasOwn(value,'transactionIds'),false);
+});

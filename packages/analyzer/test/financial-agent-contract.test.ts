@@ -43,3 +43,14 @@ test('existing calculator executes typed bindings and publishes only after fresh
  const stale=new AgentRegistry({basis:b,check:async()=>++n===1?b:{...b,chatEpoch:'4'}},other,[calculatorAdapter(()=>'exact')]);
  await assert.rejects(stale.execute(t),/BASIS/);assert.throws(()=>other.get(b,'f2'),/UNKNOWN/);
 });
+test('calculator composition reuses the native monthly/duration registry instead of guessing from equal numbers',async()=>{
+ const fs=new AgentFacts(b);const reg=new AgentRegistry({basis:b,check:async()=>b},fs,[calculatorAdapter(()=>'conditional')]);
+ const cap=reg.describe('calculator.run','goal_term');assert.deepEqual((cap.inputSchema as any).properties.kind.enum,['goal_term']);
+ assert.throws(()=>reg.describe('calculator.run'),/KIND_REQUIRED/);
+ const o=await reg.execute(req({kind:'goal_term',targetRubles:'3500000',initialRubles:'50000',monthlyAdditionRubles:'100000',annualRatePercent:'0'}));
+ const term=o.facts.find(f=>f.unit==='months')!,addition=o.facts.find(f=>f.bindFields?.includes('monthlyAdditionRubles'))!;
+ assert.equal(term.value,'35');assert.ok(term.bindFields?.includes('months'));assert.equal(addition.value,'10000000');assert.ok(!addition.bindFields?.includes('principalRubles'));
+ const second=req({kind:'deposit',principalRubles:'50000',annualRatePercent:'0',capitalization:true});
+ second.bindings=[{targetField:'months',factRef:term.ref},{targetField:'monthlyAdditionRubles',factRef:addition.ref}];
+ const end=await reg.execute(second);assert.equal(end.facts[0]!.value,'355000000');assert.deepEqual(end.facts[0]!.dependencies,[term.ref,addition.ref]);
+});

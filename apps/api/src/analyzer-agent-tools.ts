@@ -1,0 +1,44 @@
+import type {PoolClient} from 'pg';
+import {LedgerScopeBook,nativeReadAdapters} from '../../../packages/analyzer/src/agent/read-tools.ts';
+import type {AgentBasis} from '../../../packages/analyzer/src/agent/facts.ts';
+import type {BudgetTaskRequest} from '../../../packages/analyzer/src/budget-read.ts';
+import {calculateAnalyzerQuery} from './analyzer.ts';
+import {operationsDataset} from './operations.ts';
+import {readAnalyzerBudgets} from './analyzer-budget-read.ts';
+import {readStatementCoverageWithLineage} from './import-statement-coverage.ts';
+import {calendarDay} from '../../../packages/finance-core/src/budgets.ts';
+type Within=<T>(fn:(db:PoolClient)=>Promise<T>)=>Promise<T>;
+type Lineage={transactionIds:readonly string[];fileIds:readonly string[]};
+/** Construct only inside a Next request with its guarded transaction runner.
+ * Data never comes from model-supplied identities. The caller must retain
+ * lineage (privately) for final publication and source erasure. */
+export function assembleOwnedAgentReads(input:{basis:AgentBasis;book:LedgerScopeBook;calendar:{now:Date;timezone:string};within:Within;
+ keepLineage:(l:Lineage)=>void;allowBudget?:(r:BudgetTaskRequest)=>boolean}){
+ const {basis,book,calendar,within,keepLineage}=input;
+ return nativeReadAdapters(basis,book,{
+  ledger:query=>within(async db=>{
+   const dataset=await operationsDataset(db,basis.ownerId);
+   if(dataset.state.generation!==basis.generation||dataset.state.revision!==basis.dataRevision)throw new TypeError('AGENT_BASIS_CHANGED');
+   const {answer,dependencyIds}=await calculateAnalyzerQuery(db,basis.ownerId,query,calendar.now,{mode:'deterministic',timezone:calendar.timezone,periodFromQuestion:true,followUp:false},dataset);
+   const {from,through}=query.filter;let complete=false,files:readonly string[]=[];
+   // Restrict positive coverage to a closed, actual, single historical window.
+   // Comparisons, forecasts and projections need their own multi-window proof.
+   if(from&&through&&query.comparison==='none'&&!query.options&&through<calendarDay(calendar.now,calendar.timezone)){
+    const days=(Date.parse(through)-Date.parse(from))/86400000+1;
+    if(days>0&&days<=366){
+     const result=await readStatementCoverageWithLineage(db,basis.ownerId,dataset,{from,through},query.filter.calendarBasis??'operation'),c=result.coverage;
+     files=result.fileIds;
+     complete=c.from===from&&c.through===through&&c.days===days&&!c.limited&&c.accounts.length>0&&
+      c.accounts.every(a=>a.coveredDays===days&&!a.uncovered.length&&!a.balanceConflictFiles);
+    }
+   }
+   keepLineage({transactionIds:dependencyIds,fileIds:files});
+   return {answer,coverage:complete?'exact':'partial'};
+  }),
+  ...(input.allowBudget?{budgets:(q:BudgetTaskRequest)=>within(async db=>{
+   const {view,...request}=q,result=await readAnalyzerBudgets(db,basis.ownerId,request,calendar.now,view);
+   if(result.value.generation!==basis.generation||result.value.revision!==basis.dataRevision)throw new TypeError('AGENT_BASIS_CHANGED');
+   keepLineage({transactionIds:result.dependencyIds,fileIds:[]});return result.value;
+  })}:{})
+ },input.allowBudget??(()=>false));
+}

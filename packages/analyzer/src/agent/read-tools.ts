@@ -1,0 +1,75 @@
+import {assertClosedSchema} from '../closed-schema.ts';
+import {readCapability,type Query} from '../registry.ts';
+import type {Answer} from '../types.ts';
+import {sectionFacts} from '../report.ts';
+import {canonicalQuery} from '../next/financial-equality.ts';
+import {assertSameAgentBasis,type AgentBasis,type NewFact} from './facts.ts';
+import {resultSummary,type ToolAdapter} from './registry.ts';
+import {budgetViews,budgetScopedReadSchema,type BudgetReadResult,type BudgetTaskRequest} from '../budget-read.ts';
+import {dateFact} from '../../../finance-core/src/model.ts';
+
+type Coverage='exact'|'partial';
+type ReadFact=ReturnType<typeof sectionFacts>[number];
+type Ports={
+ /** Must execute through the existing owner's authorized read transaction AND
+  * register data dependencies for later erasure before the answer is published. */
+ ledger?:(query:Query)=>Promise<{answer:Answer;coverage:Coverage}>;
+ budgets?:(q:BudgetTaskRequest)=>Promise<BudgetReadResult>;
+};
+const refuse=(s:string):never=>{throw new TypeError(s);};
+const empty=(warning:string)=>({status:'unavailable' as const,facts:[],warnings:[warning]});
+function fact(f:ReadFact,coverage:Coverage,period?:{from:string;through:string}):NewFact{
+ return {label:f.label,value:f.value,unit:f.unit,coverage,sourceKind:'ledger',dependencies:[],sourceRefs:[],...(period?{period}:{})};
+}
+/** A named read scope holds server-resolved filters and versions. Neither a
+ * prompt nor a tool result may supply replacement UUIDs, set another user's
+ * ID, change the reporting interval, or turn a flow into available capital. */
+export class LedgerScopeBook{
+ readonly #basis:AgentBasis;readonly #scopes=new Map<string,{query:Query;label:string}>();
+ constructor(basis:AgentBasis){this.#basis=Object.freeze({...basis});}
+ issue(b:AgentBasis,label:string,q:Query){
+  assertSameAgentBasis(this.#basis,b);if(this.#scopes.size>=40||!label.trim()||label.length>160)throw new TypeError('AGENT_LEDGER_SCOPE_LIMIT');
+  const id='r'+(this.#scopes.size+1);this.#scopes.set(id,{label,query:structuredClone(readCapability.parse(q))});return id;
+ }
+ handles(b:AgentBasis){assertSameAgentBasis(this.#basis,b);return [...this.#scopes.entries()].map(([id,{label}])=>({id,label}));}
+ resolve(b:AgentBasis,ref:string){assertSameAgentBasis(this.#basis,b);const q=this.#scopes.get(ref);if(!q)throw new TypeError('AGENT_LEDGER_SCOPE_UNKNOWN');return structuredClone(q);}
+}
+const {overrunOnly:_legacyOverrun,...budgetArgs}=budgetScopedReadSchema.properties;
+const viewSchema={...budgetScopedReadSchema,properties:{...budgetArgs,view:{type:'string',enum:[...budgetViews]}},required:['view']};
+export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:Ports,allowedBudget:(r:BudgetTaskRequest)=>boolean):ToolAdapter[]{
+ const adapters:ToolAdapter[]=[];
+ if(ports.ledger){
+  const read=ports.ledger,scopes=book.handles(basis);
+  if(scopes.length){
+   const schema={type:'object',additionalProperties:false,required:['scopeRef'],properties:{scopeRef:{type:'string',enum:scopes.map(s=>s.id)}}};
+   adapters.push({descriptor:{id:'ledger.query',version:'1',title:'Доходы и расходы',description:'Прочитать одобренную область операций по непрозрачной ссылке текущего запроса.',effect:'read',inputSchema:schema,outputSchema:resultSummary},
+    parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)refuse('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,schema);return book.resolve(x.basis,c.args.scopeRef as string);},
+    async execute(raw){
+     const {query,label}=raw as {query:Query;label:string};const {answer,coverage}=await read(query);
+     if(answer.generation!==basis.generation||answer.revision!==basis.dataRevision)refuse('AGENT_BASIS_CHANGED');
+     if(!answer.query||canonicalQuery(answer.query)!==canonicalQuery(query)||!answer.result)throw new TypeError('AGENT_LEDGER_RESULT_MISMATCH');
+     if(coverage!=='exact'&&coverage!=='partial')throw new TypeError('AGENT_COVERAGE_REQUIRED');
+     if(!answer.result.operationCount&&coverage!=='exact')return empty('AGENT_NO_CONFIRMED_LEDGER_DATA');
+     const {from,through}=query.filter,period=from&&through?{from,through}:undefined;
+     const facts=sectionFacts({index:1,label,answer}).map(f=>fact(f,coverage,period));
+     return {status:coverage==='exact'?'ok':'partial',facts,warnings:coverage==='exact'?[]:['AGENT_LEDGER_COVERAGE_PARTIAL']};
+    }});
+  }
+ }
+ if(ports.budgets){const read=ports.budgets;
+  adapters.push({descriptor:{id:'analytics.read',version:'1',title:'Исполнение бюджетов',description:'Чтение выбранных бюджетов и их показателей; прогноз не является фактически потраченной суммой.',effect:'read',inputSchema:viewSchema,outputSchema:resultSummary},
+   parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)refuse('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,viewSchema);
+    const r=structuredClone(c.args) as BudgetTaskRequest;if(r.date)dateFact({precision:'day',date:r.date});
+    if(!allowedBudget(r))throw new TypeError('AGENT_BUDGET_SCOPE_DENIED');return r;
+   },async execute(raw){
+    const r=raw as BudgetTaskRequest,result=await read(r);
+    if(result.generation!==basis.generation||result.revision!==basis.dataRevision)refuse('AGENT_BASIS_CHANGED');
+    if(!result.items.length)return empty('AGENT_NO_BUDGET_DATA');
+    // Without a separately verified statement window actual spending is a
+    // booked-data subtotal, not proof of total personal spending.
+    const facts=sectionFacts({index:1,label:'Бюджет',budgets:result}).map(f=>fact(f,'partial'));
+    return {status:'partial',facts,warnings:['AGENT_LEDGER_COVERAGE_PARTIAL']};
+   }});
+ }
+ return adapters;
+}
