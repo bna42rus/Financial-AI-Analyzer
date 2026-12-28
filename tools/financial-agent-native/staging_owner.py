@@ -57,17 +57,19 @@ class Native:
         safe(Path(__file__).resolve());safe(self.home/'tools/financial-agent-native/campaign.py');safe(self.home/'apps/api/src/analyzer-native-agent-cli.ts')
         self.pf=load(OPS/'scripts/staging-ssh-preflight.py');self.ctl=load(OPS/'scripts/staging-operations/ssh.py')
         self.diag=load(OPS/'scripts/diagnose-analyzer-account-staging.py');self.bridge=load(OPS/'scripts/staging-operations/paid.py')
+        self.nextAllVerified=False
         if a.mode!='status':
             self.active()
             health=self.bridge.bridge_http({'op':'http','method':'GET','path':'/health'},'00000000-0000-4000-8000-000000000001',set(),{}, {},lambda _:need(False,'AGENT_HEALTH_CANNOT_SEND'))
             h=json.loads(health['body']);need(health['status']==200 and h.get('status')=='ok' and h.get('profile')=='finance' and h.get('analyzerNext')=='all-staging' and (h.get('models') or {}).get('weak')=='ready','AGENT_STAGING_FINANCE_PROFILE_NOT_READY')
+            self.nextAllVerified=True
         self.cases=json.loads(read(self.home/'tools/financial-agent-native/suites.json'))['datasets' if a.package=='smoke-v1' else 'broad']
         self.accounts={};self.owners={};self.cookies={};self.snap={};self.state=None;self.file=STATE/a.sha/a.package/a.trial/'campaign.json'
         # Resolve only the normal finance profile. Never pass the complete
         # environment or model/mail keys to a subprocess or to logs.
         values={}
         for line in read(Path('/etc/cashneuro/staging/finance-api.env'),65536).decode().splitlines():
-            m=re.fullmatch(r'\s*(APP_ENV|API_PROFILE|DATABASE_URL|CASHNEURO_ANALYZER_NEXT_ALL|CASHNEURO_ANALYZER_NEXT_EMAILS)\s*=\s*(.*?)\s*',line)
+            m=re.fullmatch(r'\s*(APP_ENV|API_PROFILE|DATABASE_URL)\s*=\s*(.*?)\s*',line)
             if m:values[m[1]]=m[2].strip('"\'')
         u=urlsplit(values.get('DATABASE_URL',''));need(values.get('APP_ENV')=='staging' and values.get('API_PROFILE')=='finance' and u.hostname in ('localhost','127.0.0.1') and u.username=='finance_api' and u.port==5411 and u.path=='/finance_staging' and not u.query and not u.fragment,'AGENT_LOCAL_STAGING_DATABASE_REQUIRED')
         self.env=values
@@ -97,7 +99,10 @@ class Native:
         need(re.fullmatch(r'[A-Za-z0-9_-]{1,256}',u),'AGENT_SYNTHETIC_OWNER_UNPROVED');return u
     def resolve(self,ds):
         acc=self.pf.dataset_account(ds);need(acc['dataSet']==ds,'AGENT_DATASET_CHANGED')
-        if self.env.get('CASHNEURO_ANALYZER_NEXT_ALL')!='1':need(acc['email'].lower() in self.env.get('CASHNEURO_ANALYZER_NEXT_EMAILS','').lower().split(','),'AGENT_NEXT_PROFILE_REQUIRED')
+        # The native deployment writes NEXT_ALL to a systemd drop-in, not
+        # necessarily finance-api.env. Require the running process's proved
+        # health response, never infer access by inspecting a secret-filled env.
+        need(self.nextAllVerified,'AGENT_NEXT_PROFILE_REQUIRED')
         self.accounts[ds]=acc;self.owners[ds]=self.owner(acc);return self.owners[ds]
     def inventory(self,ds,**scope):
         u=self.resolve(ds);v=self.node('preflight',dict(userId=u,dataset=ds,dsn=self.env['DATABASE_URL'],source=self.source,price=self.price,cost=self.cost,monthly=self.monthly,slots=self.a.slots,capRub=self.a.max_rub,**scope))

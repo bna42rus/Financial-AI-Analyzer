@@ -73,4 +73,15 @@ class Tests(unittest.TestCase):
         for k,v in [('runId','bad'),('campaignCapRub','999'),('quoteAtoms','1'),('parentScope','1'*64),('manifestSha256','a'*64),('userId','wrong'),('dataset','credit_ledger'),('releaseSha','f'*40),('price',{**price,'outputRubPerMillion':'1'}),('unknown','new')]:
             with self.assertRaises((ValueError,TypeError)):c.validate_root_plan({**p,k:v},j,s,price,bound,suite,f,owner,now)
         with self.assertRaises(ValueError):c.validate_root_plan(p,j,s,price,bound,suite,f,owner,now+dt.timedelta(hours=3))
+    def test_existing_systemd_dropin_profile_uses_actual_health_not_duplicate_env_variable(self):
+        import types
+        # Importing staging_owner outside the protected root path must refuse
+        # root. The test only needs this method, not any live operator surface.
+        import ast
+        src=(Path(__file__).parent/'staging_owner.py').read_text();cls=next(n for n in ast.parse(src).body if isinstance(n,ast.ClassDef) and n.name=='Native')
+        fn=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='resolve')
+        ns={'need':c.need};exec(compile(ast.Module(body=[fn],type_ignores=[]),'<native-resolve-test>','exec'),ns)
+        account={'dataSet':'empty_workspace','email':'fixture@example.test'};stub=types.SimpleNamespace(pf=types.SimpleNamespace(dataset_account=lambda ds:account),env={'APP_ENV':'staging'},nextAllVerified=True,accounts={},owners={},owner=lambda a:'synthetic')
+        self.assertEqual(ns['resolve'](stub,'empty_workspace'),'synthetic');stub.nextAllVerified=False
+        with self.assertRaisesRegex(ValueError,'NEXT_PROFILE'):ns['resolve'](stub,'empty_workspace')
 if __name__=='__main__':unittest.main()
