@@ -13,7 +13,7 @@ const obj=(properties:Record<string,unknown>)=>({type:'object',properties,requir
 const ref={...str(5),pattern:'^f[1-9][0-9]{0,3}$'},src={...str(7),pattern:'^src[1-9][0-9]{0,3}$'},cid={...str(5),pattern:'^c[1-9][0-9]{0,3}$'};
 const version=en(agentVersion);
 const clarify=obj({version,kind:en('clarify'),field:str(80),question:str(360),options:{...arr(str(120),6),uniqueItems:true}});
-const finish=obj({version,kind:en('finish'),blocks:arr(obj({kind:en('conclusion','explanation','recommendation','limitation'),segments:arr({anyOf:[obj({text:str(420)}),obj({factRef:ref})]},12,1)}),8,1),
+const finish=obj({version,kind:en('finish'),blocks:arr(obj({kind:en('conclusion','explanation','recommendation','limitation'),segments:arr({anyOf:[obj({text:str(420)}),obj({factRef:ref}) ]},32,1)}),18,1),
  sourceRefs:{...arr(src,20),uniqueItems:true},nextSteps:arr(str(200),3),unresolved:arr(str(200),6)});
 export const callFact=(r:string)=>/^(c[1-9]\d{0,3})\.([a-z][a-z0-9_]{0,40})$/u.exec(r);
 const bindingRef={anyOf:[ref,{type:'string',minLength:4,maxLength:48,pattern:'^c[1-9][0-9]{0,3}\\.[a-z][a-z0-9_]{0,40}$'}]};
@@ -21,7 +21,7 @@ const callMeta={id:cid,tool:str(50),toolVersion:str(12),bindings:arr(obj({target
 const err=(code:string):never=>{throw new TypeError(code);};
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&(Object.getPrototypeOf(v)===Object.prototype||Object.getPrototypeOf(v)===null);
 export type AgentActionScope={
- maxCalls:number;admitted:(tool:string,version:string)=>boolean;
+ prepareText?:(s:string,field:string)=>string; maskDates?:(s:string)=>string; maxCalls:number;admitted:(tool:string,version:string)=>boolean;
  /** Schema and parameter/handle checks for the exact advertised tool. Do not execute here. */
  checkArgs:(call:ToolCall)=>void;checkDeferred?:(call:ToolCall)=>void; fact:(ref:string)=>void; source:(ref:string)=>void; missingField:(field:string)=>boolean;
 };
@@ -44,7 +44,7 @@ export function parseAgentAction(raw:unknown,scope:AgentActionScope):AgentAction
   // Display quantities and URLs only from the server registry. Semantic
   // grounding of advice is a separate publication check, not inferred here.
   const textBlocks=a.blocks.flatMap(b=>b.segments.flatMap(s=>'text' in s?[s.text]:[]));
-  for(const v of [...textBlocks,...a.unresolved,...a.nextSteps])if(/[\p{N}<>{}\u0000-\u001f]|https?:|www\./iu.test(v))err('AGENT_UNVERIFIED_NARRATIVE');
+  for(const v of [...textBlocks,...a.unresolved,...a.nextSteps])if(/[\p{N}<>{}\u0000-\u001f]|https?:|www\./iu.test(scope.maskDates?.(v)??v))err('AGENT_UNVERIFIED_NARRATIVE');
   // Spelled-out money/rates or an affirmative guarantee are still financial
   // claims. A conditional commercial offer is not an authoritative quote.
   const asserted=/(?:^|[^\p{L}])(?:нол[ьяь]|од(?:ин|на|но)|дв[ае]|тр[иие]х?|четыре|пять|шесть|семь|восемь|девять|десять|\p{L}*(?:надцать|дцать|десят|сот)|сто|тысяч\p{L}*|миллион\p{L}*|миллиард\p{L}*)\s+(?:(?:тысяч|миллион|миллиард)\p{L}*\s+)?(?:рубл|копей|процент|доллар|евро|годовых)|(?:гарантированно|гарантируем|без риска)\s+(?:получите|вырастет|принес[её]т|удвоит)|(?:инвестици\p{L}*|акци\p{L}*)\s+гарантиру(?:ют|ет)\s+доход/iu;

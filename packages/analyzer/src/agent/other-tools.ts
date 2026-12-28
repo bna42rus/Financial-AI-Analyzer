@@ -15,7 +15,7 @@ export function obligationAdapter(basis:AgentBasis,read:()=>Promise<ObligationBo
    const active=book.entries.filter(e=>e.enabled&&e.entry.kind==='mandatory');
    if(!active.length)return {status:'unavailable',facts:[],warnings:['AGENT_NO_RECORDED_OBLIGATIONS']};
    const facts:NewFact[]=active.slice(0,12).flatMap(({entry:e})=>[
-    {label:'Сумма по записи: '+e.label,value:calculatorRublesMinor(e.amountRubles),unit:'money',coverage:'conditional',sourceKind:'ledger',dependencies:[],sourceRefs:[]},
+    {meaning:'liability',label:'Сумма по записи: '+e.label,value:calculatorRublesMinor(e.amountRubles),unit:'money',coverage:'conditional',sourceKind:'ledger',dependencies:[],sourceRefs:[]},
     {label:'Первая дата: '+e.label,value:e.firstDate,unit:'date',coverage:'exact',sourceKind:'ledger',dependencies:[],sourceRefs:[]},
     {label:'Периодичность: '+e.label,value:e.repeat==='once'?'Разово':e.repeat==='months'?'Каждые '+e.interval+' мес.':'Каждые '+e.interval+' дн.',unit:'text',coverage:'exact',sourceKind:'ledger',dependencies:[],sourceRefs:[]}]);
    return {status:'partial',facts,warnings:['AGENT_SCHEDULE_NOT_ACTUAL_DEBT',...(active.length>12?['AGENT_TRUNCATED']:[])]};

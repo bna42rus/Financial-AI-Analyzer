@@ -7,16 +7,17 @@ const keys=(x:Obj,ks:string[])=>Object.keys(x).every(k=>ks.includes(k));
 type Issue={code:string;path:string;tool?:string;expected?:string[]};
 export class WireIssue extends Error{issue:Issue;constructor(i:Issue){super(i.code);this.issue=i;}}
 const issue=(code:string,path:string,tool?:string,expected?:string[]):never=>{throw new WireIssue({code,path,...(tool?{tool}:{}),...(expected?{expected}:{})});};
-const textField={type:'string',minLength:1,maxLength:900} as const;
-export const finishSchema={type:'object',additionalProperties:false,required:['kind','answer'],properties:{kind:{type:'string',enum:['finish']},answer:textField,advice:textField,limitation:textField,next:{...textField,maxLength:200},sourceRefs:{type:'array',maxItems:20,items:{type:'string',pattern:'^src[1-9][0-9]{0,3}$'}}}} as const;
+const textField={type:'string',minLength:1,maxLength:2400} as const;
+export const finishSchema={type:'object',additionalProperties:false,required:['kind','answer'],properties:{kind:{type:'string',enum:['finish']},answer:textField,show:{type:'array',maxItems:12,uniqueItems:true,items:{type:'string',pattern:'^f[1-9][0-9]{0,3}$'}},advice:textField,limitation:textField,next:{...textField,maxLength:200},sourceRefs:{type:'array',maxItems:20,items:{type:'string',pattern:'^src[1-9][0-9]{0,3}$'}}}} as const;
 type Pending={field:string;question:string};
 const fieldFrom=(names:readonly string[])=>({type:'string',enum:[...names]});
 // Only public, executable choices. The per-tool args schema in the same
 // request context is taken from the registry, not a second hand-written API.
 type Entry={tool:string;schema:unknown;kind?:string};
-export function actionSchema(entries:readonly Entry[],missing:readonly string[],consultation:boolean,canRead:boolean,maxCalls:number){
+export function actionSchema(entries:readonly Entry[],missing:readonly string[],consultation:boolean,canRead:boolean,maxCalls:number,visibleRefs:readonly string[]=[]){
  const fields=consultation?['kind','answer','advice']:['kind','answer'];
- const answer={...finishSchema,required:fields},forms:unknown[]=[answer];
+ const {show,...requiredProperties}=finishSchema.properties;
+ const answer={...finishSchema,required:fields,properties:{...requiredProperties,...(visibleRefs.length?{show:{...show,items:fieldFrom(visibleRefs)}}:{})}},forms:unknown[]=[answer];
  if(missing.length){const {next:_,...props}=answer.properties;forms.push({...answer,required:[...fields,'ask'],properties:{...props,ask:{type:'object',additionalProperties:false,required:['field','question'],properties:{field:fieldFrom(missing),question:{...textField,maxLength:200}}}}});}
  if(canRead&&maxCalls>0&&entries.length){
   const bindings={type:'array',maxItems:16,items:{type:'object',additionalProperties:false,required:['targetField','factRef'],properties:{targetField:{type:'string',pattern:'^[a-z][A-Za-z0-9]{0,62}$'},factRef:{type:'string',pattern:'^(?:f[1-9][0-9]{0,3}|c[1-9][0-9]{0,3}\\.[a-z][a-z0-9_]{0,40})$'}}}};
@@ -43,26 +44,32 @@ function finishWithQuestion(raw:Obj,scope:AgentActionScope){
 function proseFinish(v:Obj,scope:AgentActionScope){
  const properties=finishSchema.properties;
  if(!keys(v,Object.keys(properties)))issue('AGENT_FINISH_FIELDS','finish',undefined,Object.keys(properties));
+ if(['answer','advice','limitation','next'].reduce((n,k)=>n+(typeof v[k]==='string'?(v[k] as string).length:0),0)>3600)issue('AGENT_FINISH_TEXT','finish');
  const blocks:Extract<AgentAction,{kind:'finish'}>['blocks']=[];
  for(const [key,kind] of [['answer','conclusion'],['advice','recommendation'],['limitation','limitation']] as const){
   if(key!=='answer'&&!Object.hasOwn(v,key))continue;
   const t=v[key];if(typeof t!=='string'||!t.trim()||t.length>properties[key].maxLength)throw new WireIssue({code:'AGENT_FINISH_TEXT',path:key});
   // Normalize layout only. No raw number, URL or unissued handle is
   // upgraded to a fact; every segment still goes through canonical validation.
-  const normalized=t.trim().replace(/[\t\r\n]+/gu,' '),parts=normalized.split(/(\{f[1-9]\d{0,3}\})/u).filter(Boolean).flatMap(x=>{
+  const normalized=(scope.prepareText?.(t,key)??t).trim().replace(/[\t\r\n]+/gu,' '),parts=normalized.split(/(\{f[1-9]\d{0,3}\})/u).filter(Boolean).flatMap(x=>{
    if(x.length<=420)return [x];const chunks:string[]=[];let rest=x;
    while(rest.length>420){let at=rest.lastIndexOf(' ',420);if(at<=0)at=420;chunks.push(rest.slice(0,at));rest=rest.slice(at);}if(rest)chunks.push(rest);return chunks;
   });
   const b={kind,segments:parts.map(x=>/^\{f[1-9]\d{0,3}\}$/u.test(x)?{factRef:x.slice(1,-1)}:{text:x})};
   try{parseAgentAction({version:agentVersion,kind:'finish',blocks:[b],sourceRefs:[],unresolved:[],nextSteps:[]},scope);}catch(e){throw new WireIssue({code:e instanceof Error&&/^[A-Z_0-9]+$/u.test(e.message)?e.message:'AGENT_INVALID_ACTION',path:key});}blocks.push(b);
  }
+ if(Object.hasOwn(v,'show')){
+  if(!Array.isArray(v.show)||v.show.length>12||new Set(v.show).size!==v.show.length)issue('AGENT_FINISH_FIELDS','show');
+  for(const id of v.show as unknown[]){if(typeof id!=='string'||!/^f[1-9]\d{0,3}$/u.test(id))throw new WireIssue({code:'AGENT_FACT_REF_UNKNOWN',path:'show'});scope.fact(id);if(!blocks.some(b=>b.segments.some(s=>'factRef'in s&&s.factRef===id)))blocks.push({kind:'explanation',segments:[{factRef:id}]});}
+ }
+ if(typeof v.next==='string')v={...v,next:scope.prepareText?.(v.next,'next')??v.next};
  if(Object.hasOwn(v,'next')&&(typeof v.next!=='string'||!v.next.trim()||v.next.length>properties.next.maxLength))issue('AGENT_FINISH_TEXT','next');
  if(Object.hasOwn(v,'sourceRefs'))try{if(!Array.isArray(v.sourceRefs))throw Error();for(const r of v.sourceRefs){if(typeof r!=='string')throw Error();scope.source(r);}}catch{issue('AGENT_SOURCE_UNKNOWN','sourceRefs');}
  try{return parseAgentAction({version:agentVersion,kind:'finish',blocks,sourceRefs:v.sourceRefs??[],unresolved:[],nextSteps:v.next===undefined?[]:[v.next]},scope);}
  catch(e){throw new WireIssue({code:e instanceof Error&&/^[A-Z_0-9]+$/u.test(e.message)?e.message:'AGENT_INVALID_ACTION',path:v.next!==undefined?'next':'sourceRefs'});}
 }
 type Catalog={id:string;effect:string;version:string}[];
-export function modelAction(raw:unknown,scope:AgentActionScope,catalog:Catalog,schema:(id:string,kind?:string)=>unknown){
+export function modelAction(raw:unknown,scope:AgentActionScope,catalog:Catalog,schema:(id:string,kind?:string)=>unknown):{action:AgentAction;errors:Issue[];pending?:Pending}{
  const errors:Issue[]=[];
  if(!obj(raw)||Object.hasOwn(raw,'version'))return {action:parseAgentAction(raw,scope),errors}; // exact legacy contract
  if(raw.kind==='finish'&&!Object.hasOwn(raw,'blocks'))return {...finishWithQuestion(raw,scope),errors};

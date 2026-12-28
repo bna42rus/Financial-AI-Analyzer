@@ -86,5 +86,5 @@ export function knownInput(k:Known):NewFact{
  const op=operandField(k.field);
  if(op&&k.unit===op.unit)return {label:op.unit==='money'?'Указанная сумма для расчёта':op.unit==='percent'?'Указанный процент для расчёта':'Указанный срок для расчёта',unit:op.unit,value:k.value,sourceKind:'user',coverage:'exact',dependencies:[],sourceRefs:[],bindFields:[op.name],bindKind:op.calculator};
  if(!Object.hasOwn(labels,k.field)||!['money','months','percent','text'].includes(k.unit))throw new TypeError('AGENT_LOCKED_FACT_INVALID');
- return {label:labels[k.field]!,unit:k.unit as NewFact['unit'],value:k.value,sourceKind:'user',coverage:'exact',dependencies:[],sourceRefs:[],bindFields:k.unit==='text'?[]:[k.field]};
+ return {meaning:k.field==='targetRubles'?'goal':k.field==='initialRubles'?'stock':k.field.startsWith('monthly')?'flow':'input',label:labels[k.field]!,unit:k.unit as NewFact['unit'],value:k.value,sourceKind:'user',coverage:'exact',dependencies:[],sourceRefs:[],bindFields:k.unit==='text'?[]:[k.field]};
 }

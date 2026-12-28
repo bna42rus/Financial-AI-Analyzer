@@ -61,20 +61,31 @@ def assess4(case,idx,t):
    return bool(re.search(r'(?<![\d.])'+re.escape(digits)+r'(?:\.00)?(?![\d.])',text.replace(' ','').replace(',','.'))) and (not f.get('sourceRefs') or a.get('sources'))
   if not any(visible(f) for f in candidates):fails.append('comparable_conditional_alternative')
  return fails
+def assess5(case,idx,t):
+ o=t['observed'];text=' '.join(o['answer'].lower().replace('ё','е').split());failed=list(assess4(case,idx,t))
+ if case=='saving-plan' and re.search(r'(?:резерв|запас|подушка).{0,32}(?:уже покры|уже сформирован|уже накоплен|полностью покрыт)',text):failed.append('flow_is_not_funded_reserve')
+ if case=='payment-split' and idx==1 and re.search(r'(?:без отдельных фактов|нет данных|не хватает данных).{0,60}(?:процент|комисси)',text):failed.append('no_false_missing_parts')
+ if case=='cashflow-vs-assets' and re.search(r'(?:укажите|предоставьте|соберите).{0,80}(?:баланс|поступлен|остаток)',text):failed.append('no_personal_data_needed')
+ if case=='payment-split' and idx==2 and re.search(r'(?:уточните|укажите|предоставьте)[^?!.]{0,80}[:,][^?!.]+(?:[,;][^?!.]+){3}',text):failed.append('no_intake_form_for_method')
+ return failed
 def main():
  s,p,n=sys.argv[1:];assert re.fullmatch('[a-f0-9]{40}',s) and p in ('smoke-v1','advice-v1') and re.fullmatch('[a-z][a-z0-9-]{0,40}',n)
  f=Path('/var/lib/cashneuro-agent-native')/s/p/n/'campaign.json'
  for x in [*f.parents,f]:
   z=x.lstat();assert z.st_uid==0 and not z.st_mode&0o022 and (stat.S_ISREG(z.st_mode) and z.st_nlink==1 and not z.st_mode&0o077 if x==f else stat.S_ISDIR(z.st_mode))
  assert f.stat().st_size<16000000;st=json.loads(f.read_bytes());assert [st[k] for k in ('sha','package','trial')]==[s,p,n]
- ok=bad=skipped=0;reviews=0;old_bad=0;v3_bad=0
+ ok=bad=skipped=0;reviews=0;old_bad=0;v3_bad=0;v4_bad=0;firstRejected=0;directFirst=0;composedFirst=0
  for j in st['jobs']:
   for t in j['turns'].values():
    if 'observed' not in t:skipped+=1;continue
-   prior=assess(t['case'],t['turn'],t);old_bad+=bool(prior);v3=assess3(t['case'],t['turn'],t);v3_bad+=bool(v3);failed=assess4(t['case'],t['turn'],t);bad+=bool(failed);ok+=not failed;reviews+=bool(t['observed'].get('advice'))
-   print(json.dumps(dict(case=t['case'],turn=t['turn'],v1=t['status'],v2='FAIL' if prior else 'MACHINE_PASS',v2failed=prior,v3='FAIL' if v3 else 'MACHINE_PASS',v3failed=v3,v4='FAIL' if failed else 'MACHINE_PASS',failed=failed,answerOrigin=t['observed'].get('answerOrigin'),actionIssues=t['observed'].get('actionIssues',[])),ensure_ascii=False))
+   prior=assess(t['case'],t['turn'],t);old_bad+=bool(prior);v3=assess3(t['case'],t['turn'],t);v3_bad+=bool(v3);v4=assess4(t['case'],t['turn'],t);v4_bad+=bool(v4);failed=assess5(t['case'],t['turn'],t)
+   firstIssue=any(x.get('step')==0 for x in t['observed'].get('actionIssues',[]));firstRejected+=firstIssue
+   directFirst+=t['observed'].get('calls')==1 and t['observed'].get('answerOrigin')=='model' and not firstIssue
+   composedFirst+=t['observed'].get('calls')==1 and t['observed'].get('answerOrigin')=='model_with_server_facts' and not firstIssue
+   bad+=bool(failed);ok+=not failed;reviews+=bool(t['observed'].get('advice'))
+   print(json.dumps(dict(case=t['case'],turn=t['turn'],v1=t['status'],v2='FAIL' if prior else 'MACHINE_PASS',v2failed=prior,v3='FAIL' if v3 else 'MACHINE_PASS',v3failed=v3,v4='FAIL' if v4 else 'MACHINE_PASS',v4failed=v4,v5='FAIL' if failed else 'MACHINE_PASS',firstActionHadIssue=firstIssue,failed=failed,answerOrigin=t['observed'].get('answerOrigin'),actionIssues=t['observed'].get('actionIssues',[])),ensure_ascii=False))
  expected=14 if p=='smoke-v1' else 28
  if len(st['datasets'])!=4:expected=None
- print(json.dumps(dict(rubric='financial-agent-usefulness/4',v2Failed=old_bad,v3Failed=v3_bad,machinePassed=ok,failed=bad,notExecutedOrUnreconciled=None if expected is None else expected-ok-bad,skippedOrPendingMarkers=skipped,recommendationsForHumanReview=reviews,formalAcceptance=False,paidCallsAdded=0)))
+ print(json.dumps(dict(rubric='financial-agent-usefulness/5',firstActionsWithIssues=firstRejected,directSingleCallModelTurns=directFirst,composedSingleCallTurns=composedFirst,v4Failed=v4_bad,v2Failed=old_bad,v3Failed=v3_bad,machinePassed=ok,failed=bad,notExecutedOrUnreconciled=None if expected is None else expected-ok-bad,skippedOrPendingMarkers=skipped,recommendationsForHumanReview=reviews,formalAcceptance=False,paidCallsAdded=0)))
  return 3 if bad else 4 if expected!=ok else 0
 if __name__=='__main__':sys.exit(main())

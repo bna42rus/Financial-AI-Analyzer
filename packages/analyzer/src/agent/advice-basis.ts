@@ -44,7 +44,7 @@ export function relativeGoal(q:string,m:AgentMemo|undefined,b:AgentBasis,day:str
  const rem=BigInt(f('targetRubles')!.value)-BigInt(f('initialRubles')!.value),flow=BigInt(f('monthlyIncomeRubles')!.value)-BigInt(f('monthlyLivingRubles')!.value);if(rem<=0n||flow<=0n)return;
  const base=(rem+flow-1n)/flow;if(base!==BigInt(prior[0]!.value))return;
  const monthly=(rem+BigInt(target)-1n)/BigInt(target),deps=refs.filter(r=>labels.includes(r.field)).map(r=>r.ref);
- for(const [label,unit,val] of [['Исходный срок', 'months',base],['Новый срок','months',BigInt(target)],['Нужное пополнение в месяц','money',monthly],['Изменение ежемесячного взноса','money',monthly-flow]] as const)facts.add(b,{label,unit,value:String(val),sourceKind:'calculation',coverage:'conditional',dependencies:deps,sourceRefs:[]});
+ for(const [label,unit,val] of [['Исходный срок', 'months',base],['Новый срок','months',BigInt(target)],['Нужное пополнение в месяц','money',monthly],['Изменение ежемесячного взноса','money',monthly-flow]] as const)facts.add(b,{label,unit,value:String(val),meaning:'forecast',sourceKind:'calculation',coverage:'conditional',dependencies:deps,sourceRefs:[]});
  return true;
 }
 
@@ -70,5 +70,5 @@ export function compareTargetYield(facts:AgentFacts,b:AgentBasis,known:{field:st
  }
  const rate=rates[0]!,result=calculateFinancial({kind:'goal_term',targetRubles:rub(target.value),initialRubles:rub(initial.value),annualRatePercent:rub(rate.value),monthlyAdditionRubles:rub(cash.value)});
  const months=requiredFinancialMetric(result,'months');if(Number(months)<1||Number(months)>term)return;
- facts.add(b,{label:'Срок при условном сохранении ставки',sourceKind:'calculation',coverage:'conditional',unit:'months',value:months,dependencies:[target.ref,initial.ref,cash.ref,rate.ref],sourceRefs:rate.sourceRefs});
+ facts.add(b,{label:'Срок при условном сохранении ставки',meaning:'forecast',sourceKind:'calculation',coverage:'conditional',unit:'months',value:months,dependencies:[target.ref,initial.ref,cash.ref,rate.ref],sourceRefs:rate.sourceRefs});
 }

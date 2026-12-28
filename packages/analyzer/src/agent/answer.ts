@@ -15,16 +15,34 @@ export function describeParts(f:AgentFact){
  const row=(p:AmountPart):string=>p.label+' — '+factDisplay(p.value,'money')+(p.parts?.length?' (в том числе '+p.parts.map(row).join('; ')+')':'');
  return f.parts?.length?'Разбивка '+f.display+': '+f.parts.map(row).join('; ')+'.':undefined;
 }
-export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentBasis,facts:AgentFacts,book:SourceBook):AgentAdvice{
+export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentBasis,facts:AgentFacts,book:SourceBook,typedCards=false):AgentAdvice{
  if(!a.blocks.some(b=>b.kind==='conclusion'))throw new TypeError('AGENT_CONCLUSION_MISSING');
  const used=new Map<string,AgentFact>();
+ // The writer cannot redefine what a numeral means by putting an issued
+ // handle next to the wrong noun. For a quantity-bearing sentence publish
+ // its server labels instead. Independent qualitative sentences survive.
+ if(typedCards)a={...a,blocks:a.blocks.map(b=>{
+   const issued=b.segments.filter(s=>'factRef'in s).map(s=>s.factRef);
+   if(!issued.length)return b;
+   const body=b.segments.map(s=>'text'in s?s.text:'{'+s.factRef+'}').join('');
+   const segments:typeof b.segments=[];
+   for(const sentence of body.split(/(?<=[.!?])\s+|\n+/u)){
+    const refs=[...new Set([...sentence.matchAll(/\{(f[1-9]\d{0,3})\}/gu)].map(m=>m[1]!))];
+    if(!refs.length){if(sentence.trim())segments.push({text:sentence+' '});continue;}
+    for(const ref of refs){
+     const f=facts.get(basis,ref);segments.push({text:f.label+': '},{factRef:ref},{text:'; '});
+    }
+   }
+   if(segments.at(-1)&&'text'in segments[segments.length-1]!&&(segments.at(-1) as {text:string}).text==='; ')segments[segments.length-1]={text:'.'};
+   return {...b,segments};
+ })};
  const blocks=a.blocks.map(b=>({kind:b.kind,text:b.segments.map((seg,i,segments)=>{
   if('text'in seg){
    const prev=segments[i-1];if(!prev||!('factRef'in prev))return seg.text;
    const f=facts.get(basis,prev.factRef),unit=f.unit==='money'?'₽':f.unit==='percent'?'%':null;
    // Deterministic display-only normalization, never replace/reinterpret a number.
    return unit&&f.display.endsWith(unit)?seg.text.replace(new RegExp('^\\s*'+unit+'(?=\\s|[.,;:!?)]|$)','u'),''):seg.text;
-  }const f=facts.get(basis,seg.factRef);used.set(f.ref,f);return f.display;
+  }const f=facts.get(basis,seg.factRef);used.set(f.ref,f);return b.kind==='explanation'&&b.segments.length===1?f.label+': '+f.display:f.display;
  }).join('').trim()}));
  for(const f of used.values()){const line=describeParts(f);if(line)blocks.push({kind:'explanation',text:line});}
  if(blocks.some(b=>!b.text))throw new TypeError('AGENT_EMPTY_ANSWER');

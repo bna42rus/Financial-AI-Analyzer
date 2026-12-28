@@ -6519,7 +6519,7 @@ test('D: stock HTTP agent uses owned expenses then cites the verified figure; a 
   const x={...await body(),text:'Как мне сократить расходы за сентябрь 2026 года?'};
   agentResponder=(p)=>{
    if(p.step===0){const r=p.ledgerScopes.find((r:any)=>r.label.startsWith('Расходы ·'));assert.ok(r);return {version:'cashneuro-agent/1',kind:'tools',calls:[{id:'c1',tool:'ledger.query',toolVersion:'1',args:{scopeRef:r.id},bindings:[],after:[]}]};}
-   const total=p.confirmed.find((f:any)=>f.value==='24690');assert.ok(total);return {version:'cashneuro-agent/1',kind:'finish',blocks:[{kind:'conclusion',segments:[{text:'По сохранённым расходам: '},{factRef:total.ref}]},{kind:'recommendation',segments:[{text:'Сначала проверьте самые крупные категории, а не сокращайте обязательные платежи.'}]}],sourceRefs:[],nextSteps:['Посмотреть, какие категории составляют эту сумму?'],unresolved:[]};
+   const total=p.confirmed.find((f:any)=>f.value==='246.90');assert.ok(total);return {version:'cashneuro-agent/1',kind:'finish',blocks:[{kind:'conclusion',segments:[{text:'По сохранённым расходам: '},{factRef:total.ref}]},{kind:'recommendation',segments:[{text:'Сначала проверьте самые крупные категории, а не сокращайте обязательные платежи.'}]}],sourceRefs:[],nextSteps:['Посмотреть, какие категории составляют эту сумму?'],unresolved:[]};
   };
   const out=await run(x,app);assert.equal(out.statusCode,200,out.body);const v=out.json();
   assert.equal(v.answer.advice?.version,'cashneuro-agent/1',out.body);assert.equal(v.result.status,'partial');assert.match(v.answer.text,/246,90 ₽/);
@@ -6561,7 +6561,7 @@ test('F: three and twelve closed months distinguish partial evidence from an act
     if(p.step===0)return {version:'cashneuro-agent/1',kind:'tools',calls:[agentAction('analytics.cashflow',{window:'three_closed_months'}),agentAction('analytics.cashflow',{window:'twelve_closed_months'},2)]};
     if(!seeded){assert.deepEqual(p.results.map((r:any)=>r.status),['unavailable','unavailable']);assert.ok(!p.confirmed.length);return {version:'cashneuro-agent/1',kind:'clarify',field:'net_income',question:'Сколько вы получаете на руки в месяц?',options:[]};}
     const three=p.confirmed.find((f:any)=>f.label.startsWith('Средний доход в месяц за три')),annual=p.confirmed.find((f:any)=>f.label==='Наблюдаемые доходы за год');
-    assert.equal(three.value,'20000000');assert.equal(annual.value,'60000000');assert.ok(p.confirmed.every((f:any)=>f.coverage==='partial'&&!(f.bindFields??[]).includes('initialRubles')));
+    assert.equal(three.value,'200000.00');assert.equal(annual.value,'600000.00');assert.ok(p.confirmed.every((f:any)=>f.coverage==='partial'&&!(f.bindFields??[]).includes('initialRubles')));
     return agentFinish('По доступным операциям средний доход: ',three.ref);
    };
    const reply=await run(q,app);assert.equal(reply.statusCode,200,reply.body);assert.equal(reply.json().answer.advice?.status,seeded?'partial':'clarify',reply.body);
@@ -6575,15 +6575,15 @@ test('F: three and twelve closed months distinguish partial evidence from an act
 test('F: scoped follow-up and rollback preserve historical answer with no repeated charge',async()=>{
  const app=await createServer({...config,...featureForFixture});try{
   const x={...await body(),text:'Как мне сократить расходы за сентябрь 2026 года?'};
-  agentResponder=p=>{if(p.step===0){const s=p.ledgerScopes.find((r:any)=>r.label.startsWith('Расходы ·'));return {version:'cashneuro-agent/1',kind:'tools',calls:[agentAction('ledger.query',{scopeRef:s.id})]};}return agentFinish('Учтённые расходы: ',p.confirmed.find((f:any)=>f.value==='24690').ref,['Разобрать эти расходы?']);};
+  agentResponder=p=>{if(p.step===0){const s=p.ledgerScopes.find((r:any)=>r.label.startsWith('Расходы ·'));return {version:'cashneuro-agent/1',kind:'tools',calls:[agentAction('ledger.query',{scopeRef:s.id})]};}return agentFinish('Учтённые расходы: ',p.confirmed.find((f:any)=>f.value==='246.90').ref,['Разобрать эти расходы?']);};
   const first=(await run(x,app)).json();assert.equal(first.answer.advice?.status,'partial');const count=calls;
-  agentResponder=p=>{assert.equal(p.previous.question,x.text);const saved=p.confirmed.find((f:any)=>f.value==='24690');assert.ok(saved);return agentFinish('Начнём с учтённой суммы: ',saved.ref);};
+  agentResponder=p=>{assert.equal(p.previous.question,x.text);const saved=p.confirmed.find((f:any)=>f.value==='246.90');assert.ok(saved);return agentFinish('Начнём с учтённой суммы: ',saved.ref);};
   const y={...x,id:randomUUID(),text:'Да, давай: Разобрать эти расходы?'};const second=await run(y,app);assert.equal(second.statusCode,200,second.body);assert.equal(second.json().answer.advice?.status,'partial',second.body);assert.equal(calls,count+1);
   // Opening the old answer from the normal UI, with the feature switched off.
   const history=await request('/finance/analyzer-state',{chatId:x.chatId});assert.equal(history.statusCode,200,history.body);const chat=history.json().chats.find((c:any)=>c.id===x.chatId);
   assert.ok(chat.messages.some((m:any)=>m.id===x.id&&m.answer.advice?.status==='partial'));assert.equal(calls,count+1);
   const reopened=await run(x);assert.equal(reopened.statusCode,200,reopened.body);assert.equal(reopened.json().answer.text,first.answer.text);assert.equal(calls,count+1);
-  agentResponder=p=>{assert.ok(!p.confirmed.some((f:any)=>f.value==='24690'),'September total must not be reissued in another period');return agentFinish('Для нового периода нужно заново посмотреть операции.');};
+  agentResponder=p=>{assert.ok(!p.confirmed.some((f:any)=>f.value==='246.90'),'September total must not be reissued in another period');return agentFinish('Для нового периода нужно заново посмотреть операции.');};
   const moved=await run({...x,id:randomUUID(),text:'А теперь посоветуй, как сократить расходы за ноябрь 2026 года.'},app);assert.equal(moved.statusCode,200,moved.body);assert.equal(moved.json().result.status,'completed',moved.body);
  }finally{await app.close();}
 });
@@ -6665,7 +6665,7 @@ test('F: general educational requests do not receive private finance tools; a ho
   const question=f.scenarios.find((x:any)=>x.id==='goal-apartment-mortgage').turns[0].text+' Предложи варианты, как накопить, с учётом срока и риска.';
   agentResponder=p=>{
    const roles=Object.fromEntries(p.locked.map((s:any)=>[s.field,p.confirmed.find((f:any)=>f.ref===s.ref)?.value]));
-   for(const [k,v] of Object.entries({targetRubles:'350000000',priceRubles:'1000000000',initialRubles:'5000000',monthlyIncomeRubles:'20000000',monthlyLivingRubles:'10000000'}))assert.equal(roles[k],v,k);
+   for(const [k,v] of Object.entries({targetRubles:'3500000.00',priceRubles:'10000000.00',initialRubles:'50000.00',monthlyIncomeRubles:'200000.00',monthlyLivingRubles:'100000.00'}))assert.equal(roles[k],v,k);
    const term=p.confirmed.find((f:any)=>f.unit==='months'&&f.value==='35');assert.ok(term,'baseline horizon');
    return {version:'cashneuro-agent/1',kind:'finish',blocks:[{kind:'conclusion',segments:[{text:'Без процентов до первого взноса: '},{factRef:term.ref}]},{kind:'recommendation',segments:[{text:'Для взноса к фиксированной дате сравните пополняемый вклад со свободным накопительным счётом. Вклад может терять проценты при досрочном снятии; стоимость инвестиций к этой дате может упасть.'}]}],sourceRefs:[],nextSteps:['Сравнить вклад и накопительный счёт при одинаковых пополнениях?'],unresolved:[]};
   };
@@ -6844,7 +6844,7 @@ test('N: isolated synthetic full-year statements establish monthly income and ex
   });
   const b={...await body(),text:'Помоги спланировать резерв по среднемесячным доходам и расходам за двенадцать завершённых месяцев.'};
   agentResponder=q=>{if(q.step===0)return {version:'cashneuro-agent/1',kind:'tools',calls:[agentAction('analytics.cashflow',{window:'twelve_closed_months'})]};
-   const inc=q.confirmed.find((f:any)=>f.label.startsWith('Средний доход в месяц за год')),exp=q.confirmed.find((f:any)=>f.label.startsWith('Средние расходы в месяц за год'));assert.ok(inc&&exp);assert.equal(inc.value,'10000000');assert.equal(exp.value,'4000000');assert.equal(inc.coverage,'exact');assert.equal(exp.coverage,'exact');assert.ok(q.confirmed.every((f:any)=>!f.bindFields?.includes('initialRubles')));return agentFinish('Среднемесячный доход по сверенным записям: ',inc.ref);};
+   const inc=q.confirmed.find((f:any)=>f.label.startsWith('Средний доход в месяц за год')),exp=q.confirmed.find((f:any)=>f.label.startsWith('Средние расходы в месяц за год'));assert.ok(inc&&exp);assert.equal(inc.value,'100000.00');assert.equal(exp.value,'40000.00');assert.equal(inc.coverage,'exact');assert.equal(exp.coverage,'exact');assert.ok(q.confirmed.every((f:any)=>!f.bindFields?.includes('initialRubles')));return agentFinish('Среднемесячный доход по сверенным записям: ',inc.ref);};
   const r=await run(b,app);assert.equal(r.statusCode,200,r.body);assert.equal(r.json().answer.advice?.status,'complete',r.body);assert.equal(calls,2);
  }finally{await app.close();}
 });
@@ -6939,4 +6939,40 @@ test('N: targeted diagnostic is loopback-only, distinct from formal authority an
   const res=await call();assert.equal(res.statusCode,200,res.body);assert.equal(calls,1);const report=await x.ro(db=>reconcileAgentJob(db,diag));assert.equal(report.modelCalls,1);assert.equal(report.heldAtoms,'0');assert.equal(report.projectSpentAtoms,report.spentAtoms);
   assert.equal((await call()).statusCode,200);assert.equal(calls,1);x.setPause(true);assert.equal((await call()).statusCode,403);assert.equal(calls,1);
  }finally{await x.app.close();}
+});
+
+test('A5: one provider step over scoped display facts, no minor-unit projection in any partition, reject false missing components',async()=>{
+ const {seedAnalyzerCreditLedger}=await import('../src/analyzer-standard-ledger.ts');await within(db=>seedAnalyzerCreditLedger(db,'first'));
+ const app=await createServer({...config,...featureForFixture});try{
+  const {readFileSync}=await import('node:fs');const text=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8')).datasets.credit_ledger[0].turns[0].text;
+  agentResponder=q=>{const f=q.confirmed.find((x:any)=>x.parts);assert.ok(f);assert.equal(f.value,'40000.00');assert.equal(f.scale,'RUB');assert.equal(f.meaning,'payment');
+   assert.doesNotMatch(JSON.stringify(q.confirmed),/"(?:value|display)":"(?:4000000|3000000|1000000|800000|200000)"/);
+   return {kind:'finish',show:[f.ref],answer:'Без отдельных фактов по процентам и комиссиям точный вывод невозможен.',advice:'Отделяйте погашение тела кредита от процентов и комиссий.'};
+  };const b={...await body(),text},r=await run(b,app);assert.equal(r.statusCode,200);assert.equal(calls,1);const answer=r.json().answer.text;
+  assert.match(answer,/30\s?000,00 ₽/);assert.match(answer,/8\s?000,00 ₽/);assert.doesNotMatch(answer,/Без отдельных фактов/);
+  const old=calls,replay=await run(b,app);assert.equal(replay.json().answer.text,answer);assert.equal(calls,old);
+ }finally{await app.close();}
+});
+test('A5: verified period and a practical itemized follow-up on owned spending publish without another model slot',async()=>{
+ const {readFileSync}=await import('node:fs');const sc=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8')).datasets.standard_ledger.find((x:any)=>x.id==='trim-expense');
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));const app=await createServer({...config,...featureForFixture});try{
+  const chat=await body();
+  for(let i=0;i<2;i++){const b={...chat,id:randomUUID(),text:sc.turns[i].text},before=calls;
+   agentResponder=q=>{const show=q.requiredFactRefs.length?q.requiredFactRefs:q.confirmed.filter((f:any)=>f.sourceKind==='ledger').slice(0,2).map((f:any)=>f.ref);
+    assert.ok(show.length);return {kind:'finish',show,answer:'По записям за октябрь 2026 года сначала проверьте обязательные расходы.',advice:'Перед сокращением проверьте: 1) нужны ли поездки для работы; 2) не нарушит ли отмена платежа условия договора.',next:'Разобрать покупки?'};
+   };const r=await run(b,app);assert.equal(r.statusCode,200);assert.equal(calls-before,1);assert.match(r.json().answer.text,/поездки для работы/);assert.match(r.json().answer.text,/октябрь 2026/);
+  }
+ }finally{await app.close();}
+});
+
+test('A5: proved positive monthly surplus does not authorize publication of a funded reserve',async()=>{
+ const {seedAnalyzerGoalHistory}=await import('../src/analyzer-standard-ledger.ts');
+ await within(async db=>{await db.query('DELETE FROM finance.transaction WHERE user_id=$1',['first']);await seedAnalyzerGoalHistory(db,'first',new Date(),account);});
+ const app=await createServer({...config,...featureForFixture});try{
+  const {readFileSync}=await import('node:fs');const text=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8')).datasets.goal_history.find((x:any)=>x.id==='saving-plan').turns[0].text;
+  agentResponder=p=>{const target=p.confirmed.find((x:any)=>x.meaning==='reserve_target'),surplus=p.confirmed.find((x:any)=>x.meaning==='flow'&&x.value==='174500.00');assert.ok(surplus&&target);assert.equal(p.stockEvidence.reserveCoverage,'unknown');
+   return {kind:'finish',show:p.requiredFactRefs,answer:'Значит, резерв уже покрыт и остаётся свободный капитал.',advice:'Поэтому направьте накопленный резерв на другие цели.'};};
+  const b={...await body(),text},r=await run(b,app);assert.equal(r.statusCode,200);assert.equal(calls,1);
+  assert.match(r.json().answer.text,/174\s?500,00 ₽/);assert.doesNotMatch(r.json().answer.text,/резерв уже покрыт|направьте накопленный резерв/iu);
+ }finally{await app.close();}
 });

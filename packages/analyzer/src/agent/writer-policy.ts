@@ -1,0 +1,53 @@
+// Pure model-facing policy. No I/O or identity. Numbers belong to data
+// cards/calculator results; incidental list layout does not assert an amount.
+import {meaning,type AgentFact} from './facts.ts';
+const fold=(s:string)=>s.toLocaleLowerCase('ru').replace(/ё/gu,'е').replace(/[\s\u2007\u202f]+/gu,' ').trim();
+const escape=(s:string)=>s.replace(/[.*+?^${}()|[\]\\]/gu,'\$&');
+export function writerPolicy(facts:readonly AgentFact[]){
+ const days=new Set(facts.flatMap(f=>[...(f.period?[f.period.from,f.period.through]:[]),...(f.unit==='date'?[f.display]:[])]));
+ const periods=new Set(facts.filter(f=>f.period&&f.period.from.slice(0,7)===f.period.through.slice(0,7)).map(f=>f.period!.from.slice(0,7)));
+ const months=['январ','феврал','март','апрел','ма','июн','июл','август','сентябр','октябр','ноябр','декабр'];
+ const maskDates=(s:string)=>s.replace(/(?<![\p{L}\d.-])\d{4}-\d\d-\d\d(?![\d.%-])/gu,d=>days.has(d)?'дата':d)
+ .replace(/(?<![\p{L}\d])((?:январ|феврал|март|апрел|ма[йея]|июн|июл|август|сентябр|октябр|ноябр|декабр)[а-яё]*)\s+(20\d\d|19\d\d)(?![\d%₽])/giu,(all,m:string,y:string)=>{
+  const month=months.findIndex(n=>fold(m).startsWith(n));
+  return periods.has(y+'-'+String(month+1).padStart(2,'0'))?'месяц отчётного периода':all;
+ });
+ const prepareText=(str:string,field:string)=>{
+  // Recognise actual list item delimiters, not numbers with financial units.
+  let index=1;
+  let s=str.replace(/(^|[\s:;])([1-9]\d?)([.)])\s+(?=[*\p{L}])/gu,(all,prefix:string,n:string,_mark:string,offset:number)=>{
+   if(Number(n)!==index||index===1&&offset!==0&&!/[:;\n]\s*$/u.test(str.slice(0,offset)+prefix))return all;
+   if(/^(?:рубл|копе|процент|тысяч|млн|миллион|мес\.|месяц|год|дн[яей]|день)/iu.test(str.slice(offset+all.length)))return all;
+   index++;return prefix+'• ';
+  });
+  // An explicitly illustrative count of actions (not a price, rate, term
+  // or balance) can be expressed without manufacturing a quantitative fact.
+  if(field==='advice')s=s.replace(/(?:как (?:необязательный )?пример|например)[,:]?\s*(?:на\s+)?\d{1,2}\s*[-–‑]\s*\d{1,2}\s+месяц(?:ев|а) (?:расходов|трат)(?!\s*(?:равн|—|=|это))/giu,'как условный пример — несколько месяцев расходов');
+  if(field==='advice')s=s.replace(/например,?\s+до\s+\d{1,2}\s*[-–‑]\s*\d{1,2}\s+раз в месяц/giu,'например, заранее ограничив частоту в месяц');
+  // Replace only the full label + exact formatted amount. A coincidentally
+  // equal number without role, a negative, a changed unit, or an ambiguous
+  // duplicate label must never be upgraded.
+  for(const f of facts){
+   if(f.unit!=='money'&&f.unit!=='percent'||facts.some(o=>o.ref!==f.ref&&fold(o.label)===fold(f.label)))continue;
+   const val=escape(f.display).replace(/[\u00a0\u202f ]+/gu,'\\s*').replace(',00','(?:[,.]00)?');
+   const rx=new RegExp('(?<![\\p{L}\\p{N}])('+escape(f.label)+'(?:\\s*[:—–]\\s*|\\s*\\())'+val+'(?![\\d\\p{L}])','giu');
+   s=s.replace(rx,(_all,prefix:string)=>prefix+'{'+f.ref+'}');
+  }
+  return s;
+ };
+ return {prepareText,maskDates};
+}
+// A period's surplus supplies no current reserve position. Identify an
+// affirmative/negative personal coverage claim or a false gap, not merely
+// mention of the related subject. Numbers are validated separately.
+export function incompatibleClaim(text:string,facts:AgentFact[],gap:'unknown'|'covered'|'short',stockConcept=false){
+ const s=fold(text),hasTarget=facts.some(f=>meaning(f)==='reserve_target');
+ if(hasTarget&&gap==='unknown'&&/(?:резерв|запас|подушк)[^.!?\n]{0,40}(?:уже (?:накоплен|сформирован|покры|собран|достаточ)|(?:полностью |не )?(?:накоплен|сформирован|покрыт|собран)(?![а-я])|уже покрывает)|(?:у вас (?:уже )?(?:есть|накоплен)|вы уже (?:накопили|сформировали))[^.!?\n]{0,40}(?:резерв|запас|подушк)/u.test(s))return 'AGENT_RESERVE_POSITION_UNPROVEN';
+ if(facts.some(f=>f.parts?.length)&&/(?:без|нет|отсутств|недостаточ|не хватает|не указан)[^.!?\n]{0,75}(?:разбивк|процент|комисси)|(?:процент|комисси|разбивк)[^.!?\n]{0,50}(?:неизвестн|нет данных|не указан)/u.test(s))return 'AGENT_PARTITION_ALREADY_KNOWN';
+ if(stockConcept&&/(?:укажите|предоставьте|соберите|не хватает|невозможно (?:сказать|утверждать)|без данных)[^.!?\n]{0,100}(?:поступлен|баланс|остат)/u.test(s))return 'AGENT_CONCEPT_NEEDS_NO_BALANCE';
+ return undefined;
+}
+
+export function isIntakeForm(s:string){
+ const t=fold(s);return /(?:укажите|назовите|перечислите|предоставьте|соберите следующие данные)/u.test(t)&&((t.match(/[,;]/gu)??[]).length>=4||(t.match(/(?:^|\s)[1-9][.)]\s|•/gu)??[]).length>=3);
+}

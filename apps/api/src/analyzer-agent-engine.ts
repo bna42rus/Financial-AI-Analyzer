@@ -1,3 +1,4 @@
+import {meaning as factMeaning} from '../../../packages/analyzer/src/agent/facts.ts';
 import {explicitAdvisoryProposal} from './analyzer-agent-explicit-proposal.ts';
 import {createHash} from 'node:crypto';
 import {taskFor,closedWindow,mayPrepare,relativeGoal} from '../../../packages/analyzer/src/agent/advice-basis.ts';
@@ -89,7 +90,7 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
    return 'conditional';
   },comparable:(a,b,op)=>{
    if(a.ref===b.ref||a.unit!==b.unit&&op!=='percentage'&&op!=='divide'&&op!=='multiply')return false;
-   if(a.sourceKind!==b.sourceKind||a.coverage==='unknown'||b.coverage==='unknown')return false;
+   if(factMeaning(a)!==factMeaning(b)||a.sourceKind!==b.sourceKind||a.coverage==='unknown'||b.coverage==='unknown')return false;
    // Matched metric, role and horizon before comparing alternatives.
    return a.label===b.label&&canonicalFinancial(a.period??null)===canonicalFinancial(b.period??null);
   }});
@@ -105,8 +106,8 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
   for(const s of prior.citations??[]){const id=tools.sources.add(basis,{...s,id:s.ref,facts:[]});sourceMap.set(s.ref,id);}
   for(const f of prior.facts??[]){
    if(f.dependencies.some(d=>!refMap.has(d))||f.sourceRefs.some(r=>!sourceMap.has(r)))continue;
-   const already=tools.facts.list(basis).find(k=>k.label===f.label&&k.unit===f.unit&&k.value===f.value&&k.sourceKind===f.sourceKind&&k.coverage===f.coverage&&canonicalFinancial(k.period)===canonicalFinancial(f.period)&&canonicalFinancial(k.bindFields)===canonicalFinancial(f.bindFields)&&k.dependencies.length===0&&f.dependencies.length===0&&k.sourceRefs.length===0&&f.sourceRefs.length===0);
-   const id=already?.ref??tools.facts.add(basis,{label:f.label,value:f.value,...(f.parts?{parts:f.parts}:{}),...(f.bindKind?{bindKind:f.bindKind}:{}),unit:f.unit,coverage:f.coverage,sourceKind:f.sourceKind,bindFields:f.bindFields,period:f.period,dependencies:f.dependencies.map(d=>refMap.get(d)!),sourceRefs:f.sourceRefs.map(r=>sourceMap.get(r)!)});
+   const already=tools.facts.list(basis).find(k=>k.meaning===f.meaning&&k.label===f.label&&k.unit===f.unit&&k.value===f.value&&k.sourceKind===f.sourceKind&&k.coverage===f.coverage&&canonicalFinancial(k.period)===canonicalFinancial(f.period)&&canonicalFinancial(k.bindFields)===canonicalFinancial(f.bindFields)&&k.dependencies.length===0&&f.dependencies.length===0&&k.sourceRefs.length===0&&f.sourceRefs.length===0);
+   const id=already?.ref??tools.facts.add(basis,{...(f.outputKey?{outputKey:f.outputKey}:{}),label:f.label,value:f.value,...(f.reserveBasis?{reserveBasis:f.reserveBasis}:{}),...(f.meaning?{meaning:f.meaning}:{}),...(f.parts?{parts:f.parts}:{}),...(f.bindKind?{bindKind:f.bindKind}:{}),unit:f.unit,coverage:f.coverage,sourceKind:f.sourceKind,bindFields:f.bindFields,period:f.period,dependencies:f.dependencies.map(d=>refMap.get(d)!),sourceRefs:f.sourceRefs.map(r=>sourceMap.get(r)!)});
    refMap.set(f.ref,id);
   }
  }
@@ -119,7 +120,7 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
    if(agree){const plan=goalPlan(native);if('execution'in plan){const calc=calculateFinancial(plan.execution.input);
     if(plan.execution.input.kind==='goal_term'&&plan.execution.input.annualRatePercent==='0')tools.facts.add(basis,{label:'Доступное базовое пополнение',unit:'money',value:calculatorRublesMinor(plan.execution.input.monthlyAdditionRubles),coverage:'conditional',sourceKind:'calculation',dependencies:known.map(v=>v.ref),sourceRefs:[]});
     for(const f of sectionFacts({index:1,label:'Базовый сценарий',calculation:calc})){
-     const isMonth=f.unit==='count'&&f.label==='Срок, месяцев';tools.facts.add(basis,{label:f.label+(isMonth?' (базовый сценарий)':''),value:f.value,unit:isMonth?'months':f.unit,sourceKind:'calculation',coverage:'conditional',dependencies:known.map(v=>v.ref),sourceRefs:[],bindFields:isMonth?['months']:[]});
+     const isMonth=f.unit==='count'&&f.label==='Срок, месяцев';tools.facts.add(basis,{label:f.label+(isMonth?' (базовый сценарий)':''),value:f.value,meaning:'forecast',unit:isMonth?'months':f.unit,sourceKind:'calculation',coverage:'conditional',dependencies:known.map(v=>v.ref),sourceRefs:[],bindFields:isMonth?['months']:[]});
     }}}
   }catch{/* No complete comparable baseline: the goal/inputs still go to the agent. */}
  }
@@ -151,12 +152,12 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  }
  const catalog=tools.registry.catalog();
  const initial=catalog.filter(d=>d.id!=='calculator.run').map(v=>({tool:v.id,schema:tools.registry.describe(v.id).inputSchema}));
- const result=await runAgentLoop({task,prepared,limits:policy,basis,facts:tools.facts,sources:tools.sources,registry:tools.registry,scopes:tools.scopes,previous:input.previous,
+ const result=await runAgentLoop({stockConcept:stockFlowConcept,task,prepared,limits:policy,basis,facts:tools.facts,sources:tools.sources,registry:tools.registry,scopes:tools.scopes,previous:input.previous,
   known,webPolicy:tools.web?.fingerprint,restoreWeb:tools.web?.restore,consultation:consultationIntent(e.question)||!!shifted||!!task,question:e.question,date:e.date,timezone:ctx.calendar.timezone,initialSchemas:initial,missingFields:required,deadline,now:()=>performance.now(),
   guard:()=>ctx.within(async()=>{}),records:()=>journal.receipt.toolSteps??[],record:s=>journal.recordToolStep!(s),digest:s=>createHash('sha256').update(s).digest('hex'),
   ask:async(i,prompt,wire)=>{
-   const step=wire as {missing:string[];canUseTools:boolean;toolBudget:number;schemas:{tool:string;schema:unknown;kind?:string}[]};
-   const schema=actionSchema(step.schemas,step.missing,consultationIntent(e.question)||!!shifted||!!task,step.canUseTools,Math.min(16,step.toolBudget));
+   const step=wire as {confirmed:{ref:string}[];missing:string[];canUseTools:boolean;toolBudget:number;schemas:{tool:string;schema:unknown;kind?:string}[]};
+   const schema=actionSchema(step.schemas,step.missing,consultationIntent(e.question)||!!shifted||!!task,step.canUseTools,Math.min(16,step.toolBudget),step.confirmed.map(f=>f.ref));
    const call={phase:'agent_action' as const,protocol:agentVersion,prompt,input:wire,schema};
    if(Buffer.byteLength(assistantWireBody(call,model.bound,'cashneuro-intent-prototype/1'))>policy.maxContextBytes)throw new Error('AGENT_CONTEXT_LIMIT');
    return (await agentModelCall(model,journal,call,i,deadline)).value;
@@ -168,6 +169,6 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  const base={advice:true as const,replayed:false,historical:false,asOfRevision:e.dataRevision,understandingCalls:journal.receipt.calls.length};
  const turn:AgentTurnResult=advice.status==='complete'?{...base,status:'completed',outcome:{kind:'agent_answer',requestId:e.requestId}}:
   {...base,status:advice.status==='clarify'?'ambiguous':advice.status,code:advice.status==='clarify'?'TASK_CLARIFICATION_REQUIRED':advice.status==='partial'?'AGENT_PARTIAL':'AGENT_UNAVAILABLE'};
- return {result:turn,agentTrace:{...(ctx.nativeAgentEvidence?{nativeFacts:tools.facts.list(basis).slice(0,128).map(f=>({label:f.label,value:f.value,...(f.parts?{parts:f.parts}:{}),...(f.bindKind?{bindKind:f.bindKind}:{}),unit:f.unit,coverage:f.coverage,sourceKind:f.sourceKind,...(known.some(k=>k.ref===f.ref)?{field:known.find(k=>k.ref===f.ref)!.field}:{})}))}:{}),answerOrigin:result.origin,actionIssues:result.issues??[],protocol:agentVersion,contextVersion:'agent-context/1',promptSha256:createHash('sha256').update(agentSystemPrompt).digest('hex'),tools:tools.registry.catalog().map(t=>t.id),modelCalls:journal.receipt.calls.length,toolActions:result.toolCalls,elapsedMs:Math.round(performance.now()-started)},answer:{registryVersion,mode:advice.status==='clarify'?'clarification':advice.status==='unavailable'?'unavailable':'ai',text,advice,
+ return {result:turn,agentTrace:{...(ctx.nativeAgentEvidence?{nativeFacts:tools.facts.list(basis).slice(0,128).map(f=>({label:f.label,value:f.value,...(f.reserveBasis?{reserveBasis:f.reserveBasis}:{}),...(f.meaning?{meaning:f.meaning}:{}),...(f.parts?{parts:f.parts}:{}),...(f.bindKind?{bindKind:f.bindKind}:{}),unit:f.unit,coverage:f.coverage,sourceKind:f.sourceKind,...(known.some(k=>k.ref===f.ref)?{field:known.find(k=>k.ref===f.ref)!.field}:{})}))}:{}),answerOrigin:result.origin,actionIssues:result.issues??[],protocol:agentVersion,contextVersion:'agent-context/1',promptSha256:createHash('sha256').update(agentSystemPrompt).digest('hex'),tools:tools.registry.catalog().map(t=>t.id),modelCalls:journal.receipt.calls.length,toolActions:result.toolCalls,elapsedMs:Math.round(performance.now()-started)},answer:{registryVersion,mode:advice.status==='clarify'?'clarification':advice.status==='unavailable'?'unavailable':'ai',text,advice,
   ...(result.options?.length?{entityChoices:result.options.map(label=>({label,reply:label}))}:{})},dependencyIds:[...deps]};
 }

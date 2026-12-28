@@ -9,23 +9,26 @@ class Cycle(unittest.TestCase):
    tmp=Path(td);log=tmp/'log';(tmp/'systemctl').write_text('#!/bin/sh\necho /srv/cashneuro/staging/backend-releases/$S/apps/api\n');(tmp/'sudo').write_text('''#!/bin/sh
 case "$*" in
 *"-IB -c "*) echo "$EXISTS";;
-*"staging_owner.py targeted-prepare "*)echo prepare >>"$LOG";echo "$READY";exit "$PR";;
+*"staging_owner.py targeted-prepare "*)echo prepare >>"$LOG";if [ -n "$LOCKROW" ] && [ "$(grep -c ^prepare "$LOG")" = 1 ];then printf '%s\\n' "$LOCKROW" '{"allDatasetsReady":false,"targetedVerified":true,"paidCalls":0}';exit 2;fi;echo "$READY";exit "$PR";;
 *"staging_owner.py targeted-run "*)echo submit >>"$LOG";exit "$RC";;
 *"staging_owner.py targeted-status "*)echo report >>"$LOG";;
 *"quality-report.py "*)echo quality >>"$LOG";exit "$QC";;
 *)echo forbidden >>"$LOG";exit 77;;
 esac
 ''')
-   for f in ['systemctl','sudo']:(tmp/f).chmod(0o700)
-   def call(*,exists='0',ready='{"targetedVerified":true,"allDatasetsReady":true,"fullOfflineNotRequested":true,"paidCalls":0,"formalAcceptance":false}',pr=0,rc=0,qc=0,cap='95.40'):
-    log.write_text('');env={**os.environ,'PATH':str(tmp)+':'+os.environ['PATH'],'S':sha,'EXISTS':exists,'LOG':str(log),'RC':str(rc),'PR':str(pr),'QC':str(qc),'READY':ready}
+   (tmp/'sleep').write_text('#!/bin/sh\nexit 0\n')
+   for f in ['systemctl','sudo','sleep']:(tmp/f).chmod(0o700)
+   def call(*,exists='0',ready='{"targetedVerified":true,"allDatasetsReady":true,"fullOfflineNotRequested":true,"paidCalls":0,"formalAcceptance":false}',pr=0,rc=0,qc=0,lockrow='',cap='92.80'):
+    log.write_text('');env={**os.environ,'PATH':str(tmp)+':'+os.environ['PATH'],'S':sha,'EXISTS':exists,'LOG':str(log),'RC':str(rc),'PR':str(pr),'LOCKROW':lockrow,'QC':str(qc),'READY':ready}
     r=subprocess.run(['bash',str(script),str(repo),sha,tree,'--max-rub',cap,'--confirm','targeted-smoke-v1'],cwd=tmp,env=env,capture_output=True);return r.returncode,log.read_text().splitlines()
    self.assertEqual(call(),(0,['prepare','submit','quality']))
    self.assertEqual(call(rc=3,qc=4),(3,['prepare','submit','quality']))
    self.assertEqual(call(rc=2),(2,['prepare','submit']))
+   self.assertEqual(call(lockrow='{"dataset":"credit_ledger","renewal":"blocked","code":"STAGING_PROMOTION_LOCK_BUSY"}'),(0,['prepare','prepare','submit','quality']))
+   self.assertEqual(call(lockrow='{"dataset":"credit_ledger","renewal":"blocked","code":"CHANGED"}'),(2,['prepare']))
    self.assertEqual(call(exists='1'),(0,['report','quality']))
    self.assertNotEqual(call(ready='{}')[0],0);self.assertEqual(call(pr=2),(2,['prepare']))
-   self.assertNotEqual(call(cap='95.41')[0],0);self.assertNotIn('submit',call(ready='{}')[1])
+   self.assertNotEqual(call(cap='92.81')[0],0);self.assertNotIn('submit',call(ready='{}')[1])
  def test_rubric_requires_grounded_figures_and_does_not_confuse_credit_with_liquidity(self):
   import runpy
   judge=runpy.run_path(str(Path(__file__).parent/'quality-report.py'))['assess3']
@@ -40,4 +43,13 @@ esac
   row={'observed':ob,'status':'PASS'}
   self.assertIn('answered_requested_method',assess('liquidity',1,row))
   ob['answer']='Стоимость 10 000 ₽ ₽, проценты 8 000 и комиссии 2 000.';self.assertIn('single_unit',assess('payment-split',1,row));self.assertIn('verified_component_breakdown',assess('payment-split',1,row))
+ def test_v5_rejects_flow_as_stock_and_false_gaps_even_with_green_baseline(self):
+  import runpy
+  assess=runpy.run_path(str(Path(__file__).parent/'quality-report.py'))['assess5']
+  def checks(case,idx,text):
+   return assess(case,idx,{'status':'PASS','observed':{'state':'reconciled','answer':text,'advice':{'status':'complete','blocks':[{'kind':'recommendation','text':'Сверьте условия.'}]},'facts':[]}})
+  self.assertIn('flow_is_not_funded_reserve',checks('saving-plan',1,'Средний поток выше цели. Значит, резерв уже покрыт.'))
+  self.assertIn('no_false_missing_parts',checks('payment-split',1,'Без отдельных фактов по процентам нельзя назвать сумму. Разбивка приложена.'))
+  self.assertIn('no_personal_data_needed',checks('cashflow-vs-assets',1,'Укажите текущий баланс и поступления.'))
+  self.assertIn('no_intake_form_for_method',checks('payment-split',2,'Укажите: сумму, срок, остаток, налог, комиссию, ставку.'))
 if __name__=='__main__':unittest.main()

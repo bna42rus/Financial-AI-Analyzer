@@ -191,3 +191,36 @@ test('a newly selected calculator can ask for its own required operand without a
  const locked={name:'query_finances' as const,metric:'expenses' as const,grouping:'none' as const,comparison:'none' as const,filter:{bankId:'tbank' as const}};
  const ctx=prepareAgentContext(env,undefined,locked);assert.equal(ctx.issuedQueries.length,1);assert.equal(ctx.issuedQueries[0]?.query.filter.bankId,'tbank');
 });
+
+test('writer projection has one monetary scale even in nested partitions; stock and flow are not interchangeable',async()=>{
+ const {writerFact,reserveCoverage}=await import('../src/agent/facts.ts');
+ const {facts}=setup([],async()=>{}),day='2026-10-31';
+ const money=(label:string,value:string,meaning:import('../src/agent/facts.ts').Meaning)=>facts.get(basis,facts.add(basis,{label,value,unit:'money',sourceKind:'ledger',coverage:'exact',meaning,dependencies:[],sourceRefs:[],...(['reserve_stock','reserve_target'].includes(meaning)?{reserveBasis:{purpose:'emergency',asOf:day}}:{})}));
+ const flow=money('Движение за период','17450000','flow'),target=money('Цель на дату','9150000','reserve_target'),stock=money('Проверенный резерв','9000000','reserve_stock');
+ assert.equal(writerFact(flow).value,'174500.00');assert.equal(reserveCoverage([flow,target],day),'unknown');
+ assert.equal(reserveCoverage([stock,target],day),'short');assert.equal(reserveCoverage([stock,target],'2026-11-01'),'unknown');assert.equal(reserveCoverage([stock,target,{...target,value:'1'}],day),'unknown');
+ assert.equal(reserveCoverage([{...stock,value:'9150000'},target],day),'covered');assert.equal(reserveCoverage([{...stock,coverage:'partial'},target],day),'unknown');
+ const g=facts.get(basis,facts.add(basis,{label:'Возврат займа',value:'4000000',unit:'money',meaning:'payment',sourceKind:'ledger',coverage:'partial',parts:[{label:'Погашение',value:'3000000'},{label:'Цена кредита',value:'1000000',parts:[{label:'Проценты',value:'800000'},{label:'Комиссия',value:'200000'}]}],dependencies:[],sourceRefs:[]}));
+ const w=writerFact(g);assert.equal(w.value,'40000.00');assert.match(JSON.stringify(w.parts),/8.000,00 ₽/u);assert.doesNotMatch(JSON.stringify(w),/4000000|3000000|1000000|800000|200000/u);
+});
+
+test('scoped publication allows list layout and verified months, rejects scale changes and invented yields',async()=>{
+ const {writerPolicy,incompatibleClaim}=await import('../src/agent/writer-policy.ts'),{modelAction}=await import('../src/agent/model-wire.ts');
+ const {p,facts}=setup([],async()=>{});const id=facts.add(basis,{label:'Питание',unit:'money',value:'400000',coverage:'partial',meaning:'flow',sourceKind:'ledger',period:{from:'2026-10-01',through:'2026-10-31'},dependencies:[],sourceRefs:[]});
+ const scope={...writerPolicy(facts.list(basis)),maxCalls:3,admitted:p.registry.admitted,checkArgs:p.registry.validate,fact:(r:string)=>facts.get(basis,r),source:()=>{},missingField:()=>false};
+ const publish=(answer:string,advice='При необходимости пересмотрите необязательные покупки.')=>modelAction({kind:'finish',answer,advice,show:[id]},scope,[],()=>null).action;
+ assert.equal(publish('В октябре 2026 года: 1) проверьте необходимость; 2) уточните последствия. Питание — 4 000 ₽.').kind,'finish');
+ assert.throws(()=>publish('В ноябре 2026 года расходы выросли.'));assert.throws(()=>publish('Питание — 400000 ₽.'));assert.throws(()=>publish('При 12,5% накопите за 23 месяца.'));assert.throws(()=>publish('Критерии: 1) рублей достаточно.'));
+ assert.equal(publish('Проверьте необходимость покупки и условия договора. '.repeat(24)).kind,'finish');
+ const candidate=facts.get(basis,id);assert.ok(incompatibleClaim('Значит, резерв уже покрыт.',[{...candidate,meaning:'reserve_target'}],'unknown'));
+ assert.ok(incompatibleClaim('Без отдельных фактов по процентам сумму не определить.',[{...candidate,parts:[{label:'Проценты',value:candidate.value}]}],'unknown'));
+ assert.ok(incompatibleClaim('Укажите текущий баланс и поступления.',[],'unknown',true));
+});
+
+test('fact handles do not grant the writer permission to relabel period cashflow as money on hand',async()=>{
+ const {p,facts}=setup([],async()=>{});p.consultation=false;
+ const ref=facts.add(basis,{label:'Избыток поступлений за период',unit:'money',value:'1234567',meaning:'flow',sourceKind:'ledger',coverage:'partial',dependencies:[],sourceRefs:[]});
+ p.ask=async()=>({kind:'finish',answer:'Свободных денег для немедленного перевода: {'+ref+'}. Проверьте обязательные платежи.',next:'Сверить остатки?'});
+ const r=await runAgentLoop(p);const text=r.advice.blocks.map(b=>b.text).join(' ');
+ assert.doesNotMatch(text,/для немедленного перевода/);assert.match(text,/Избыток поступлений за период: 12\s?345,67 ₽/);assert.match(text,/Проверьте обязательные платежи/);
+});

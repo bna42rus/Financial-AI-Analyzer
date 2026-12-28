@@ -37,9 +37,9 @@ export function cashflowAdapter({env,basis,calendar,within,keepLineage}:Input):T
      await keepLineage({transactionIds:v.dependencyIds,fileIds:[]},db);const evidence=assessMonthlyFlow(period,r.operationCount,r.monthlyObservations,cov);
      if(!r.operationCount&&evidence?.status!=='reconciled')continue;any=true;
      const n=fullCalendarMonths(period),total=r.totals[metric];if(n!==12||total===undefined)continue;
-     if(evidence?.status!=='reconciled'){facts.push({label:'Наблюдаемые '+(metric==='income'?'доходы':'расходы')+' за год',value:total,unit:'money',coverage:'partial',sourceKind:'ledger',period,dependencies:[],sourceRefs:[]});continue;}
+     if(evidence?.status!=='reconciled'){facts.push({meaning:'flow',label:'Наблюдаемые '+(metric==='income'?'доходы':'расходы')+' за год',value:total,unit:'money',coverage:'partial',sourceKind:'ledger',period,dependencies:[],sourceRefs:[]});continue;}
      // Round the exact recorded year sum to a minor-unit mean, symmetrically.
-     const t=BigInt(total),a=t<0n?-t:t,vv=(a+6n)/12n;facts.push({label,value:String(t<0n?-vv:vv),unit:'money',coverage:'exact',sourceKind:'ledger',period,dependencies:[],sourceRefs:[],bindFields:[role]});
+     const t=BigInt(total),a=t<0n?-t:t,vv=(a+6n)/12n;facts.push({meaning:'flow',label,value:String(t<0n?-vv:vv),unit:'money',coverage:'exact',sourceKind:'ledger',period,dependencies:[],sourceRefs:[],bindFields:[role]});
     }
     if(!any||!facts.length)return unavailable('AGENT_NO_CONFIRMED_LEDGER_DATA');
     return {status:facts.every(f=>f.coverage==='exact')?'ok':'partial',facts,warnings:['AGENT_FLOWS_NOT_TOTAL_ASSETS']};
@@ -54,10 +54,10 @@ export function cashflowAdapter({env,basis,calendar,within,keepLineage}:Input):T
    const h=buildGoalBudget(queries,results,{dataRevision:env.dataRevision,accessRevision:env.accessRevision,global:{revision:env.global.revision},date:env.date,timezone:env.timezone});
    if(h.months.every(m=>m.operationCount==='0')&&h.coverageAssessment?.status!=='reconciled')return unavailable('AGENT_NO_CONFIRMED_LEDGER_DATA');
    const exact=h.eligible&&h.coverageAssessment?.status==='reconciled',coverage=exact?'exact':'partial',period={from,through};
-   const add=(label:string,value:string,bindFields:string[]=[])=>facts.push({label,value,unit:'money',sourceKind:'ledger',coverage,period,dependencies:[],sourceRefs:[],bindFields:exact?bindFields:[]});
+   const add=(label:string,value:string,bindFields:string[]=[],meaning:NewFact['meaning']='flow')=>facts.push({meaning,...(meaning==='reserve_target'?{reserveBasis:{purpose:'emergency',asOf:env.date}}:{}),label,value,unit:'money',sourceKind:'ledger',coverage,period,dependencies:[],sourceRefs:[],bindFields:exact?bindFields:[]});
    add('Средний доход в месяц за три месяца',h.averageIncomeMinor,['monthlyIncomeRubles']);add('Средний обязательный и наблюдаемый отток в месяц',h.averageOutflowMinor,['monthlyExpensesRubles']);
    add('Средний остаток после учтённых оттоков',h.averageRemainingMinor);add('Наименьший остаток месяца',h.minimumRemainingMinor);
-   if(h.stress)for(const v of h.stress.reserveScenarios)if(v.months===1||v.months===3)add('Сценарный запас на '+v.months+' мес. наблюдаемого пикового оттока',v.targetMinor);
+   if(h.stress)for(const v of h.stress.reserveScenarios)if(v.months===1||v.months===3)add('Сценарный запас на '+v.months+' мес. наблюдаемого пикового оттока',v.targetMinor,[],'reserve_target');
    for(const c of h.optimization?.recurring.slice(0,6)??[])add('Повторяющиеся расходы для разбора: '+c.label,c.minimumMinor);
    // No automatic binding of all remaining money as a monthly pledge.
    return {status:exact?'ok':'partial',facts,warnings:['AGENT_RESERVE_AND_OTHER_GOALS_NOT_DEDUCTED',...(!exact?['AGENT_LEDGER_COVERAGE_PARTIAL']:[])]};

@@ -55,6 +55,7 @@ export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:P
      if(!answer.result.operationCount&&coverage!=='exact')return empty('AGENT_NO_CONFIRMED_LEDGER_DATA');
      const {from,through}=query.filter,period=from&&through?{from,through}:undefined;
      const facts=sectionFacts({index:1,label,answer}).map(f=>fact(f,coverage,period));
+     for(const f of facts)if(f.unit==='money')f.meaning=parts&&f.outputKey==='total'?'payment':['expenses','income','loan_costs','loan_payments','fees','loan_principal'].includes(query.metric)?'flow':'observation';
      const total=facts.find(f=>f.outputKey==='total');if(total&&parts)total.parts=parts;
      return {status:coverage==='exact'?'ok':'partial',facts,warnings:coverage==='exact'?[]:['AGENT_LEDGER_COVERAGE_PARTIAL']};
     }});
