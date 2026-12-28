@@ -6390,7 +6390,7 @@ test('B: agent owned read adapter agrees with ordinary API, carries private line
  const book=new LedgerScopeBook(basis),scopeRef=book.issue(basis,'Расходы за месяц',raw.query);
  const empty=book.issue(basis,'Месяц без выписки',{...raw.query,filter:{from:'2010-01-01',through:'2010-01-31'}});
  const factBook=new AgentFacts(basis);const retained:{transactionIds:readonly string[];fileIds:readonly string[]}[]=[];
- const adapters=assembleOwnedAgentReads({basis,book,calendar:{now:new Date('2026-12-01T10:00:00Z'),timezone:'Europe/Moscow'},within,keepLineage:l=>{retained.push(l);},allowBudget:r=>r.view==='actual'});
+ const adapters=assembleOwnedAgentReads({basis,book,calendar:{now:new Date('2026-12-01T10:00:00Z'),timezone:'Europe/Moscow'},within,keepLineage:l=>{retained.push(l);},allowBudget:r=>r.view==='actual',allowObligations:true});
  const reg=new AgentRegistry({basis,check:async()=>basis},factBook,adapters);
  const c={id:'c1',tool:'ledger.query',toolVersion:'1',args:{scopeRef},bindings:[],after:[]};
  await assert.rejects(reg.execute({...c,args:{scopeRef:'r9'}}));await assert.rejects(reg.execute({...c,args:{scopeRef,ownerId:'second'}}));assert.equal(retained.length,0);
@@ -6398,6 +6398,9 @@ test('B: agent owned read adapter agrees with ordinary API, carries private line
  assert.equal(raw.result.operationCount,2);assert.equal(value.status,'partial');assert.equal(value.facts[0]?.value,'24690');assert.equal(value.facts[0]?.value,raw.analysis.value);
  const missing=await reg.execute({...c,id:'c2',args:{scopeRef:empty}});assert.equal(missing.status,'unavailable');assert.deepEqual(missing.facts,[]);
  const budget={...c,id:'c3',tool:'analytics.read',args:{view:'actual'}};
+ assert.ok(reg.admitted('ledger.details','1'),JSON.stringify(raw.query));
+ const detailed=await reg.execute({...c,id:'c4',tool:'ledger.details'});assert.equal(detailed.status,'partial');assert.ok(detailed.facts.some(f=>f.value==='24690'));
+ const obligations=await reg.execute({...c,id:'c5',tool:'obligations.read',args:{}});assert.equal(obligations.status,'unavailable');
  const br=await reg.execute(budget);assert.ok(['partial','unavailable'].includes(br.status));await assert.rejects(reg.execute({...budget,args:{view:'forecast'}}),/SCOPE_DENIED/);
  assert.equal(calls,0);assert.equal(Object.hasOwn(value,'transactionIds'),false);
 });

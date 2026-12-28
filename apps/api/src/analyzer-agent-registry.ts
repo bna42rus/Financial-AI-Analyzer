@@ -1,0 +1,33 @@
+import {AgentFacts,type AgentBasis} from '../../../packages/analyzer/src/agent/facts.ts';
+import {LedgerScopeBook} from '../../../packages/analyzer/src/agent/read-tools.ts';
+import {AgentRegistry,calculatorAdapter,type Guard} from '../../../packages/analyzer/src/agent/registry.ts';
+import {scenarioAdapters} from '../../../packages/analyzer/src/agent/scenarios.ts';
+import {referenceAdapter,SourceBook} from '../../../packages/analyzer/src/agent/reference.ts';
+import {historyAdapter,proposalAdapter} from '../../../packages/analyzer/src/agent/other-tools.ts';
+import type {State} from '../../../packages/analyzer/src/next/tasks.ts';
+import type {Query} from '../../../packages/analyzer/src/registry.ts';
+import type {NextChange} from '../../../packages/analyzer/src/next/change.ts';
+import type {AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
+import {assembleOwnedAgentReads} from './analyzer-agent-tools.ts';
+import {prepareAssistantChange} from './assistant-changes.ts';
+import {readReference} from './reference-directory.ts';
+type Input=Omit<Parameters<typeof assembleOwnedAgentReads>[0],'book'> & {questionDate:string;state:State;guard:Guard['check'];
+ issuedQueries:readonly {label:string;query:Query}[];ground:Parameters<typeof calculatorAdapter>[0];comparable:Parameters<typeof scenarioAdapters>[0];
+ reference?:true;explicitProposal?:{change:NextChange;sourceAnswerId:string|null}};
+/** Server-only assembly: no new public endpoint, independent budget or writes.
+ * A writable preview adapter exists only with an explicit, server-compiled
+ * proposal. Keep the actual preview out of model context and use ordinary UI. */
+export function assembleAgentTools(input:Input){
+ const basis:AgentBasis=Object.freeze({...input.basis}),book=new LedgerScopeBook(basis),sources=new SourceBook(basis,input.questionDate);
+ const facts=new AgentFacts(basis,128,ref=>sources.has(basis,ref)),offer=input.explicitProposal?structuredClone(input.explicitProposal):null;
+ let preview:AssistantProposal|null=null;
+ for(const {label,query} of input.issuedQueries)book.issue(basis,label,query);
+ const adapters=[calculatorAdapter(input.ground),...scenarioAdapters(input.comparable),...assembleOwnedAgentReads({...input,basis,book})];
+ const history=historyAdapter(basis,input.state);if(history)adapters.push(history);
+ if(input.reference)adapters.push(referenceAdapter(basis,sources,request=>input.within(db=>readReference(db,request,input.questionDate))));
+ if(offer)adapters.push(proposalAdapter(basis,async()=>{if(preview)return;
+  preview=await input.within(db=>prepareAssistantChange(db,basis.ownerId,basis.requestId,offer.change,offer.sourceAnswerId,basis.chatId));
+ }));
+ return {basis,facts,sources,scopes:book.handles(basis),registry:new AgentRegistry({basis,check:input.guard},facts,adapters),
+  preview:():AssistantProposal|null=>preview&&structuredClone(preview)};
+}

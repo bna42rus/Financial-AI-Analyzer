@@ -6,6 +6,9 @@ import {calculateAnalyzerQuery} from './analyzer.ts';
 import {operationsDataset} from './operations.ts';
 import {readAnalyzerBudgets} from './analyzer-budget-read.ts';
 import {readStatementCoverageWithLineage} from './import-statement-coverage.ts';
+import {obligationBook} from './obligations.ts';
+import {prepareFinance} from './finance.ts';
+import {obligationAdapter} from '../../../packages/analyzer/src/agent/other-tools.ts';
 import {calendarDay} from '../../../packages/finance-core/src/budgets.ts';
 type Within=<T>(fn:(db:PoolClient)=>Promise<T>)=>Promise<T>;
 type Lineage={transactionIds:readonly string[];fileIds:readonly string[]};
@@ -13,9 +16,9 @@ type Lineage={transactionIds:readonly string[];fileIds:readonly string[]};
  * Data never comes from model-supplied identities. The caller must retain
  * lineage (privately) for final publication and source erasure. */
 export function assembleOwnedAgentReads(input:{basis:AgentBasis;book:LedgerScopeBook;calendar:{now:Date;timezone:string};within:Within;
- keepLineage:(l:Lineage)=>void;allowBudget?:(r:BudgetTaskRequest)=>boolean}){
+ keepLineage:(l:Lineage)=>void;allowObligations?:true;allowBudget?:(r:BudgetTaskRequest)=>boolean}){
  const {basis,book,calendar,within,keepLineage}=input;
- return nativeReadAdapters(basis,book,{
+ const adapters=nativeReadAdapters(basis,book,{
   ledger:query=>within(async db=>{
    const dataset=await operationsDataset(db,basis.ownerId);
    if(dataset.state.generation!==basis.generation||dataset.state.revision!==basis.dataRevision)throw new TypeError('AGENT_BASIS_CHANGED');
@@ -41,4 +44,9 @@ export function assembleOwnedAgentReads(input:{basis:AgentBasis;book:LedgerScope
    keepLineage({transactionIds:result.dependencyIds,fileIds:[]});return result.value;
   })}:{})
  },input.allowBudget??(()=>false));
+ if(input.allowObligations)adapters.push(obligationAdapter(basis,()=>within(async db=>{
+  const w=await prepareFinance(db,basis.ownerId);if(w.generation!==basis.generation||w.revision!==basis.dataRevision)throw new TypeError('AGENT_BASIS_CHANGED');
+  return obligationBook(db,basis.ownerId,w.generation,true);
+ })));
+ return adapters;
 }

@@ -1,0 +1,48 @@
+import {assertClosedSchema} from '../closed-schema.ts';
+import {financialSourceSchema,marketReferenceSchema,parseFinancialSourceRequest,sourceEvidenceChronology,uniqueSourceFact,type VerifiedSource,type FinancialSourceRequest,type FinancialSourcesResult} from '../financial-sources.ts';
+import {canonicalFinancial} from '../next/financial-equality.ts';
+import {assertSameAgentBasis,type AgentBasis,type NewFact} from './facts.ts';
+import {resultSummary,type ToolAdapter} from './registry.ts';
+
+type Citation={ref:string;url:string;title:string;retrievedAt:string;publishedDate?:string};
+export class SourceBook{
+ readonly #basis:AgentBasis;readonly #day:string;readonly #entries=new Map<string,Citation>();
+ constructor(b:AgentBasis,asOf:string){this.#basis=Object.freeze({...b});this.#day=asOf;}
+ add(b:AgentBasis,s:VerifiedSource):string{
+  assertSameAgentBasis(this.#basis,b);
+  const u=new URL(s.url);
+  // Only for links already verified by the corresponding server adapter; not
+  // a network permission. External access checks live in the public reader.
+  if(u.protocol!=='https:'||u.username||u.password||s.url.length>1500||s.title.length>256||!sourceEvidenceChronology(this.#day,s.retrievedAt,s.publishedDate))throw new TypeError('AGENT_SOURCE_INVALID');
+  const data={url:u.href,title:s.title,retrievedAt:s.retrievedAt,...(s.publishedDate?{publishedDate:s.publishedDate}:{})};
+  for(const [id,v] of this.#entries)if(v.url===data.url&&v.retrievedAt===data.retrievedAt&&v.title===data.title&&v.publishedDate===data.publishedDate)return id;
+  if(this.#entries.size>=40)throw new TypeError('AGENT_SOURCE_LIMIT');
+  const ref='src'+(this.#entries.size+1);this.#entries.set(ref,{ref,...data});return ref;
+ }
+ get(b:AgentBasis,r:string){assertSameAgentBasis(this.#basis,b);const s=this.#entries.get(r);if(!s)throw new TypeError('AGENT_SOURCE_UNKNOWN');return {...s};}
+ has(b:AgentBasis,r:string){assertSameAgentBasis(this.#basis,b);return this.#entries.has(r);}
+}
+export function referenceAdapter(basis:AgentBasis,sources:SourceBook,read:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>):ToolAdapter{
+ // readReference does not implement bank_offers. Do not expose that schema here.
+ const input={anyOf:[...financialSourceSchema.anyOf,marketReferenceSchema]};
+ return {descriptor:{id:'sources.reference',version:'1',effect:'public_read',title:'Проверенные справочные данные',description:'Даты, официальные рыночные ориентиры, курс и информация из действующего справочника.',inputSchema:input,outputSchema:resultSummary},
+  parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)throw new TypeError('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,input);return parseFinancialSourceRequest(c.args);},
+  async execute(raw,x){
+   const request=raw as FinancialSourceRequest;const result=await read(request);
+   if(result.version!=='cashneuro-financial-sources/1'||canonicalFinancial(request)!==canonicalFinancial(result.request))throw new TypeError('AGENT_SOURCE_RESULT_MISMATCH');
+   if(result.sources.length>8)throw new TypeError('AGENT_SOURCE_LIMIT');
+   const facts:NewFact[]=[];
+   for(const s of result.sources){
+    if(s.facts.length>32)throw new TypeError('AGENT_SOURCE_LIMIT');
+    const source=sources.add(x.basis,s);
+    for(const f of s.facts){
+     if(!uniqueSourceFact(s,f.label,f.unit)||!f.value.trim())continue;
+     // Keep the published qualifier in the text: e.g. “до 12%” is not a
+     // confirmed individual rate and must not become an arithmetic operand.
+     const money=f.unit==='money'&&typeof f.minor==='string'&&/^-?(0|[1-9]\d{0,31})$/.test(f.minor);
+     facts.push({label:f.label,value:money?f.minor!:f.value,unit:money?'money':'text',coverage:'exact',sourceKind:'public',dependencies:[],sourceRefs:[source]});
+    }
+   }
+   return {status:facts.length?'ok':'unavailable',facts,warnings:facts.length?[]:['AGENT_SOURCE_UNAVAILABLE']};
+  }};
+}

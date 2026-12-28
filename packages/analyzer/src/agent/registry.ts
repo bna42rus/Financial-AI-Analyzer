@@ -11,7 +11,7 @@ import {assertClosedSchema} from '../closed-schema.ts';
 export type ToolEffect='read'|'calculate'|'public_read'|'propose';
 export type ToolStatus='ok'|'partial'|'needs_input'|'unavailable'|'denied'|'failed';
 export type Descriptor={id:string;version:'1';title:string;description:string;effect:ToolEffect;inputSchema:unknown;outputSchema:unknown};
-export type ToolOutput={status:ToolStatus;facts:AgentFact[];warnings:string[];descriptions?:{id:string;version:string;schema:unknown}[]};
+export type ToolOutput={status:ToolStatus;facts:AgentFact[];warnings:string[];descriptions?:{id:string;version:string;kind?:string;schema:unknown}[]};
 export type ToolResult=ToolOutput & {callId:string;toolId:string;toolVersion:string};
 type AdapterOutput=Omit<ToolOutput,'facts'> & {facts:NewFact[]};
 type Context={basis:AgentBasis;facts:Pick<AgentFacts,'get'>};
@@ -27,6 +27,21 @@ export class AgentRegistry{
   for(const entry of adapters){
    if(this.#entries.has(entry.descriptor.id)||!/^[a-z]+\.[a-z]+$/u.test(entry.descriptor.id)||entry.descriptor.version!=='1')invalid('AGENT_TOOL_REGISTRATION_INVALID');
    this.#entries.set(entry.descriptor.id,{descriptor:structuredClone(entry.descriptor),parse:entry.parse,execute:entry.execute});
+  }
+  if(adapters.length){
+   const discovery=(calculator:boolean):ToolAdapter=>{
+    const ids=[...this.#entries.keys()],id=calculator?'calculator.describe':'catalog.describe';
+    const kinds=calculatorCapabilities.map(c=>c.kind);
+    const input=calculator?{type:'object',properties:{kind:{type:'string',enum:kinds}},required:['kind'],additionalProperties:false}:
+     {type:'object',properties:{id:{type:'string',enum:ids},kind:{type:'string',enum:kinds}},required:['id'],additionalProperties:false};
+    return {descriptor:{id,version:'1',title:calculator?'Схема калькулятора':'Схема инструмента',description:'Показывает контракт одной доступной функции.',effect:'read',inputSchema:input,
+     outputSchema:{...resultSummary,properties:{...resultSummary.properties,described:{type:'array',minItems:1,maxItems:1,items:{type:'string',maxLength:100}}},required:[...resultSummary.required,'described']}},
+     parse:(c)=>{if(c.bindings.length)invalid('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,input);const target=calculator?'calculator.run':c.args.id as string;
+      const desc=this.describe(target,c.args.kind as string|undefined);return {id:desc.id,version:desc.version,...(c.args.kind?{kind:c.args.kind as string}:{}),schema:desc.inputSchema};},
+     execute:async(raw)=>({status:'ok',facts:[],warnings:[],descriptions:[raw as NonNullable<ToolOutput['descriptions']>[number]]})};
+   };
+   if(this.#entries.has('calculator.run')){const a=discovery(true);this.#entries.set(a.descriptor.id,a);}
+   const a=discovery(false);this.#entries.set(a.descriptor.id,a);
   }
  }
  /** Returns a copy of the specific requested descriptor. The full calculator
@@ -57,7 +72,10 @@ export class AgentRegistry{
   assertSameAgentBasis(this.#basis,await this.#guard(c.tool,entry.descriptor.effect));
   const {status,warnings,descriptions}=output;
   const before=output.facts.length;
-  const projection={status,factCount:before,warnings,...(descriptions?{descriptions}:{})};
+  const projection={status,factCount:before,warnings,...(descriptions?{described:descriptions.map(d=>d.id)}:{})};
+  if(descriptions)for(const d of descriptions){const target=this.describe(d.id,d.kind);
+   if(target.version!==d.version||JSON.stringify(target.inputSchema)!==JSON.stringify(d.schema))invalid('AGENT_DESCRIPTOR_INVALID');
+  }
   assertClosedSchema(projection,entry.descriptor.outputSchema);
   if((status==='ok'||status==='partial')===false&&before)invalid('AGENT_RESULT_CONFLICT');
   const facts=this.#facts.addBatch(this.#basis,output.facts);

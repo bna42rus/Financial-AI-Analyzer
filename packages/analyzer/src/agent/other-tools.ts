@@ -1,0 +1,46 @@
+import {assertClosedSchema} from '../closed-schema.ts';
+import {sectionFacts} from '../report.ts';
+import {calculatorRublesMinor} from '../calculators.ts';
+import type {State} from '../next/tasks.ts';
+import type {AgentBasis,NewFact} from './facts.ts';
+import {assertSameAgentBasis} from './facts.ts';
+import {resultSummary,type ToolAdapter} from './registry.ts';
+import type {ObligationBook} from '../obligations.ts';
+const emptySchema={type:'object',properties:{},required:[],additionalProperties:false};
+const reject=(s:string):never=>{throw new TypeError(s);};
+export function obligationAdapter(basis:AgentBasis,read:()=>Promise<ObligationBook>):ToolAdapter{
+ return {descriptor:{id:'obligations.read',version:'1',title:'Записанные обязательства',description:'Сохранённые пользователем будущие платежи, не подтверждение фактического долга или его погашения.',effect:'read',inputSchema:emptySchema,outputSchema:resultSummary},
+  parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)reject('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,emptySchema);return null;},
+  async execute(){const book=await read();if(book.generation!==basis.generation)reject('AGENT_BASIS_CHANGED');
+   const active=book.entries.filter(e=>e.enabled&&e.entry.kind==='mandatory');
+   if(!active.length)return {status:'unavailable',facts:[],warnings:['AGENT_NO_RECORDED_OBLIGATIONS']};
+   const facts:NewFact[]=active.slice(0,12).flatMap(({entry:e})=>[
+    {label:'Сумма по записи: '+e.label,value:calculatorRublesMinor(e.amountRubles),unit:'money',coverage:'conditional',sourceKind:'ledger',dependencies:[],sourceRefs:[]},
+    {label:'Первая дата: '+e.label,value:e.firstDate,unit:'date',coverage:'exact',sourceKind:'ledger',dependencies:[],sourceRefs:[]},
+    {label:'Периодичность: '+e.label,value:e.repeat==='once'?'Разово':e.repeat==='months'?'Каждые '+e.interval+' мес.':'Каждые '+e.interval+' дн.',unit:'text',coverage:'exact',sourceKind:'ledger',dependencies:[],sourceRefs:[]}]);
+   return {status:'partial',facts,warnings:['AGENT_SCHEDULE_NOT_ACTUAL_DEBT',...(active.length>12?['AGENT_TRUNCATED']:[])]};
+  }};
+}
+export function historyAdapter(basis:AgentBasis,state:State):ToolAdapter|null{
+ if(state.scope.ownerId!==basis.ownerId||state.scope.chatId!==basis.chatId||state.scope.chatEpoch!==basis.chatEpoch||state.scope.generation!==basis.generation)throw new TypeError('AGENT_BASIS_CHANGED');
+ const saved=state.history.filter(s=>s.kind==='read'||s.kind==='calculation').slice(-12);
+ if(!saved.length)return null;
+ const input={type:'object',properties:{result:{type:'string',enum:saved.map(s=>s.handle)}},required:['result'],additionalProperties:false};
+ return {descriptor:{id:'history.read',version:'1',title:'Предыдущий результат',description:'Открывает сохранённый результат этого чата. Исторический результат не является текущим балансом.',effect:'read',inputSchema:input,outputSchema:resultSummary},
+  parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)reject('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,input);return c.args.result;},
+  async execute(h){const old=saved.find(r=>r.handle===h);if(!old)throw new TypeError('AGENT_HISTORY_UNKNOWN');
+   const stale=old.dataRevision!==basis.dataRevision;
+   const facts=sectionFacts(old.kind==='calculation'?{index:1,label:'Сохранённый расчёт',calculation:old.result}:
+    {index:1,label:'По сохранённым операциям',answer:{mode:'deterministic',text:'',registryVersion:'',query:old.node.query,result:old.result}})
+    .slice(0,32).map((f):NewFact=>({label:f.label,value:f.value,unit:f.unit,coverage:old.kind==='calculation'?'conditional':'partial',sourceKind:old.kind==='calculation'?'calculation':'ledger',sourceRefs:[],dependencies:[]}));
+   return {status:'partial',facts,warnings:[stale?'AGENT_HISTORICAL_REVISION':'AGENT_SAVED_RESULT']};
+  }};
+}
+/** Only the server can mint an offer after normal intent/selection/rights
+ * resolution. There is deliberately no function to commit or pay here.
+ * Idempotent storage of the preview is the existing backend's responsibility. */
+export function proposalAdapter(basis:AgentBasis,prepare:()=>Promise<void>):ToolAdapter{
+ return {descriptor:{id:'proposal.prepare',version:'1',title:'Подготовить предложение',description:'Только ранее определённое изменение. Применяется пользователем через обычное подтверждение.',effect:'propose',inputSchema:emptySchema,outputSchema:resultSummary},
+  parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)reject('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,emptySchema);return null;},
+  async execute(){await prepare();return {status:'ok',facts:[],warnings:['AGENT_USER_CONFIRMATION_REQUIRED']};}};
+}

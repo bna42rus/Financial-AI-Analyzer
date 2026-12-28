@@ -54,6 +54,16 @@ export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:P
      const facts=sectionFacts({index:1,label,answer}).map(f=>fact(f,coverage,period));
      return {status:coverage==='exact'?'ok':'partial',facts,warnings:coverage==='exact'?[]:['AGENT_LEDGER_COVERAGE_PARTIAL']};
     }});
+   const summary=adapters.at(-1)!;
+   const eligible=scopes.filter(({id})=>{const {query:q}=book.resolve(basis,id);const o=q.options;
+    return ['none','category','time'].includes(q.grouping)&&q.comparison==='none'&&(!o||Object.entries(o).every(([k,v])=>v===undefined||k==='purpose'&&v==='summary'||k==='statistic'&&v==='sum'||k==='chart'));});
+   if(eligible.length){
+    const detail={type:'object',additionalProperties:false,properties:{scopeRef:{type:'string',enum:eligible.map(s=>s.id)}},required:['scopeRef']};
+    adapters.push({descriptor:{...summary.descriptor,id:'ledger.details',title:'Структура выбранных операций',description:'Группировка по категориям для той же суммы и того же периода, без передачи строк выписки.',inputSchema:detail},
+     parse(c,x){assertClosedSchema(c.args,detail);const {query,label}=summary.parse(c,x) as {query:Query;label:string};return {label,query:readCapability.parse({...query,grouping:'category'})};},
+     execute:summary.execute});
+   }
+
   }
  }
  if(ports.budgets){const read=ports.budgets;

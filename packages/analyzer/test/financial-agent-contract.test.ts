@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {AgentFacts,type AgentBasis,type NewFact} from '../src/agent/facts.ts';
 import {parseAgentAction,agentVersion,type ToolCall} from '../src/agent/contracts.ts';
 import {AgentRegistry,calculatorAdapter} from '../src/agent/registry.ts';
-const b:AgentBasis={ownerId:'owner-a',chatId:'chat-a',chatEpoch:'3',generation:'1',requestId:'req-a',dataRevision:'0',globalRevision:2,accessRevision:'0'};
+const b:AgentBasis={ownerId:'owner-a',chatId:'00000000-0000-4000-8000-000000000001',chatEpoch:'00000000-0000-4000-8000-000000000002',generation:'00000000-0000-4000-8000-000000000003',requestId:'req-a',dataRevision:'0',globalRevision:2,accessRevision:'0'};
 const base:NewFact={label:'Начальный капитал',value:'12345',unit:'money',coverage:'exact',sourceKind:'user',bindFields:['principalRubles'],sourceRefs:[],dependencies:[]};
 const req=(args:Record<string,unknown>,i=1):ToolCall=>({id:'c'+i,tool:'calculator.run',toolVersion:'1',args,bindings:[],after:[]});
 const input={kind:'deposit',months:12,annualRatePercent:'0',capitalization:false};
@@ -53,4 +53,37 @@ test('calculator composition reuses the native monthly/duration registry instead
  const second=req({kind:'deposit',principalRubles:'50000',annualRatePercent:'0',capitalization:true});
  second.bindings=[{targetField:'months',factRef:term.ref},{targetField:'monthlyAdditionRubles',factRef:addition.ref}];
  const end=await reg.execute(second);assert.equal(end.facts[0]!.value,'355000000');assert.deepEqual(end.facts[0]!.dependencies,[term.ref,addition.ref]);
+});
+test('discovery returns one original schema and verified scenarios preserve dependencies',async()=>{
+ const {scenarioAdapters}=await import('../src/agent/scenarios.ts');
+ const fs=new AgentFacts(b),left=fs.add(b,{...base,value:'399'}),right=fs.add(b,{...base,value:'200'});
+ const ad=[calculatorAdapter(()=>'conditional'),...scenarioAdapters((a,b)=>a.label===b.label&&a.unit===b.unit)];
+ const registry=new AgentRegistry({basis:b,check:async()=>b},fs,ad);
+ const c=(tool:string,args:Record<string,unknown>)=>({...req(args),tool});
+ const description=await registry.execute(c('calculator.describe',{kind:'deposit'}));
+ assert.deepEqual((description.descriptions![0]!.schema as any).properties.kind.enum,['deposit']);
+ await assert.rejects(registry.execute(c('catalog.describe',{id:'sources.search'})));
+ const s=await registry.execute(c('scenario.compare',{op:'difference',left,right}));assert.equal(s.facts[0]?.value,'199');assert.deepEqual(s.facts[0]?.dependencies,[left,right]);
+ const z=fs.add(b,{...base,value:'0'});assert.equal((await registry.execute(c('scenario.compare',{op:'ratio',left,right:z}))).status,'unavailable');
+ const mismatch=fs.add(b,{...base,label:'Остаток счёта'});await assert.rejects(registry.execute(c('scenario.compose',{op:'sum',left,right:mismatch})),/NOT_COMPARABLE/);
+});
+test('reference adapter preserves provenance, dates and rate qualifiers, not a fictional personal deposit rate',async()=>{
+ const {referenceAdapter,SourceBook}=await import('../src/agent/reference.ts');
+ const sources=new SourceBook(b,'2026-12-28'),facts=new AgentFacts(b,128,r=>sources.has(b,r));
+ const adapter=referenceAdapter(b,sources,async request=>({version:'cashneuro-financial-sources/1',request,sources:[{id:'one',title:'Synthetic public example',url:'https://example.test/conditions',retrievedAt:'2026-12-27T12:00:00.000Z',publishedDate:'2026-12-26',facts:[{label:'Предел ставки',value:'до 12%',unit:'percent'}]}]}));
+ const reg=new AgentRegistry({basis:b,check:async()=>b},facts,[adapter]);const call={...req({kind:'market_reference',product:'deposit'}),tool:'sources.reference'};
+ const v=await reg.execute(call);assert.equal(v.facts[0]?.value,'до 12%');assert.equal(v.facts[0]?.unit,'text');
+ assert.equal(sources.get(b,v.facts[0]!.sourceRefs[0]!).publishedDate,'2026-12-26');assert.throws(()=>sources.get({...b,requestId:'other'},'src1'),/BASIS/);
+ await assert.rejects(reg.execute({...call,args:{kind:'bank_offers',product:'deposit',banks:[]}}));
+});
+test('obligations, scoped history, and proposal are not payment, balance or implicit write',async()=>{
+ const {historyAdapter,obligationAdapter,proposalAdapter}=await import('../src/agent/other-tools.ts');
+ const {emptyState}=await import('../src/next/tasks.ts');
+ const fs=new AgentFacts(b),state=emptyState({ownerId:b.ownerId,chatId:b.chatId,chatEpoch:b.chatEpoch,generation:b.generation});let previews=0;
+ const read=obligationAdapter(b,async()=>({generation:b.generation,entries:[{id:'one',revision:'1',enabled:true,entry:{label:'Аренда',kind:'mandatory',certainty:'confirmed',amountRubles:'1200',firstDate:'2026-01-01',repeat:'months',interval:1}}]}));
+ assert.equal(historyAdapter(b,state),null);assert.throws(()=>historyAdapter({...b,ownerId:'another'},state),/BASIS/);
+ const reg=new AgentRegistry({basis:b,check:async()=>b},fs,[read,proposalAdapter(b,async()=>{previews++;})]);
+ assert.equal(reg.admitted('proposal.commit','1'),false);
+ const p=await reg.execute({...req({}),tool:'proposal.prepare'});assert.equal(previews,1);assert.deepEqual(p.warnings,['AGENT_USER_CONFIRMATION_REQUIRED']);
+ const o=await reg.execute({...req({}),tool:'obligations.read'});assert.equal(o.status,'partial');assert.equal(o.facts[0]?.value,'120000');assert.equal(o.facts[0]?.coverage,'conditional');
 });
