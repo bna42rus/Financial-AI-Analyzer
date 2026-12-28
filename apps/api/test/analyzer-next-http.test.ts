@@ -6404,3 +6404,84 @@ test('B: agent owned read adapter agrees with ordinary API, carries private line
  const br=await reg.execute(budget);assert.ok(['partial','unavailable'].includes(br.status));await assert.rejects(reg.execute({...budget,args:{view:'forecast'}}),/SCOPE_DENIED/);
  assert.equal(calls,0);assert.equal(Object.hasOwn(value,'transactionIds'),false);
 });
+
+test('C: agent_0..5 share native transactional accounting and completed replay; legacy evidence never gains a slot',async()=>{
+ const {runNextRequest}=await import('../src/analyzer-next-store.ts');
+ const {agentModelCall}=await import('../src/analyzer-next-model-call.ts');
+ const {executeNextTurn}=await import('../src/analyzer-next-turn.ts');
+ const {parseAgentLimits}=await import('../../../packages/analyzer/src/agent/limits.ts');
+ const {checkedAssistantReceipt}=await import('../src/assistant-journal.ts');
+ const {assistantWorkflowVersion}=await import('../src/assistant-workflow.ts');
+ const {withNextPublicationSession,requireCurrentOwnedPublicationSession}=await import('../src/analyzer-next-session-latch.ts');
+ const ss=(await pg.owner.query("SELECT id FROM identity.auth_session WHERE user_id='first'")).rows[0].id;
+ const auth=withNextPublicationSession(db=>requireCurrentOwnedPublicationSession(db,{ownerId:'first',sessionId:ss}),'first',ss);
+ const p=provider(),b={...await body(),text:'Вклад 1300 рублей под 12% годовых на 2 месяца без капитализации'};
+ const limits=parseAgentLimits({version:'cashneuro-agent/1',maxModelCalls:6,maxToolActions:12,maxConcurrentTools:2,maxExternalRequests:0,turnDeadlineMs:110000,maxContextBytes:98304,maxReceiptBytes:2097152});
+ const send=()=>runNextRequest(pg.finance,'first',b,p,config.wrappingKey,auth,async(ctx)=>{
+  const m=p.forNextRequest(),deadline=performance.now()+10000;
+  const local=await executeNextTurn(ctx.session,ctx.environment,()=>{throw Error('unexpected');},ctx.journal,()=>ctx.within(async()=>{}),async()=>{throw Error('unexpected');});
+  assert.equal(local.result.status,'completed',JSON.stringify(local.result));
+  for(let i=0;i<6;i++)await agentModelCall(m,ctx.journal,{phase:'agent_action',protocol:'cashneuro-agent/1',prompt:'Синтетическое испытание протокола.',input:{step:i},schema:{}},i,deadline);
+  await assert.rejects(agentModelCall(m,ctx.journal,{phase:'agent_action',protocol:'cashneuro-agent/1',prompt:'',input:{},schema:{}},6,deadline),/ASSISTANT_CALL_LIMIT/);
+  return local;
+ },limits);
+ outputs=Array.from({length:6},(_,n)=>({syntheticStep:n}));
+ const v=await send();assert.equal(v.result.status,'completed');assert.equal(calls,6);
+ const r=(await pg.owner.query('SELECT workflow,receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0];
+ assert.equal(r.workflow,'cashneuro-agent/1');assert.equal(r.receipt.calls.length,6);assert.throws(()=>checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:r.receipt},r.receipt.fingerprint));
+ const cs=(await pg.owner.query('SELECT step,state,settled_atoms::text amount FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step',[b.id])).rows;
+ assert.deepEqual(cs.map(x=>x.step),['agent_0','agent_1','agent_2','agent_3','agent_4','agent_5']);assert.ok(cs.every(x=>x.state==='settled'&&BigInt(x.amount)>0n));
+ assert.equal((await pg.owner.query('SELECT units FROM commerce.analyzer_usage WHERE request_id=$1',[b.id])).rows[0].units,1);
+ const replay=await send();assert.deepEqual(replay.answer,v.answer);assert.equal(calls,6);
+ await assert.rejects(pg.owner.query("UPDATE finance.assistant_run SET receipt=jsonb_set(receipt,'{calls,0,state}','\"failed\"') WHERE request_id=$1",[b.id]),/IMMUTABLE|AGENT_SLOT/);
+ const diagnostic=await pg.control.query('SELECT control.analyzer_diagnostics(1,false) AS d');assert.ok(Number(diagnostic.rows[0].d.summary.calls)>=6);
+});
+
+test('C: model delivery without a receipt keeps the reservation across restart and never resends',async()=>{
+ const {runNextRequest}=await import('../src/analyzer-next-store.ts');
+ const {agentModelCall}=await import('../src/analyzer-next-model-call.ts');
+ const {parseAgentLimits}=await import('../../../packages/analyzer/src/agent/limits.ts');
+ const {withNextPublicationSession,requireCurrentOwnedPublicationSession}=await import('../src/analyzer-next-session-latch.ts');
+ const ss=(await pg.owner.query("SELECT id FROM identity.auth_session WHERE user_id='first'")).rows[0].id;
+ const auth=withNextPublicationSession(db=>requireCurrentOwnedPublicationSession(db,{ownerId:'first',sessionId:ss}),'first',ss);
+ const p=provider(),b={...await body(),text:'Сравни две стратегии накопления'};
+ const limits=parseAgentLimits({version:'cashneuro-agent/1',maxModelCalls:3,maxToolActions:5,maxConcurrentTools:1,maxExternalRequests:0,turnDeadlineMs:110000,maxContextBytes:98304,maxReceiptBytes:2097152});
+ const send=()=>runNextRequest(pg.finance,'first',b,p,config.wrappingKey,auth,async(ctx)=>{
+  await agentModelCall(p.forNextRequest(),ctx.journal,{phase:'agent_action',protocol:'cashneuro-agent/1',prompt:'Синтетическое испытание протокола.',input:{step:0},schema:{}},0,performance.now()+8000);
+  throw Error('unexpected response');
+ },limits);
+ behavior='timeout';await assert.rejects(send,/DELIVERY_UNKNOWN/);assert.equal(calls,1);
+ behavior='normal';await assert.rejects(send,/DELIVERY_UNKNOWN|RECONCILIATION_REQUIRED/);assert.equal(calls,1);
+ const r=(await pg.owner.query('SELECT state,settled_atoms,reserved_atoms::text amount FROM commerce.ai_cost_reservation WHERE request_id=$1',[b.id])).rows;
+ assert.equal(r.length,1);assert.equal(r[0].state,'unknown');assert.equal(r[0].settled_atoms,null);assert.ok(BigInt(r[0].amount)>0n);
+ assert.equal((await pg.owner.query('SELECT 1 FROM finance.analyzer_message WHERE id=$1',[b.id])).rowCount,0);
+});
+
+test('C: source erasure retires only its interrupted agent chat; commercial receipt stays reconcilable',async()=>{
+ const {runNextRequest}=await import('../src/analyzer-next-store.ts');
+ const {agentModelCall}=await import('../src/analyzer-next-model-call.ts');
+ const {persistAgentLineage}=await import('../src/analyzer-agent-lineage.ts');
+ const {parseAgentLimits}=await import('../../../packages/analyzer/src/agent/limits.ts');
+ const {withNextPublicationSession,requireCurrentOwnedPublicationSession}=await import('../src/analyzer-next-session-latch.ts');
+ const ss=(await pg.owner.query("SELECT id FROM identity.auth_session WHERE user_id='first'")).rows[0].id;
+ const auth=withNextPublicationSession(db=>requireCurrentOwnedPublicationSession(db,{ownerId:'first',sessionId:ss}),'first',ss);
+ const p=provider(),b={...await body(),text:'Проверь происхождение доходов'},unrelated=await body();
+ const limits=parseAgentLimits({version:'cashneuro-agent/1',maxModelCalls:1,maxToolActions:5,maxConcurrentTools:1,maxExternalRequests:0,turnDeadlineMs:110000,maxContextBytes:98304,maxReceiptBytes:2097152});
+ const send=()=>runNextRequest(pg.finance,'first',b,p,config.wrappingKey,auth,async(ctx)=>{
+  const e=ctx.environment,k={...e.scope,requestId:b.id,dataRevision:e.dataRevision,accessRevision:e.accessRevision,globalRevision:e.global.revision};
+  const fingerprint='c'.repeat(64),step={key:'s0/c1',fingerprint,state:'started' as const,effect:'read' as const};
+  await ctx.within(db=>persistAgentLineage(db,k,{transactionIds:[operationIds[0]!],fileIds:[]}));
+  await ctx.journal.recordToolStep!(step);
+  await ctx.journal.recordToolStep!({...step,state:'done',payload:{confirmedSubtotal:'12345'}});
+  await agentModelCall(p.forNextRequest(),ctx.journal,{phase:'agent_action',protocol:'cashneuro-agent/1',prompt:'Тестовая квитанция.',input:{step:0},schema:{}},0,performance.now()+8000);
+  throw Error('simulated worker stopped before publishing');
+ },limits);
+ outputs=[{synthetic:true}];await assert.rejects(send,/simulated worker stopped/);assert.equal(calls,1);
+ await within(async db=>{await db.query('DELETE FROM finance.transaction WHERE user_id=$1 AND id=$2',['first',operationIds[0]]);});
+ for(const table of ['finance.assistant_run','finance.agent_source_ref']){
+  assert.equal((await pg.owner.query('SELECT 1 FROM '+table+' WHERE request_id=$1',[b.id])).rowCount,0);
+ }
+ assert.equal((await pg.owner.query('SELECT 1 FROM finance.analyzer_chat WHERE id=$1',[b.chatId])).rowCount,0);
+ assert.equal((await pg.owner.query('SELECT 1 FROM finance.analyzer_chat WHERE id=$1',[unrelated.chatId])).rowCount,1);
+ assert.equal((await pg.owner.query('SELECT state FROM commerce.ai_cost_reservation WHERE request_id=$1',[b.id])).rows[0].state,'settled');
+});

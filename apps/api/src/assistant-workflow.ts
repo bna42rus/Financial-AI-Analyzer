@@ -53,8 +53,8 @@ export function exactAssistantPlan(question:string){
 // Persistence and health protocol, not a release counter. These compatible
 // planning fixes keep existing receipts and the deployed health contract valid.
 export const assistantWorkflowVersion = 'cashneuro-assistant-workflow/7';
-export type Phase = 'understand' | 'repair' | 'check_changes' | 'categories' | 'explain';
-export type CompletionInput = { phase: Phase; prompt: string; input: unknown; schema: unknown; protocol?: 'cashneuro-category-classification/4'|'cashneuro-next-review/1'|'cashneuro-strong-direct/1'|'cashneuro-strong-review/1'|'cashneuro-understanding-compact/1'|'cashneuro-semantic-http/2'|'cashneuro-minimized-proposal-http/1' };
+export type Phase = 'agent_action' | 'understand' | 'repair' | 'check_changes' | 'categories' | 'explain';
+export type CompletionInput = { phase: Phase; prompt: string; input: unknown; schema: unknown; protocol?: 'cashneuro-agent/1'|'cashneuro-category-classification/4'|'cashneuro-next-review/1'|'cashneuro-strong-direct/1'|'cashneuro-strong-review/1'|'cashneuro-understanding-compact/1'|'cashneuro-semantic-http/2'|'cashneuro-minimized-proposal-http/1' };
 export type ModelReply = { value: unknown; usage: Usage };
 export type AssistantModel = { bound: DispatchBound; complete(input: CompletionInput, beforeDispatch: () => Promise<void>,observeBytes?:(bytes:number)=>void,deadline?:number): Promise<ModelReply> };
 export type CallReceipt = { fingerprint: string; phase: Phase; state: 'sent' | 'received' | 'unknown' | 'failed'; value?: unknown; usage?: Usage; code?: string; transport?: import('./benchmark-transport.ts').TransportDiagnostic };
@@ -63,13 +63,14 @@ export type NextModelRoute = {version:'cashneuro-next-model-route/1';reason:'com
  | {version:'cashneuro-next-model-route/3';reason:'invalid_interpretation'}
   | {version:'cashneuro-next-model-route/4';reason:'invalid_review'}
  | {version:'cashneuro-next-model-route/5';reason:'weak_invalid_interpretation'|'weak_truncation'|'weak_semantic_contradiction'};
-export type RunReceipt = { fingerprint: string; calls: CallReceipt[]; result?: AssistantReply; conversation?: Conversation; replayedCalls?: number;route?:NextModelRoute };
+export type RunReceipt = { toolSteps?:import('../../../packages/analyzer/src/agent/progress.ts').AgentStep[];agent?:Readonly<import('../../../packages/analyzer/src/agent/limits.ts').AgentLimits>;fingerprint: string; calls: CallReceipt[]; result?: AssistantReply; conversation?: Conversation; replayedCalls?: number;route?:NextModelRoute };
 export type AssistantTimings={version:'assistant-timings/1';preparedMs:number;modelMs:number;calculationMs:number;catalogMs:number;calls:{phase:Phase;durationMs:number;replayed:boolean}[]};
 export type AssistantReply = { timings?:AssistantTimings; status: 'query' | 'answer' | 'redirect' | 'clarification' | 'unsupported' | 'error'; code: string; text: string; query?: Query; result?: unknown; calculation?: CalculatorResult; sources?:FinancialSourcesResult; report?:ReportResult; reportDependencyIds?:string[]; proposal?: AssistantProposal; modelCalls: number; usage: Usage[] };
 /** The journal lock must be held for the entire workflow. Writes and budget
  * settlement are durable before parsing. No completion function is a default. */
 export type AssistantJournal = {
   receipt: RunReceipt; persist(): Promise<void>;
+  recordToolStep?(step:import('../../../packages/analyzer/src/agent/progress.ts').AgentStep):Promise<void>;
   reserve(index: number, bound: DispatchBound): Promise<void>;
   settle(index: number, usage?: Usage): Promise<void>;
   recordDispatch?(index:number,bound:DispatchBound,call:CallReceipt,deadline?:number):Promise<void>;

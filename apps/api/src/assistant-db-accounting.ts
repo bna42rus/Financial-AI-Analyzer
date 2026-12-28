@@ -1,3 +1,4 @@
+import {agentSlot} from '../../../packages/analyzer/src/agent/limits.ts';
 import {dispatchLimits,userDispatchCapacityCode} from './analyzer-dispatch-admission.ts';
 /** Shared SQL accounting for both assistant workflows. Caller holds its short
  * authorized transaction. Settlement deliberately survives access revocation. */
@@ -32,9 +33,9 @@ export async function assertUserDispatchCapacity(db:PoolClient,userId:string,par
  }
 }
 
-export async function reserveAssistantCall(db:PoolClient,userId:string,id:string,index:number,fingerprint:string,bound:DispatchBound,cycle:{anchorExact:string;periodExact:string},provider:AssistantProvider,tag:'cashneuro-assistant/1'|'cashneuro-analyzer-next/1'='cashneuro-assistant/1',policy:CostPolicy=provider.policy,parallel=false,
+export async function reserveAssistantCall(db:PoolClient,userId:string,id:string,index:number,fingerprint:string,bound:DispatchBound,cycle:{anchorExact:string;periodExact:string},provider:AssistantProvider,tag:'cashneuro-assistant/1'|'cashneuro-analyzer-next/1'|'cashneuro-agent/1'='cashneuro-assistant/1',policy:CostPolicy=provider.policy,parallel=false,
  sharedMonthlyCost?:Parameters<typeof reserveWithSyntheticSharedMonthlyCost>[1]){
- const step=assistantCallStep(index);
+ const step=tag==='cashneuro-agent/1'?agentSlot(index):assistantCallStep(index);
  const cap=provider.environment==='test'||sharedMonthlyCost!==undefined?
   await import('./analyzer-synthetic-shared-monthly-cost.ts'):undefined;
  if(sharedMonthlyCost!==undefined?
@@ -52,8 +53,8 @@ export async function reserveAssistantCall(db:PoolClient,userId:string,id:string
  await provider.authorizeDispatch(db,policy,parallel);
  if(policy.sharedCustomerMonthlyCost===nativeSharedMonthlyAiCostVersion)await confirmNativeSharedMonthlyReservation(db,identity,true);
 }
-export async function settleAssistantCall(db:PoolClient,userId:string,id:string,index:number,usage?:Usage,disposition?:'not_sent'){
- const step=assistantCallStep(index),changed=await settleCost(db,userId,id,step,usage,disposition==='not_sent');
+export async function settleAssistantCall(db:PoolClient,userId:string,id:string,index:number,usage?:Usage,disposition?:'not_sent',agent=false){
+ const step=agent?agentSlot(index):assistantCallStep(index),changed=await settleCost(db,userId,id,step,usage,disposition==='not_sent');
  const reservation=(await db.query('SELECT state FROM commerce.ai_cost_reservation WHERE user_id=$1 AND request_id=$2 AND step=$3',[userId,id,step])).rows[0];
  if(!reservation)throw new HttpError(409,'AI_COST_RECONCILIATION_REQUIRED');
  if(disposition==='not_sent'){

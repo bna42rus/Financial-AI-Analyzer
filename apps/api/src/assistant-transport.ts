@@ -55,7 +55,7 @@ export function createCloudAssistantModel(credentials: unknown, fetcher: typeof 
     if((input.protocol==='cashneuro-category-classification/4')!==(purpose==='classification'))throw Error('ASSISTANT_TRANSPORT_CHANGED');
     if(input.protocol!==undefined&&input.protocol!=='cashneuro-category-classification/4'&&
        !(experimentalProtocol==='cashneuro-intent-prototype/1'&&
-          (input.protocol==='cashneuro-next-review/1'&&input.phase==='check_changes'||
+          (input.protocol==='cashneuro-agent/1'&&input.phase==='agent_action'||input.protocol==='cashneuro-next-review/1'&&input.phase==='check_changes'||
            input.protocol==='cashneuro-understanding-compact/1'&&input.phase==='understand')))throw Error('ASSISTANT_TRANSPORT_CHANGED');
     if (running) throw Error('ASSISTANT_CONCURRENT_DISPATCH'); running = true; expected = input;
     try { const r = await transport.complete(input.prompt, input.input, input.schema, beforeDispatch,observeBytes,deadline); return { value: r.value, usage: r.usage }; }

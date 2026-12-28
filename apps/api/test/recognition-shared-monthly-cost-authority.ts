@@ -8,7 +8,7 @@ import type {CostIdentity,CostPolicy} from '../src/analyzer-cost.ts';
 import {customerCostShadowMonthVersion,proveCustomerCostShadowMonth} from './recognition-customer-cost-shadow.ts';
 
 const zone='Europe/Moscow';
-const steps=['gate','plan','assistant_0','assistant_1','assistant_2','classification'] as const;
+const steps:readonly string[]=['gate','plan','assistant_0','assistant_1','assistant_2','classification'] as const;
 const provider='synthetic-shared-ai-budget/1';
 const invalid=()=>new Error('SYNTHETIC_SHARED_COST_RECONCILIATION_REQUIRED');
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;

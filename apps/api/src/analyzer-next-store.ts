@@ -38,7 +38,10 @@ import {preparePublishedRecognitionQuestion} from './analyzer-recognition-source
 import {sealNextSession,restoreNextSessionForStore,nextCheckpointVersion} from './analyzer-next-checkpoint.ts';
 import {assistantWorkflowVersion} from './assistant-workflow.ts';
 import type {AssistantJournal,CallReceipt,NextModelRoute,RunReceipt} from './assistant-workflow.ts';
-import {checkedAssistantReceipt} from './assistant-journal.ts';
+import {checkedAssistantReceipt,checkedAgentReceipt} from './assistant-journal.ts';
+import {agentSlot,parseAgentLimits,type AgentLimits} from '../../../packages/analyzer/src/agent/limits.ts';
+import {advanceAgentSteps} from '../../../packages/analyzer/src/agent/progress.ts';
+import {agentVersion} from '../../../packages/analyzer/src/agent/contracts.ts';
 import {assistantCallStep,reserveAssistantCall,settleAssistantCall} from './assistant-db-accounting.ts';
 import {nextReceiptPhases,strongDispatchIndex,understandingIndex,weakRecoveryRoute,validNextReceiptRoute} from './analyzer-next-routing.ts';
 import {deepSeekStrongPilotProfile} from './benchmark-transport.ts';
@@ -294,8 +297,9 @@ type PublicationExecute=(context:NextRecognitionPublicationContext)=>Promise<voi
 type PublishedResult={goalAdvice?:GoalAdviceRecord;proposalPreview?:import('./analyzer-recognition-proposal-output.ts').RecognitionPreviewRecord;ownedChoice?:OwnedChoiceRecord;reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows;expenseLoanFixture?:RecognitionExpenseLoanWindowReceipt;savingsTargetEdit?:SavedSavingsTargetEdit;sectionReportLabel?:RecognitionSectionReportLabel};
 
 export function runNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,
- authorize:NextAuthorize,execute:(context:NextStoreContext)=>Promise<NextExecution>):Promise<NextReply>{
- return runNextStore(pool,userId,value,provider,key,authorize,execute);
+ authorize:NextAuthorize,execute:(context:NextStoreContext)=>Promise<NextExecution>,agent?:AgentLimits):Promise<NextReply>{
+ return runNextStore(pool,userId,value,provider,key,authorize,execute,undefined,undefined,undefined,undefined,agent);
+
 }
 
 /** Adapter for the recognition coordinator's storage/dispatch ports. Does not
@@ -419,13 +423,15 @@ export async function runSyntheticRecurringHistoryPublication(pool:Pool,userId:s
 }
 
 function runNextStore(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,
- authorize:NextAuthorize,execute:NextExecute,transport?:RecognitionDispatchRuntime):Promise<NextReply>;
+ authorize:NextAuthorize,execute:NextExecute,transport?:RecognitionDispatchRuntime,publicationExecute?:undefined,recurringFixture?:undefined,recurringReplayMaxAgeMs?:undefined,agent?:AgentLimits):Promise<NextReply>;
 function runNextStore(pool:Pool,userId:string,value:unknown,provider:AssistantProvider|RecognitionDeterministicRuntime|RecognitionStagingApplicationRuntime,key:Uint8Array,
  authorize:NextAuthorize,execute:undefined,transport:RecognitionDispatchRuntime,publicationExecute:PublicationExecute,recurringFixture?:RecognitionExpenseLoanFixture,recurringReplayMaxAgeMs?:number):Promise<NextRecognitionPublicationReply>;
 async function runNextStore(pool:Pool,userId:string,value:unknown,authority:AssistantProvider|RecognitionDeterministicRuntime|RecognitionStagingApplicationRuntime,key:Uint8Array,
  authorize:NextAuthorize,execute:NextExecute|undefined,transport?:RecognitionDispatchRuntime,
- publicationExecute?:PublicationExecute,recurringFixture?:RecognitionExpenseLoanFixture,recurringReplayMaxAgeMs?:number):Promise<NextReply|NextRecognitionPublicationReply>{
+ publicationExecute?:PublicationExecute,recurringFixture?:RecognitionExpenseLoanFixture,recurringReplayMaxAgeMs?:number,agent?:AgentLimits):Promise<NextReply|NextRecognitionPublicationReply>{
  const finalSession=nextPublicationSessionGuard(authorize,userId);
+ const newAgent=agent?parseAgentLimits(agent):null;
+ if(newAgent&&(!finalSession||transport||publicationExecute))throw new HttpError(403,'AGENT_SCOPE_DENIED');
  const provider=isAssistantProvider(authority)&&authority.pool===pool?authority:undefined;
  const deterministic=isRecognitionDeterministicRuntime(authority,pool)?authority:undefined;
  const stageNative=isRecognitionStagingApplicationRuntime(authority,pool)?authority:undefined;
@@ -1402,13 +1408,13 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      const run=(await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0];
      const originalFingerprint=createHash('sha256').update(nextStoreVersion+'\0'+stableJSON(old.request)).digest('hex');
      if(!message||message.chat_id!==body.chatId||message.question!==body.text||!isDeepStrictEqual(message.request,body)||
-       !old.reply||old.reply.id!==body.id||!isDeepStrictEqual(message.answer,old.reply.answer)||run?.workflow!==nextStoreVersion)
+       !old.reply||old.reply.id!==body.id||!isDeepStrictEqual(message.answer,old.reply.answer)||run?.workflow!==(old.expected.agent?agentVersion:nextStoreVersion))
       fail('AI_STATE_CHANGED');
-     const committed=checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:run.receipt},originalFingerprint);
+     const committed=old.expected.agent?checkedAgentReceipt({version:agentVersion,receipt:run.receipt},originalFingerprint):checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:run.receipt},originalFingerprint);
      const saved=committed.result as unknown as (NextReply&{timings?:NextTimings})|undefined;
      const seal=committed.conversation as unknown as {version?:string;mac?:string}|undefined;
      if(!saved||saved.result?.asOfRevision!==asOf||saved.answer?.generation!==scope.generation||saved.answer.revision!==asOf||
-      !seal||seal.version!==nextCheckpointVersion||typeof seal.mac!=='string'||!/^[a-f0-9]{64}$/.test(seal.mac)||!validNextReceiptRoute(committed))fail('AI_STATE_CHANGED');
+      !seal||seal.version!==nextCheckpointVersion||typeof seal.mac!=='string'||!/^[a-f0-9]{64}$/.test(seal.mac)||(old.expected.agent?!isDeepStrictEqual(old.expected.agent,committed.agent):!validNextReceiptRoute(committed)))fail('AI_STATE_CHANGED');
      const {timings:_timings,...reply}=saved!;
      if(!isDeepStrictEqual(reply,old.reply))fail('AI_STATE_CHANGED');
     }
@@ -1607,7 +1613,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    if(checkpoint&&!publication)restoreNextSessionForStore(scope,checkpoint,key,body.generation);
    const calendar=profileCalendar(at,now.timezone);
    const input={now:at.toISOString(),date:calendar.currentDate,timezone:now.timezone,global};
-   const expected:Expected={checkpointMac:checkpoint?.mac??null,...(publication?{checkpointHead:checkpoint?.head??null,recognitionScopeVersion:1 as const}:{}),
+   const expected:Expected={...(newAgent?{agent:newAgent}:{}),checkpointMac:checkpoint?.mac??null,...(publication?{checkpointHead:checkpoint?.head??null,recognitionScopeVersion:1 as const}:{}),
     globalRevision:global.revision,dataRevision:now.workspace.revision,accessRevision:now.accessRevision,erasureRevision:now.erasureRevision,timezone:now.timezone,
     ...(!recognition&&pgRevision(now.workspace.config_revision)?{legacyReadSettingsRevision:now.workspace.config_revision}:{})};
    const gap=previous&&reader!.calculatorGapFromPublication(previous);
@@ -2103,6 +2109,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   }
   claimed=true;
   const expected=claim.row.expected as Expected;
+  const agentPolicy=expected.agent?parseAgentLimits(expected.agent):undefined;
+  if(agentPolicy&&(!newAgent||!isDeepStrictEqual(agentPolicy,newAgent)||!finalSession||recognition))fail('AGENT_CONFIGURATION_CHANGED');
+  const workflow=agentPolicy?agentVersion:nextStoreVersion;
+  const stepFor=(i:number)=>agentPolicy?agentSlot(i):assistantCallStep(i);
+  const checkJournal=(v:unknown,fp:string)=>agentPolicy?checkedAgentReceipt({version:agentVersion,receipt:v},fp):checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:v},fp);
+  const allowedRoute=(r:RunReceipt)=>agentPolicy?isDeepStrictEqual(r.agent,agentPolicy)&&r.route===undefined&&r.calls.length<=agentPolicy.maxModelCalls&&r.calls.every(c=>c.phase==='agent_action'):validNextReceiptRoute(r);
   const requiresEdit=isRecognitionSavingsEditVersion(expected.savingsTargetEdit);
   if((expected.recurringHistoryAdapter===recurringHistoryAdapterVersion)!==!!recurringFixture||recurringFixture&&!recurringAdmission)return fail('AI_STATE_CHANGED');
   if((expected.expenseCategoryAdapter===expenseCategoryAdapterVersion)!==selectedCategory||selectedCategory&&!categoryAdmission)return fail('AI_STATE_CHANGED');
@@ -2197,8 +2209,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   const initial=await within(async db=>{
    const now=await guard(db);
    const run=(await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0];
-   if(run&&run.workflow!==nextStoreVersion)fail('AI_CHAT_PROTOCOL_CHANGED');
-   const recovered:RunReceipt=run?checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:run.receipt},fingerprint):{fingerprint,calls:[]};
+   if(run&&run.workflow!==workflow)fail('AI_CHAT_PROTOCOL_CHANGED');
+   const recovered:RunReceipt=run?checkJournal(run.receipt,fingerprint):{fingerprint,calls:[],...(agentPolicy?{agent:agentPolicy}:{})};
    if(scoped&&scopedApi){
     if(!finalSession||!recognition||!recognitionOriginalPreserved||(requiresSavedView||protectedLedgerView||requiresSectionChainContinuation||requiresPlanned||requiresEdit||requiresExpense||requiresDepositEdit||selectedCategory||requiresStrictCalculatorReply||requiresLoanTermsC10||requiresOwnedChoice))return fail('AI_CHAT_PROTOCOL_CHANGED');
     if(scoped.mode==='replay_only'&&recovered.calls.length!==1)return fail('AI_REQUEST_CHANGED');
@@ -2242,7 +2254,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    if(rows.length!==recovered.calls.length)fail('AI_COST_RECONCILIATION_REQUIRED');
    for(const [index,call] of recovered.calls.entries()){
     const row=rows[index];
-    if(!row||row.step!==assistantCallStep(index)||row.fingerprint!==(scopedState?.commercialFingerprint??fingerprint)||row.provider!=='cashneuro-analyzer-next/1'||!row.cost_state)fail('AI_COST_RECONCILIATION_REQUIRED');
+    if(!row||row.step!==stepFor(index)||row.fingerprint!==(scopedState?.commercialFingerprint??fingerprint)||row.provider!==(agentPolicy?agentVersion:'cashneuro-analyzer-next/1')||!row.cost_state)fail('AI_COST_RECONCILIATION_REQUIRED');
     if(recognition&&call.state==='failed'&&call.code==='ASSISTANT_TURN_DEADLINE'&&
      (row.state!=='failed'||row.usage_state!=='not_sent'||row.cost_state!=='released'||call.usage))fail('AI_COST_RECONCILIATION_REQUIRED');
     if(call.usage){
@@ -2378,7 +2390,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   });
   const receipt=initial.receipt;
   const assertReceipt=()=>{
-   if(!validNextReceiptRoute(receipt)||(requiresStrictCalculatorReply||requiresLoanTermsC10||requiresPlanned||requiresExpense||selectedCategory)&&receipt.calls.length||recognition&&(receipt.route||receipt.calls.length>1)||
+   if(!allowedRoute(receipt)||(requiresStrictCalculatorReply||requiresLoanTermsC10||requiresPlanned||requiresExpense||selectedCategory)&&receipt.calls.length||recognition&&(receipt.route||receipt.calls.length>1)||
     receipt.route&&(weakRecoveryRoute(receipt)?provider?.weakRecovery!==true||!!strong:!strong)||receipt.result||receipt.conversation)fail('ASSISTANT_JOURNAL_INVALID');
   };
   assertReceipt();
@@ -2393,16 +2405,26 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   // editing a completed result, not rewriting an individual pending slot.
   const sameStoredSlots=async(db:PoolClient)=>{
    const prior=(await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2 FOR UPDATE',[userId,body.id])).rows[0];
-   return prior?prior.workflow===nextStoreVersion&&prior.receipt?.fingerprint===fingerprint&&
+   return prior?prior.workflow===workflow&&prior.receipt?.fingerprint===fingerprint&&(!agentPolicy||isDeepStrictEqual(prior.receipt,receipt))&&
     !prior.receipt.result&&!prior.receipt.conversation&&isDeepStrictEqual(prior.receipt.calls,receipt.calls)&&
     (!publication||isDeepStrictEqual(prior.receipt,receipt)):receipt.calls.length===0;
   };
   const writeReceipt=async(db:PoolClient,candidate:RunReceipt,priorChecked=false)=>{
    if(!priorChecked&&!await sameStoredSlots(db))fail('AI_STATE_CHANGED');
-   if(!validNextReceiptRoute(candidate)||Buffer.byteLength(JSON.stringify(candidate))>2097152)fail('ASSISTANT_JOURNAL_INVALID');
-   checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:candidate},fingerprint);
+   if(!allowedRoute(candidate)||Buffer.byteLength(JSON.stringify(candidate))>2097152)fail('ASSISTANT_JOURNAL_INVALID');
+   checkJournal(candidate,fingerprint);
+   if(agentPolicy){
+    // Strict start trigger rejects INSERT of pre-filled calls even on conflict;
+    // compare-and-update the locked existing row, insert only an empty start.
+    const updated=await db.query('UPDATE finance.assistant_run SET receipt=$4 WHERE user_id=$1 AND request_id=$2 AND workflow=$3',[userId,body.id,workflow,JSON.stringify(candidate)]);
+    if(!updated.rowCount){
+     if(candidate.calls.length||candidate.result||candidate.conversation)fail('AI_STATE_CHANGED');
+     await db.query('INSERT INTO finance.assistant_run(user_id,request_id,workflow,receipt) VALUES($1,$2,$3,$4)',[userId,body.id,workflow,JSON.stringify(candidate)]);
+    }
+    return;
+   }
    await db.query(`INSERT INTO finance.assistant_run(user_id,request_id,workflow,receipt) VALUES($1,$2,$3,$4)
-    ON CONFLICT(user_id,request_id) DO UPDATE SET receipt=EXCLUDED.receipt`,[userId,body.id,nextStoreVersion,JSON.stringify(candidate)]);
+    ON CONFLICT(user_id,request_id) DO UPDATE SET receipt=EXCLUDED.receipt`,[userId,body.id,workflow,JSON.stringify(candidate)]);
   };
   const persist=()=>within(async db=>{await guard(db);await writeReceipt(db,receipt);});
   let activeQuote:RecognitionDispatch|undefined;
@@ -2410,21 +2432,26 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    await guard(db);
    assertReceipt();
    const strongIndex=strongDispatchIndex(receipt);
-   if(index!==receipt.calls.length||index>=nextReceiptPhases(receipt).length)fail('ASSISTANT_CALL_LIMIT');
+   if(index!==receipt.calls.length||index>=(agentPolicy?.maxModelCalls??nextReceiptPhases(receipt).length))fail('ASSISTANT_CALL_LIMIT');
    const policy=index===strongIndex?strong?.policy:modelProvider().policy;
    if(recognition&&(!activeQuote||index!==0||receipt.calls.length!==0))fail('ASSISTANT_CALL_LIMIT');
    const expectedBound=recognition?activeQuote?.bound:index===strongIndex?{modelVersion:deepSeekStrongPilotProfile.model,
     inputTokens:deepSeekStrongPilotProfile.inputTokens,outputTokens:deepSeekStrongPilotProfile.outputTokens}:modelProvider().model.bound;
    if(!policy||!isDeepStrictEqual(bound,expectedBound))return fail('ASSISTANT_MODEL_CHANGED');
-   if(scopedState||stated)await finalSession!(db);
+   if(scopedState||stated||agentPolicy)await finalSession!(db);
    await reserveAssistantCall(db,userId,body.id,index,scopedState?.commercialFingerprint??fingerprint,bound,claim.row,modelProvider(),
-    'cashneuro-analyzer-next/1',policy,true,scopedMonthlyCost);
+    agentPolicy?agentVersion:'cashneuro-analyzer-next/1',policy,true,scopedMonthlyCost);
   };
   const journal:AssistantJournal={receipt,persist,
+   ...(agentPolicy?{async recordToolStep(step:import('../../../packages/analyzer/src/agent/progress.ts').AgentStep){
+    const steps=advanceAgentSteps(receipt.toolSteps??[],step,agentPolicy);
+    await within(async db=>{await guard(db);await finalSession!(db);await writeReceipt(db,{...receipt,toolSteps:steps});});
+    receipt.toolSteps=steps;
+   }}:{}),
    reserve:(index,bound)=>within(db=>reserve(db,index,bound)),
-   async settle(index,usage){const changed=await within(db=>settleAssistantCall(db,userId,body.id,index,usage));if(changed)throw new AssistantError('ASSISTANT_PROVIDER_CHANGED');},
+   async settle(index,usage){const changed=await within(db=>settleAssistantCall(db,userId,body.id,index,usage,undefined,!!agentPolicy));if(changed)throw new AssistantError('ASSISTANT_PROVIDER_CHANGED');},
    async recordDispatch(index,bound,call,deadline){
-    if(call.state!=='sent'||call.phase!==nextReceiptPhases(receipt)[index]||call.usage!==undefined||'value' in call||
+    if(call.state!=='sent'||call.phase!==(agentPolicy?'agent_action':nextReceiptPhases(receipt)[index])||call.usage!==undefined||'value' in call||
      scopedState&&call.fingerprint!==scopedState.view.callFingerprint)fail('ASSISTANT_JOURNAL_INVALID');
     await awaitDispatchAdmission(modelProvider().policy.projectId,stopAt=>dispatchTransaction(pool,userId,stopAt,async db=>{
      await reserve(db,index,bound);
@@ -2442,7 +2469,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      // Payment may settle even after cancellation, deletion or a successor
      // claim. Only the current owner can publish this model response.
      const owner=(await own(db)).rows[0];
-     const violation=await settleAssistantCall(db,userId,body.id,index,call.usage,disposition);
+     const violation=await settleAssistantCall(db,userId,body.id,index,call.usage,disposition,!!agentPolicy);
      let terminal=call;
      if(violation){
       const {transport:_transport,...known}=call;
@@ -2540,7 +2567,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     const billed=await db.query(`INSERT INTO commerce.analyzer_usage(user_id,request_id,anchor_at,period_start,units,input_tokens,output_tokens,provider,model,provider_version)
      SELECT user_id,request_id,anchor_at,period_start,1,(SELECT sum(input_tokens)::int FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2),(SELECT sum(output_tokens)::int FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2),provider,model,$3
      FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 AND step=$4 AND state='received' AND usage_state='reported'`,
-    [userId,body.id,nextStoreVersion,assistantCallStep(understandingIndex(receipt))]);if(billed.rowCount!==1)fail('AI_STATE_CHANGED');
+    [userId,body.id,workflow,stepFor(agentPolicy?0:understandingIndex(receipt))]);if(billed.rowCount!==1)fail('AI_STATE_CHANGED');
    }
    await db.query("UPDATE commerce.analyzer_request SET state='completed',updated_at=clock_timestamp() WHERE user_id=$1 AND request_id=$2 AND state='received'",[userId,body.id]);
   };
@@ -3490,7 +3517,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    const reply:NextReply={id:body.id,answer,result,quota:await analyzerQuota(db,userId,true)};
    const completeReceipt={...receipt,result:{...reply,...(execution.timings?{timings:execution.timings}:{})},conversation:{version:nextCheckpointVersion,mac:checkpoint.mac}};
    if(Buffer.byteLength(JSON.stringify(completeReceipt))>2097152)fail('ASSISTANT_JOURNAL_TOO_LARGE');
-   checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:completeReceipt},fingerprint);
+   checkJournal(completeReceipt,fingerprint);
    await db.query('UPDATE finance.assistant_run SET receipt=$3 WHERE user_id=$1 AND request_id=$2',[userId,body.id,JSON.stringify(completeReceipt)]);
    await db.query("UPDATE finance.analyzer_task_request SET state='completed',reply=$3,execution_token=NULL,execution_until=NULL WHERE user_id=$1 AND id=$2 AND state='pending'",[userId,body.id,JSON.stringify(reply)]);
    await db.query('UPDATE finance.analyzer_chat SET modified_at=clock_timestamp() WHERE user_id=$1 AND id=$2',[userId,body.chatId]);

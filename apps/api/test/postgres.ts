@@ -110,6 +110,7 @@ async function initializeFixture(options:FixtureOptions,url:URL|undefined,connec
   await owner.query(await readFile(new URL('../../../packages/database/migrations/0081_public_reference_directory.sql',import.meta.url),'utf8'));
   if(!options.beforeProgramGuardMigration)await owner.query(await readFile(new URL('../../../packages/database/migrations/0082_public_program_withdrawal.sql',import.meta.url),'utf8'));
   if(!options.beforeNamedBanks)await owner.query(await readFile(new URL('../../../packages/database/migrations/0083_named_statement_banks.sql',import.meta.url),'utf8'));
+  if(!options.beforeNamedBanks)await owner.query(await readFile(new URL('../../../packages/database/migrations/0084_financial_agent_runtime.sql',import.meta.url),'utf8'));
   const financePassword = randomBytes(32).toString('hex'), controlPassword = randomBytes(32).toString('hex');
   await owner.query(`ALTER ROLE finance_api LOGIN PASSWORD '${financePassword}'`);
   await owner.query(`ALTER ROLE control_api LOGIN PASSWORD '${controlPassword}'`);

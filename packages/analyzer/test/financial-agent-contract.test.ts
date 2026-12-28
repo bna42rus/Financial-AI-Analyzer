@@ -87,3 +87,11 @@ test('obligations, scoped history, and proposal are not payment, balance or impl
  const p=await reg.execute({...req({}),tool:'proposal.prepare'});assert.equal(previews,1);assert.deepEqual(p.warnings,['AGENT_USER_CONFIRMATION_REQUIRED']);
  const o=await reg.execute({...req({}),tool:'obligations.read'});assert.equal(o.status,'partial');assert.equal(o.facts[0]?.value,'120000');assert.equal(o.facts[0]?.coverage,'conditional');
 });
+test('durable tool checkpoints cannot replace inputs, repeat a started action or mutate its terminal result',async()=>{
+ const {advanceAgentSteps}=await import('../src/agent/progress.ts'),{parseAgentLimits}=await import('../src/agent/limits.ts');
+ const policy=parseAgentLimits({version:agentVersion,maxModelCalls:1,maxToolActions:1,maxConcurrentTools:1,maxExternalRequests:0,turnDeadlineMs:1000,maxContextBytes:2048,maxReceiptBytes:4096});
+ const a={key:'s0/c1',fingerprint:'a'.repeat(64),state:'started' as const,effect:'propose' as const};
+ const open=advanceAgentSteps([],a,policy);assert.throws(()=>advanceAgentSteps(open,a,policy));assert.throws(()=>advanceAgentSteps(open,{...a,key:'s0/c2'},policy));
+ const done={...a,state:'done' as const,payload:{status:'prepared'}};assert.throws(()=>advanceAgentSteps(open,{...done,fingerprint:'b'.repeat(64)},policy));
+ const closed=advanceAgentSteps(open,done,policy);assert.throws(()=>advanceAgentSteps(closed,done,policy));assert.equal(open[0]?.state,'started');
+});

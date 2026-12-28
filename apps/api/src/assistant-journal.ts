@@ -9,6 +9,8 @@ import type { AssistantJournal, AssistantRequest, RunReceipt } from './assistant
 import { assistantRequestFingerprint, assistantWorkflowVersion } from './assistant-workflow.ts';
 import type { DispatchBound, Usage } from '../../../packages/analyzer/src/cost.ts';
 import { usageTokens } from '../../../packages/analyzer/src/cost.ts';
+import {checkedAgentSteps} from '../../../packages/analyzer/src/agent/progress.ts';
+import {parseAgentLimits} from '../../../packages/analyzer/src/agent/limits.ts';
 import { checkedTransportDiagnostic } from './benchmark-transport.ts';
 
 export type AssistantAccounting = {
@@ -28,12 +30,16 @@ export async function readAssistantPrivateFile(path: string) {
 async function syncDirectory(directory: string) {
   const fd = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW); try { await fd.sync(); } finally { await fd.close(); }
 }
-export function checkedAssistantReceipt(raw: unknown, fingerprint: string): RunReceipt {
+export function checkedAssistantReceipt(raw:unknown,fingerprint:string):RunReceipt{return checkedVersionedReceipt(raw,fingerprint,false);}
+export function checkedAgentReceipt(raw:unknown,fingerprint:string):RunReceipt{return checkedVersionedReceipt(raw,fingerprint,true);}
+function checkedVersionedReceipt(raw: unknown, fingerprint: string,agent:boolean): RunReceipt {
   const r = object(raw, ['version', 'receipt']);
-  if (r.version !== assistantWorkflowVersion) throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
-  const v = object(r.receipt, ['fingerprint', 'calls', 'result', 'conversation', 'replayedCalls','route']);
+  if (r.version !== (agent?'cashneuro-agent/1':assistantWorkflowVersion)) throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
+  const v = object(r.receipt, ['fingerprint', 'calls', 'result', 'conversation', 'replayedCalls',...(agent?['agent','toolSteps']:['route'])]);
   if (v.fingerprint !== fingerprint) throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
-  if (!Array.isArray(v.calls) || v.calls.length > 3) throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
+  const cap=agent?parseAgentLimits(v.agent).maxModelCalls:3;
+  if(agent&&v.toolSteps!==undefined)checkedAgentSteps(v.toolSteps,parseAgentLimits(v.agent));
+  if (!Array.isArray(v.calls) || v.calls.length > cap) throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
   if (v.replayedCalls !== undefined && (!Number.isInteger(v.replayedCalls) || Number(v.replayedCalls) < 0 || Number(v.replayedCalls) > v.calls.length)) throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
   if (Boolean(v.result) !== Boolean(v.conversation)) throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
   if(v.route!==undefined){
@@ -46,7 +52,7 @@ export function checkedAssistantReceipt(raw: unknown, fingerprint: string): RunR
   }
   for (const call of v.calls) {
     const c = object(call, ['fingerprint', 'phase', 'state', 'value', 'usage', 'code', 'transport']);
-    if (typeof c.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(c.fingerprint) || !['understand', 'repair', 'check_changes', 'categories', 'explain'].includes(String(c.phase)) ||
+    if (typeof c.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(c.fingerprint) || !(agent?['agent_action']:['understand', 'repair', 'check_changes', 'categories', 'explain']).includes(String(c.phase)) ||
         !['sent', 'received', 'unknown', 'failed'].includes(String(c.state)) || c.state === 'received' && (!c.usage || !('value' in c))) throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
     if(c.usage!==undefined){
       const u=object(c.usage,['inputTokens','outputTokens','modelVersion']);
@@ -59,6 +65,7 @@ export function checkedAssistantReceipt(raw: unknown, fingerprint: string): RunR
     if(c.code!==undefined&&(typeof c.code!=='string'||!/^[A-Z][A-Z0-9_]{0,79}$/.test(c.code)))throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
     if (c.transport !== undefined) { try { checkedTransportDiagnostic(c.transport); } catch { throw new AssistantError('ASSISTANT_JOURNAL_INVALID'); } }
   }
+  if(agent&&(v.calls.slice(0,-1).some(call=>call.state!=='received')||new TextEncoder().encode(JSON.stringify(v)).length>parseAgentLimits(v.agent).maxReceiptBytes))throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
   return v as RunReceipt;
 }
 

@@ -18,6 +18,7 @@ export function nextCallFingerprint(input:CompletionInput){
 }
 export async function nextModelCall(model:AssistantModel,journal:AssistantJournal,input:CompletionInput,index:0|1|2=0,dispatch:'allow'|'replay_only'='allow',legacyPilot=false,deadline?:number){
  const exactRecognition=input.protocol==='cashneuro-semantic-http/2'||input.protocol==='cashneuro-minimized-proposal-http/1';
+ if(journal.receipt.agent||input.protocol==='cashneuro-agent/1')throw new AssistantError('ASSISTANT_CALL_LIMIT');
  if(exactRecognition&&(index!==0||journal.receipt.route||journal.receipt.calls.length>1||legacyPilot||
    !journal.recordDispatch||!journal.recordSettlement)){
   throw new AssistantError('ASSISTANT_CALL_LIMIT');
@@ -34,6 +35,20 @@ export async function nextModelCall(model:AssistantModel,journal:AssistantJourna
  if((recoveryReview&&model.bound.modelVersion===interpretation?.usage?.modelVersion)||
    (index===1&&independentSlot===1&&model.bound.modelVersion===journal.receipt.calls[0]?.usage?.modelVersion))
   throw new AssistantError('ASSISTANT_MODEL_CHANGED');
+ return recordedModelCall(model,journal,input,index,dispatch,legacyPilot,deadline,exactRecognition);
+}
+
+/** Same transport, atomic reserve, settle and unknown-delivery rules. A new
+ * protocol never gains access to the three-slot legacy review/recovery lane. */
+export async function agentModelCall(model:AssistantModel,journal:AssistantJournal,input:CompletionInput,index:number,deadline:number){
+ const policy=journal.receipt.agent;
+ if(input.protocol!=='cashneuro-agent/1'||input.phase!=='agent_action'||policy?.version!=='cashneuro-agent/1'||journal.receipt.route||
+  !journal.recordDispatch||!journal.recordSettlement||!Number.isSafeInteger(index)||index<0||index>=policy.maxModelCalls||index>7||
+  journal.receipt.calls.length<index||journal.receipt.calls.slice(0,index).some(c=>c.phase!=='agent_action'||c.state!=='received')||
+  !Number.isFinite(deadline))throw new AssistantError('ASSISTANT_CALL_LIMIT');
+ return recordedModelCall(model,journal,input,index,'allow',false,deadline,false);
+}
+async function recordedModelCall(model:AssistantModel,journal:AssistantJournal,input:CompletionInput,index:number,dispatch:'allow'|'replay_only',legacyPilot:boolean,deadline:number|undefined,exactRecognition:boolean){
  const fingerprint=legacyPilot?createHash('sha256').update(JSON.stringify(input)).digest('hex'):nextCallFingerprint(input),old=journal.receipt.calls[index];
  if(old){
   if(old.fingerprint!==fingerprint||old.phase!==input.phase)throw new AssistantError('ASSISTANT_REQUEST_CHANGED');

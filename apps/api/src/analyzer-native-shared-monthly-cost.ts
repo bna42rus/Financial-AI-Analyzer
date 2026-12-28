@@ -6,7 +6,8 @@ import {baseMonthlyCost,CostError,tokenCost,tokenPrice} from '../../../packages/
 import type {CostIdentity} from './analyzer-cost.ts';
 export const nativeSharedMonthlyAiCostVersion='cashneuro-native-shared-monthly-ai-cost/1' as const;
 const reconcile=()=>new CostError('AI_COST_RECONCILIATION_REQUIRED');
-const steps=['gate','plan','assistant_0','assistant_1','assistant_2','classification'] as const;
+import {agentSlots} from '../../../packages/analyzer/src/agent/limits.ts';
+const steps=[...agentSlots,'gate','plan','assistant_0','assistant_1','assistant_2','classification'] as const;
 export type NativeSharedCostRow=Readonly<{
  step:CostIdentity['step'];state:string;price:unknown;reserved_atoms:string;settled_atoms:string|null;
  quoted_input_tokens:number;quoted_output_tokens:number;quoted_model_version:string;
@@ -106,14 +107,14 @@ const witnesses=new WeakMap<PoolClient,NativeSharedCostWitness>();
 export async function beginNativeSharedMonthlyReservation(db:PoolClient,identity:CostIdentity,quoted:bigint,model:string){
  // Both stock callers already hold this lock BEFORE project admission. This
  // also fences other opted-in native callers using a different project.
- if(quoted<=0n||!['assistant_0','classification'].includes(identity.step))throw reconcile();
+ if(quoted<=0n||!['assistant_0','classification',...agentSlots].includes(identity.step))throw reconcile();
  const {userId,requestId,step}=identity;
  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['cloud-task-dispatch:'+userId]);
  const {rows:[intent]}=await db.query<{ok:boolean;txid:string|null}>(`SELECT pg_current_xact_id_if_assigned()::text AS txid,
   current_setting('app.user_id',true)=$1 AND current_setting('transaction_isolation')='read committed'
   AND r.state='sent' AND r.usage_state='not_sent' AND r.dispatched_at IS NULL AND r.model=$4
   AND r.fingerprint ~ '^[0-9a-f]{64}$' AND
-  (CASE WHEN r.step='classification' THEN r.provider='cashneuro-categories/1' ELSE r.provider='cashneuro-analyzer-next/1' END) AND
+  (CASE WHEN r.step='classification' THEN r.provider='cashneuro-categories/1' WHEN r.step ~ '^agent_[0-7]$' THEN r.provider='cashneuro-agent/1' ELSE r.provider='cashneuro-analyzer-next/1' END) AND
   r.xmin::text::bigint=mod(pg_current_xact_id_if_assigned()::text::numeric,4294967296)::bigint AND NOT EXISTS(
    SELECT 1 FROM commerce.ai_cost_reservation c WHERE (c.user_id,c.request_id,c.step)=(r.user_id,r.request_id,r.step)) AS ok
   FROM commerce.analyzer_request r WHERE (r.user_id,r.request_id,r.step)=($1,$2,$3)`,[userId,requestId,step,model]);
