@@ -30,7 +30,8 @@ export function prepareAgentContext(env:Environment,memo?:AgentMemo,lockedQuery?
   const reply=foldSource(q).replace(/[.!?]+$/u,'');
   const moneyRole:Record<string,string>={net_income:'monthlyIncomeRubles',living_expenses:'monthlyLivingRubles',initial_savings:'initialRubles',goal_amount:'targetRubles'};
   if(memo.field==='horizon'){
-   const t=/^(?:на |за )?(\d{1,3}) (месяц(?:а|ев)?|мес|года?|лет)$/u.exec(reply);
+   const numbers:Record<string,string>={один:'1',одного:'1',два:'2',двух:'2',три:'3',трех:'3',четыре:'4',пять:'5',шесть:'6',семь:'7',восемь:'8',девять:'9',десять:'10'};
+   const t=/^(?:на |за )?(\d{1,3}) (месяц(?:а|ев)?|мес|года?|лет)$/u.exec(reply.split(' ').map(w=>numbers[w]??w).join(' '));
    if(t){const n=Number(t[1])*(t[2]!.startsWith('мес')?1:12);if(n>0&&n<=600)known.set('months',{field:'months',value:String(n),unit:'months',quote:q});}
   }else if(Object.hasOwn(moneyRole,memo.field)&&reply.length<70){
    try{const role=moneyRole[memo.field]!;const value=parseMoneyLiteral(reply);if(BigInt(value)>=0n){
@@ -41,13 +42,17 @@ export function prepareAgentContext(env:Environment,memo?:AgentMemo,lockedQuery?
  const conflicts:string[]=[];for(const [role,rows] of byRole){if(rows.length!==1){known.delete(role);conflicts.push(role);}else known.set(role,rows[0]!);}
  const queryList:{label:string;query:Query;exploratory?:boolean}[]=[],add=(label:string,query:Query,exploratory=true)=>{const normalized=readCapability.parse(query);if(!queryList.some(x=>canonicalQuery(x.query)===canonicalQuery(normalized)))queryList.push({label,query:normalized,exploratory});};
  if(lockedQuery)add('По явно установленным условиям запроса',lockedQuery,false);
- const global=env.global.filter,periods=(()=>{try{return (()=>{const current=periodFacts(q,env.date,global);return current.length||!continuation||!memo?current:periodFacts(memo.question,env.date,global);})().filter(p=>p.period.from&&p.period.through).slice(0,4);}catch{return [];}})();
+ const global=env.global.filter,periods=(()=>{try{return (()=>{const current=periodFacts(q,env.date,global);return current.length||!continuation||!memo?current:periodFacts(memo.rootQuestion??memo.question,env.date,global);})().filter(p=>p.period.from&&p.period.through).slice(0,4);}catch{return [];}})();
  // These are offered *labelled* evidence windows, not a guessed answer to an
  // unresolved date. Respect active account/category scope on every query.
  const windows=periods.length?periods.map(p=>({label:p.source,from:p.period.from!,through:p.period.through!})):
   global.from||global.through?[{label:'активный период',from:global.from,through:global.through}]:[{label:'последние двенадцать завершённых месяцев',...yearWindow(env.date)}];
  for(const w of windows)for(const [metric,label] of [['income','Доходы'],['expenses','Расходы']] as const){
-  const filter={...global,...(w.from?{from:w.from}:{}),...(w.through?{through:w.through}:{})};
+  // An explicit question selects a period, but cannot silently widen an active global filter.
+  const from=w.from&&global.from?(w.from>global.from?w.from:global.from):w.from??global.from;
+  const through=w.through&&global.through?(w.through<global.through?w.through:global.through):w.through??global.through;
+  if(from&&through&&from>through)continue;
+  const filter={...global,...(from?{from}:{}),...(through?{through}:{})};
   add(label+' · '+w.label,{name:'query_finances',metric,grouping:'none',comparison:'none',filter});
   add(label+' по месяцам · '+w.label,{name:'query_finances',metric,grouping:'time',comparison:'none',filter});
  }

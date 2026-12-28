@@ -6,7 +6,7 @@ export type AdviceBlock={kind:'conclusion'|'explanation'|'recommendation'|'limit
 export type AgentAdvice={version:typeof agentVersion;status:'complete'|'partial'|'clarify'|'unavailable';blocks:AdviceBlock[];
  sources:{title:string;url:string;retrievedAt:string;publishedDate?:string}[];nextSteps:string[];unresolved:string[]};
 export type AgentMemo={version:typeof agentVersion;requestId:string;question:string;answer:string;date:string;dataRevision:string;accessRevision:string;globalRevision:number;
- status:AgentAdvice['status'];rootQuestion?:string;facts?:AgentFact[];citations?:ReturnType<SourceBook['get']>[];field?:string;known:{field:string;value:string;unit:string;quote:string}[]};
+ status:AgentAdvice['status'];rootQuestion?:string;scopeHash?:string;facts?:AgentFact[];citations?:ReturnType<SourceBook['get']>[];field?:string;known:{field:string;value:string;unit:string;quote:string}[]};
 export type AgentTurnResult={advice:true;replayed:boolean;historical:boolean;understandingCalls:number;asOfRevision:string}&(
  {status:'completed';outcome:{kind:'agent_answer';requestId:string}}|{status:'ambiguous'|'partial'|'unavailable';code:string});
 export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentBasis,facts:AgentFacts,book:SourceBook):AgentAdvice{

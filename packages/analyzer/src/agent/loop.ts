@@ -15,7 +15,7 @@ const safeCode=(e:unknown)=>e instanceof Error&&/^[A-Z][A-Z_0-9]{2,79}$/u.test(e
 function partial(p:Port,reason:string):AgentAdvice{
  const labels:Record<string,string>={AGENT_DEADLINE:'Не успел закончить сравнение за отведённое время.',AGENT_MODEL_LIMIT:'Достигнут предел обращений к модели для этого запроса.',
   AGENT_REPEATED_TOOL:'Повтор того же действия не добавил бы данных.',AGENT_EXTERNAL_LIMIT:'Достигнут предел обращений к внешним источникам.',AGENT_CONTEXT_LIMIT:'Вопрос и подтверждённые данные не поместились в один запрос.',
-  AGENT_COST_LIMIT:'Доступного лимита не хватило на следующий шаг.',AGENT_TOOL_LIMIT:'Достигнут предел действий для этого запроса.',AGENT_UNKNOWN_TOOL_RESULT:'Предыдущую отправку не удалось подтвердить, поэтому я её не повторял.',
+  AGENT_MODEL_UNAVAILABLE:'Сервис модели сейчас недоступен. Новая платная попытка не выполнялась.',AGENT_COST_LIMIT:'Доступного лимита не хватило на следующий шаг.',AGENT_TOOL_LIMIT:'Достигнут предел действий для этого запроса.',AGENT_UNKNOWN_TOOL_RESULT:'Предыдущую отправку не удалось подтвердить, поэтому я её не повторял.',
   AGENT_INVALID_ACTION:'Не удалось получить подтверждённый итог.'};
  const facts=p.facts.list(p.basis).filter(f=>f.sourceKind!=='assumption').slice(0,4);
  return {version:agentVersion,status:facts.length?'partial':'unavailable',blocks:[
@@ -70,6 +70,7 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
   let raw:unknown;try{raw=await p.ask(i,agentSystemPrompt,context);calls++;}catch(e){
    const code=safeCode(e);if(['AGENT_CONTEXT_LIMIT','ASSISTANT_REQUEST_CONTEXT_LIMIT'].includes(code))return finish('AGENT_CONTEXT_LIMIT');
    if(['ASSISTANT_TURN_DEADLINE','AGENT_DEADLINE'].includes(code))return finish('AGENT_DEADLINE');
+   if(code==='ASSISTANT_MODEL_UNAVAILABLE')return finish('AGENT_MODEL_UNAVAILABLE');
    if(['AI_PROJECT_COST_EXHAUSTED','AI_USER_COST_EXHAUSTED','AI_ALLOWANCE_EXHAUSTED'].includes(code))return finish('AGENT_COST_LIMIT');throw e;
   }
   let action:AgentAction;

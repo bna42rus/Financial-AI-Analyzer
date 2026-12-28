@@ -1,4 +1,6 @@
+import {explicitAdvisoryProposal} from './analyzer-agent-explicit-proposal.ts';
 import {createHash} from 'node:crypto';
+import {agentSystemPrompt} from '../../../packages/analyzer/src/agent/prompt.ts';
 import {agentVersion} from '../../../packages/analyzer/src/agent/contracts.ts';
 import {prepareAgentContext,knownInput,consultationIntent} from '../../../packages/analyzer/src/agent/context.ts';
 import {runAgentLoop} from '../../../packages/analyzer/src/agent/loop.ts';
@@ -29,6 +31,7 @@ export function handOffToAgent(q:string,local:Intent|undefined,ctx:NextStoreCont
  return !!s.agentLast&&s.agentLast.status==='clarify'&&local.binding.mode==='continue';
 }
 export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefined,scoped:Intent|undefined,model:AssistantModel,deadline:number,web?:import('./analyzer-agent-web.ts').WebConfig):Promise<NextExecution>{
+ const started=performance.now();
  const {environment:e,session,journal}=ctx,policy=journal.receipt.agent;
  if(!policy||!journal.recordToolStep||model.bound.modelVersion!=='openai/gpt-oss-120b')throw new Error('AGENT_CONFIGURATION_DENIED');
  const state=session.snapshot(),basis={...e.scope,requestId:e.requestId,dataRevision:e.dataRevision,accessRevision:e.accessRevision,globalRevision:e.global.revision};
@@ -37,8 +40,11 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  const input=prepareAgentContext(e,state.agentLast,lockedQuery);const deps=new Set<string>();
  const sourceByRole=new Map(input.known.map(k=>[k.field,k]));
  const goalFields=new Set(['targetRubles','initialRubles','monthlyIncomeRubles','monthlyExpensesRubles','priceRubles']);
- const needsPrivate=!!input.previous||!!lockedQuery||!!input.known.length||ledgerContextSignal(e.question)||
-  /(?:накоп|бюджет|долг|платеж|обязательств|квартир|взнос|сбережени|зарплат|свои финансы|мо[иеях] счет)/iu.test(e.question);
+ const namedSelf=/(?:\bмой\b|(?:^|[^\p{L}])мо[ияеюё][йих]? (?:расход|доход|категори|сч[её]т|бюджет|истори)|по моим|на мо[её]м|у меня|в мо(?:ем|ём|ей)|по моим данным)/iu.test(e.question);
+ const definition=/^(?:расскажи[, ]+)?(?:что (?:такое|так[ио]е|знач(?:ит|ат)|означа(?:ет|ют))|чем отлич|объясни(?:те)? (?:что|смысл|разниц)|как (?:вообще )?работа)/iu.test(e.question.trim());
+ const needsPrivate=(!definition||namedSelf)&&(!!input.previous||!!lockedQuery||!!input.known.length||ledgerContextSignal(e.question)||
+  /(?:накоп|бюджет|долг|платеж|обязательств|квартир|взнос|сбережени|зарплат|свои финансы|мо[иеях] счет)/iu.test(e.question));
+ const household=needsPrivate&&!Object.keys(e.global.filter).some(k=>!['from','through'].includes(k));
  if(!needsPrivate)input.issuedQueries.length=0;
  if(needsPrivate&&!lockedQuery&&ledgerContextSignal(e.question)){
   const opts=mentionedLedgerScopeOptions(e,await ctx.within(db=>extraEntityNames(db,basis.ownerId,e.question)));
@@ -49,8 +55,9 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
    input.issuedQueries.push({label:item.label+' · '+opt.label,query:{...item.query,filter:{...item.query.filter,...opt.filter}}});
   }
  }
- const tools=assembleAgentTools({basis,state,environment:e,issuedQueries:input.issuedQueries,within:ctx.within,calendar:ctx.calendar,questionDate:e.date,allowObligations:needsPrivate?true:undefined,allowHistory:!!input.previous||/(?:предыдущ|прошл(?:ый|ого) расч[её]т)/iu.test(e.question),
-  allowBudget:needsPrivate?()=>true:undefined,reference:true,...(web&&policy.maxExternalRequests?{web:{config:web,deadline,maxTransfers:policy.maxExternalRequests}}:{}),scenarios:consultationIntent(e.question)?true:undefined,guard:async()=>ctx.within(async()=>basis),
+ const explicitProposal=explicitAdvisoryProposal(e,state);
+ const tools=assembleAgentTools({basis,state,...(explicitProposal?{explicitProposal}:{}),environment:e,issuedQueries:input.issuedQueries,within:ctx.within,calendar:ctx.calendar,questionDate:e.date,allowHousehold:household,allowObligations:household?true:undefined,allowHistory:!!input.previous||/(?:предыдущ|прошл(?:ый|ого) расч[её]т)/iu.test(e.question),
+  allowBudget:household?()=>true:undefined,reference:true,...(web&&policy.maxExternalRequests?{web:{config:web,deadline,maxTransfers:policy.maxExternalRequests}}:{}),scenarios:consultationIntent(e.question)?true:undefined,guard:async()=>ctx.within(async()=>basis),
   keepLineage:async(l,db)=>{await persistAgentLineage(db,basis,l);for(const id of l.transactionIds)deps.add(id);},
   ground:(args,c)=>{
    // Locked roles keep their own meaning. A scalar without a verified input
@@ -69,13 +76,14 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
    // Matched metric, role and horizon before comparing alternatives.
    return a.label===b.label&&canonicalFinancial(a.period??null)===canonicalFinancial(b.period??null);
   }});
+ const scopeHash=createHash('sha256').update(canonicalFinancial([...new Set(input.issuedQueries.map(v=>canonicalFinancial(v.query.filter)))].sort())).digest('hex');
  const known=input.known.map(k=>({field:k.field,ref:tools.facts.add(basis,knownInput(k))}));
  if(input.previous&&state.agentLast)await ctx.within(db=>persistAgentLineage(db,basis,{transactionIds:[],fileIds:[],messageIds:[state.agentLast!.requestId]}));
  // Reissue facts only after verifying the same signed chat/versions/date and
  // binding the new answer to its predecessor for erasure. A changed input
  // invalidates derived scenarios; never borrow a former handle by number.
  const prior=state.agentLast,changed=prior?.known.some(k=>sourceByRole.get(k.field)?.value!==k.value);
- if(input.previous&&prior&&prior.date===e.date&&!changed&&!/(?:если|вместо|измени|поменяй|исправь)/iu.test(e.question)){
+ if(input.previous&&prior&&prior.date===e.date&&prior.scopeHash===scopeHash&&!changed&&!/(?:если|вместо|измени|поменяй|исправь)/iu.test(e.question)){
   const refMap=new Map<string,import('../../../packages/analyzer/src/agent/facts.ts').FactRef>(),sourceMap=new Map<string,string>();
   for(const s of prior.citations??[]){const id=tools.sources.add(basis,{...s,id:s.ref,facts:[]});sourceMap.set(s.ref,id);}
   for(const f of prior.facts??[]){
@@ -111,11 +119,11 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
   }});
  const advice=result.advice,text=adviceText(advice),recentFacts=tools.facts.list(basis).slice(0,32),
   citationIds=[...new Set(recentFacts.flatMap(f=>f.sourceRefs))],memo:AgentMemo={version:agentVersion,requestId:e.requestId,question:e.question,answer:text,date:e.date,
-  dataRevision:e.dataRevision,accessRevision:e.accessRevision,globalRevision:e.global.revision,status:advice.status,rootQuestion:input.previous?.question??e.question,facts:recentFacts,citations:citationIds.map(r=>tools.sources.get(basis,r)),known:input.known,...(result.field?{field:result.field}:{})};
+  dataRevision:e.dataRevision,accessRevision:e.accessRevision,globalRevision:e.global.revision,status:advice.status,scopeHash,rootQuestion:input.previous?.question??e.question,facts:recentFacts,citations:citationIds.map(r=>tools.sources.get(basis,r)),known:input.known,...(result.field?{field:result.field}:{})};
  session.rememberAgentTurn(e,memo);
- const base={advice:true as const,replayed:false,historical:false,asOfRevision:e.dataRevision,understandingCalls:result.modelCalls};
+ const base={advice:true as const,replayed:false,historical:false,asOfRevision:e.dataRevision,understandingCalls:journal.receipt.calls.length};
  const turn:AgentTurnResult=advice.status==='complete'?{...base,status:'completed',outcome:{kind:'agent_answer',requestId:e.requestId}}:
   {...base,status:advice.status==='clarify'?'ambiguous':advice.status,code:advice.status==='clarify'?'TASK_CLARIFICATION_REQUIRED':advice.status==='partial'?'AGENT_PARTIAL':'AGENT_UNAVAILABLE'};
- return {result:turn,answer:{registryVersion,mode:advice.status==='clarify'?'clarification':advice.status==='unavailable'?'unavailable':'ai',text,advice,
+ return {result:turn,agentTrace:{protocol:agentVersion,contextVersion:'agent-context/1',promptSha256:createHash('sha256').update(agentSystemPrompt).digest('hex'),tools:tools.registry.catalog().map(t=>t.id),modelCalls:journal.receipt.calls.length,toolActions:result.toolCalls,elapsedMs:Math.round(performance.now()-started)},answer:{registryVersion,mode:advice.status==='clarify'?'clarification':advice.status==='unavailable'?'unavailable':'ai',text,advice,
   ...(result.options?.length?{entityChoices:result.options.map(label=>({label,reply:label}))}:{})},dependencyIds:[...deps]};
 }

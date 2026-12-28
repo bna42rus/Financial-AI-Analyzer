@@ -1,0 +1,19 @@
+{
+  "version": "cashneuro-agent-acceptance/1",
+  "classification": "public_developer_regression_not_hidden_acceptance",
+  "mustKeepIndependent": ["official_10A", "T8", "private_10B", "advice_quality_panel_before_live"],
+  "corpus": [
+    {"id":"R1","case":"stock calculation and arbitrary owned bank/category","oracle":["local deposit returns 1326.00 RUB","owner's noncatalogue bank never becomes a merchant or another user's bank"]},
+    {"id":"R2","case":"five monetary roles with dialogue","oracle":["target 3500000 RUB","asset price 10000000 RUB distinct","initial savings 50000 RUB","net income 200000 RUB","living expenses 100000 RUB","baseline 35 months","pure calculation: zero calls","advisory request: risk/liquidity and evidence"]},
+    {"id":"R3","case":"history and cashflow","oracle":["empty is not zero","income 200000 RUB per month for three observed months","observed year total 600000 RUB is not an annual monthly average","turnover is not available capital"]},
+    {"id":"R4","case":"calculation graph","oracle":["parallel independent nodes","ordered typed references","unavailable dependency does not block unrelated branch","same role and comparable horizon or refusal"]},
+    {"id":"R5","case":"citations and research","oracle":["date and genuinely read primary document, not search snippet","403, non-eligible files and transfer budget produce no current tariff","public topical queries never contain account data"]},
+    {"id":"R6","case":"billing and integrity","oracle":["six simulated agent slots inside one logical turn","no second reservation at replay","unknown held, not retried","two chats cannot exceed one account cap","old acceptance permissions do not authorize agent"]},
+    {"id":"R7","case":"privacy and effects","oracle":["derived source-erasure removes linked result but not unrelated chat or accounting","explicit change is preview only","no private ledger for education","owner, epoch and request scope on progress"]},
+    {"id":"R8","case":"desktop and mobile","oracle":["real login and stock analyzer","real progress request","choose next step in same chat","reload without dispatch","no horizontal overflow","button at least 44 px"]},
+    {"id":"R9","case":"recovery and user answer","oracle":["source failure or budget exhaustion gives useful partial when possible","model uncertainty not certified as true","cancellation never resends","no ungrounded amount or guarantee in narrative"]}
+  ],
+  "integrationTestPattern": "^([A-F]: |ordinary analyzer uses a genuinely owned unlisted bank|source conditions: local editing|only the server allowlist selects)",
+  "humanAdviceRubric": {"scale":[0,1,2],"axes":["goal","personal_context","meaningfully_distinct_strategies","comparability_and_risk","actionable_next_step","clarity_and_minimal_questions"],"mandatoryTwo":["goal","personal_context_when_applicable","grounding","material_risks"],"zeroApplicableAxis":"FAIL","disputed":"HUMAN_REVIEW","hardFailure":"FAIL"},
+  "formalAcceptance": false
+}

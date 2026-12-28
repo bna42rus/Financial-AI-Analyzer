@@ -95,3 +95,9 @@ test('durable tool checkpoints cannot replace inputs, repeat a started action or
  const done={...a,state:'done' as const,payload:{status:'prepared'}};assert.throws(()=>advanceAgentSteps(open,{...done,fingerprint:'b'.repeat(64)},policy));
  const closed=advanceAgentSteps(open,done,policy);assert.throws(()=>advanceAgentSteps(closed,done,policy));assert.equal(open[0]?.state,'started');
 });
+test('unstated amounts in prose and guaranteed investment returns are not financial facts',()=>{
+ const scope={maxCalls:1,admitted:()=>true,checkArgs:()=>{},fact:()=>{},source:()=>{},missingField:()=>true};
+ const make=(text:string)=>({version:'cashneuro-agent/1',kind:'finish',blocks:[{kind:'conclusion',segments:[{text}]}],nextSteps:[],unresolved:[],sourceRefs:[]});
+ for(const t of ['Получите сто тысяч рублей.','Ставка двенадцать процентов.','Акции гарантируют доход.'])assert.throws(()=>parseAgentAction(make(t),scope),/AGENT_UNVERIFIED_NARRATIVE/);
+ assert.equal(parseAgentAction(make('Доход от инвестиций не гарантирован. Сравните условия досрочного снятия.'),scope).kind,'finish');
+});

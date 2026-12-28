@@ -73,6 +73,11 @@ export async function reserveCost(db: PoolClient, identity: CostIdentity, policy
   if(!systemFunded){
    await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",['customer-ai-budget:'+identity.userId]);
    const {budget_minor:cap}=(await db.query("SELECT quota_policy->>'budgetMinor' AS budget_minor FROM commerce.access_cycle WHERE user_id=$1",[identity.userId])).rows[0]??{};
+   // The optional staging agent may not inherit a legacy unlimited project
+   // unless this owner has explicitly configured a finite monetary cap. Use
+   // the same locked ledger/limit below, never a second balance. Local calls
+   // have no reservations and continue to work with the feature switched on.
+   if(/^agent_[0-7]$/u.test(identity.step)&&p.projectLimitEnforced===false&&(cap===null||cap===undefined))throw new CostError('AI_USER_COST_EXHAUSTED');
    if(cap!==null&&cap!==undefined&&BigInt(budget.spent_atoms)+BigInt(budget.reserved_atoms)+amount>BigInt(cap)*10_000_000n)throw new CostError('AI_USER_COST_EXHAUSTED');
    // Retain the internal monthly money ceiling for legacy usage. Purchased
    // units can extend it, but cannot erase spending already billed this month.

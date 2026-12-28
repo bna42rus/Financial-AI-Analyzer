@@ -101,7 +101,7 @@ export type NextTimings={version:'cashneuro-next-timings/2';understandMs:number;
  route:'server'|'primary'|'strong_direct'|'strong_escalated';routeReason?:NextModelRoute['reason'];reviewDecision:NextReviewDecision;conditionProof?:'source_goal_roles_v1'|'source_calculator_edits_v1'|'saved_pair_metric_v1'|'fresh_operand_terms_v1';reviewRisk?:import('./analyzer-condition-route.ts').ReviewRisk;
  readCache?:'hit'|'miss';firstFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'|WireNormalization>;retryFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'|WireNormalization>;normalization?:'bare_intent_v1';normalizations?:WireNormalization[];failureCode?:string;family?:string;
  calls:{phase:string;model:string;ms:number;bytes:number|null;reserved:boolean;contract?:string}[]};
-export type NextExecution={answer:Answer;result:NextRunResult;dependencyIds?:string[];timings?:NextTimings};
+export type NextExecution={answer:Answer;result:NextRunResult;dependencyIds?:string[];timings?:NextTimings;agentTrace?:{protocol:'cashneuro-agent/1';contextVersion:'agent-context/1';promptSha256:string;tools:string[];modelCalls:number;toolActions:number;elapsedMs:number}};
 type NameSourceModule=typeof import('./analyzer-recognition-entity-source.ts');
 type BindNames=NameSourceModule['bindRecognitionCatalogNames'];
 type IssuedSource=ReturnType<NameSourceModule['issueRecognitionCatalogSource']>;
@@ -3486,6 +3486,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   const session=initial.checkpoint?restoreNextSessionForStore(scope,initial.checkpoint,key,body.generation):new PrototypeSession(scope);
   const readCacheBasis=!recognition&&pgRevision(expected.legacyReadSettingsRevision)&&pgRevision(expected.erasureRevision)?
    Object.freeze({settingsRevision:expected.legacyReadSettingsRevision,erasureRevision:expected.erasureRevision}):undefined;
+  const beforeExplicit=agentPolicy?session.snapshot():null;
   const execution=structuredClone(await execute({session,environment:structuredClone(environment),calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},journal,strong,within:contextWithin,readCanonicalNames,readCacheBasis},primary));
   if(!('advice' in execution.result))session.clearAgentTurn();
   const checkpoint=sealNextSession(session,key),result=execution.result;
@@ -3511,6 +3512,19 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    if(!isDeepStrictEqual(persisted,receipt))fail('AI_STATE_CHANGED');
    if(finalSession)await finalSession(db);
    const answer={...execution.answer,generation:body.generation,revision:expected.dataRevision,computedAt:claim.row.input.now};
+   // The model cannot construct the proposal. Repeat the original native
+   // resolver and authority checks in the final publication transaction; a
+   // recovered successful tool record is only evidence that it was requested.
+   if(advice&&beforeExplicit&&['completed','partial'].includes(result.status)&&receipt.toolSteps?.some(s=>{
+    const v=(s.payload as {result?:{toolId?:string;status?:string}}|undefined)?.result;
+    return s.effect==='propose'&&s.state==='done'&&v?.toolId==='proposal.prepare'&&v.status==='ok';
+   })){
+    const {explicitAdvisoryProposal}=await import('./analyzer-agent-explicit-proposal.ts'),offer=explicitAdvisoryProposal(environment,beforeExplicit);
+    if(!offer)throw new Error('AGENT_PROPOSAL_AUTHORITY_CHANGED');
+    const {prepareAssistantChange}=await import('./assistant-changes.ts');
+    answer.proposal=await prepareAssistantChange(db,userId,body.id,offer.change,offer.sourceAnswerId,body.chatId);
+   }
+
    await db.query('INSERT INTO finance.analyzer_message(user_id,id,chat_id,question,answer,context,request) VALUES($1,$2,$3,$4,$5,$6,$7)',[userId,body.id,body.chatId,body.text,JSON.stringify(answer),answer.query?JSON.stringify(answer.query):null,JSON.stringify(body)]);
    const dependencies=[...new Set((execution.dependencyIds??[]).map(uuid))];
    if(dependencies.length){
@@ -3521,7 +3535,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     ON CONFLICT(user_id,chat_id) DO UPDATE SET conversation=EXCLUDED.conversation,generation=EXCLUDED.generation`,[userId,body.chatId,body.chatEpoch,body.generation,JSON.stringify(checkpoint)]);
    await finalizeUsage(db,receipt.calls.length>0&&(result.status==='completed'||result.status==='explanation'||advice&&result.status==='partial'&&!!memo?.facts?.length));
    const reply:NextReply={id:body.id,answer,result,quota:await analyzerQuota(db,userId,true)};
-   const completeReceipt={...receipt,result:{...reply,...(execution.timings?{timings:execution.timings}:{})},conversation:{version:nextCheckpointVersion,mac:checkpoint.mac}};
+   const completeReceipt={...receipt,result:{...reply,...(execution.timings||advice&&execution.agentTrace?{timings:{...execution.timings,...(advice&&execution.agentTrace?{agent:execution.agentTrace}:{})}}:{})},conversation:{version:nextCheckpointVersion,mac:checkpoint.mac}};
    if(Buffer.byteLength(JSON.stringify(completeReceipt))>2097152)fail('ASSISTANT_JOURNAL_TOO_LARGE');
    checkJournal(completeReceipt,fingerprint);
    await db.query('UPDATE finance.assistant_run SET receipt=$3 WHERE user_id=$1 AND request_id=$2',[userId,body.id,JSON.stringify(completeReceipt)]);
