@@ -1,7 +1,7 @@
 """Local root operator for an exact, public, synthetic STAGING campaign only.
 No SSH, external model client, production path, secret echo or automatic retry.
 The actual model transport stays behind the application's native transaction."""
-import argparse, datetime as dt, fcntl, grp, hashlib, importlib.util, json, os, pwd, re, stat, subprocess, sys, tempfile, time
+import argparse, datetime as dt, fcntl, grp, hashlib, importlib.util, json, os, pwd, re, stat, subprocess, sys, tempfile, time, uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 # Root entry points: ordinary installed release, or one explicitly pinned
@@ -69,8 +69,27 @@ def write(p,data,exclusive=False,public=False):
 def show(v):print(json.dumps(v,ensure_ascii=False,separators=(',',':')),flush=True)
 def stamp(d):return d.isoformat(timespec='milliseconds').replace('+00:00','Z')
 def sha(b):return hashlib.sha256(b).hexdigest()
-def getcode(s):
-    v=str(s);return v if re.fullmatch('[A-Z][A-Z_0-9]{2,89}',v) else 'AGENT_OPERATOR_FAILURE'
+def getcode(e):
+    # Never encode exception prose, file names, commands, stdin or response
+    # bodies. Only deliberate scoped error codes may cross the terminal.
+    v=e.args[0] if len(e.args)==1 and type(e.args[0]) is str else None
+    if isinstance(e,(ValueError,RuntimeError)) or type(e).__name__=='Blocked':
+        if v and re.fullmatch(r'(?:AGENT|STAGING|ACCEPTANCE|PREFLIGHT)_[A-Z_0-9]{1,78}',v):return v
+    for et,code in ((NameError,'SYMBOL_UNDEFINED'),(KeyError,'MISSING_FIELD'),(FileNotFoundError,'FILE_NOT_FOUND'),(PermissionError,'ACCESS_DENIED'),(TimeoutError,'TIMEOUT'),(subprocess.TimeoutExpired,'SUBPROCESS_TIMEOUT'),(subprocess.CalledProcessError,'SUBPROCESS_EXIT'),(json.JSONDecodeError,'INVALID_JSON'),(TypeError,'VALUE_TYPE'),(OSError,'OS_ERROR'),(ValueError,'VALUE_INVALID')):
+        if isinstance(e,et):return 'AGENT_OPERATOR_'+code
+    return 'AGENT_OPERATOR_UNEXPECTED'
+def diagnostic(e):
+    # Only locations in this verified operator or its immutable state machine;
+    # neither absolute paths nor stack locals are diagnostic output.
+    tb=e.__traceback__;site={}
+    while tb:
+        f=tb.tb_frame;c=f.f_code
+        if f.f_globals is globals() or f.f_globals is vars(core):
+            name=c.co_name
+            if re.fullmatch('[a-z][a-z0-9_]{0,40}',name):
+                site={'stage':name,'module':'operator' if f.f_globals is globals() else 'campaign','line':tb.tb_lineno}
+        tb=tb.tb_next
+    return {'code':getcode(e),**site}
 def sidecar_argv(props,fields,users=pwd.getpwnam,groups=grp.getgrnam,bygid=grp.getgrgid):
     name=props.get('User','');need(re.fullmatch(r'[a-z_][a-z0-9_-]{1,39}',name),'AGENT_FINANCE_SERVICE_USER_REQUIRED')
     u=users(name);g=groups(props['Group']) if props.get('Group') else bygid(u.pw_gid)
@@ -212,7 +231,10 @@ class Native:
             reply=req('/auth/sign-in/email');need(reply['status']==200,'AGENT_SYNTHETIC_LOGIN_REQUIRED')
             sess=req('/session',method='GET');need(sess['status']==200 and json.loads(sess['body']).get('email','').lower()==acc['email'].lower(),'AGENT_SYNTHETIC_SESSION_CHANGED')
         reply=req(path,body,ids=[body['id']] if path=='/finance/analyzer-task' else ())
-        need(reply['status']==200,'AGENT_HTTP_NOT_CONFIRMED_NO_RESEND')
+        if reply['status']!=200:
+            # Status and fixed operation only; response bodies may be private.
+            op={'/finance/analyzer-chat':'CHAT','/finance/analyzer-task':'TASK'}[path]
+            n=reply['status'];raise ValueError('AGENT_'+op+'_HTTP_'+(str(n) if type(n)is int and 100<=n<=599 else 'INVALID')+'_NO_RESEND')
         return json.loads(reply['body'])
     def renew(self,ds):
         try:self.inventory(ds);return
@@ -290,7 +312,7 @@ def main():
             show({'phase':'report','closed':st['closed'],'jobs':result,'modelCalls':sum(v['modelCalls'] for v in result),'spentRub':str(core.D(totals[0])/core.ATOM),'heldRub':str(core.D(totals[1])/core.ATOM),'reconciled':allknown,'privateReport':str(io.file),'formalAcceptance':False});return
         evidence=None
         try:evidence=io.evidence(json.loads(read(io.file)).get('evidence') if a.mode=='run' and io.file.exists() else None)
-        except Exception as e:show({'offline':'blocked','code':getcode(e)})
+        except Exception as e:show({'offline':'blocked',**diagnostic(e)})
         if a.mode in ('preflight','prepare-fixtures'):
             good=True
             if a.mode=='prepare-fixtures':
@@ -300,11 +322,11 @@ def main():
                 for dataset in datasets:
                     if dataset=='empty_workspace':continue
                     try:io.renew(dataset)
-                    except Exception as e:show({'dataset':dataset,'renewal':'blocked','code':getcode(e)});good=False
+                    except Exception as e:show({'dataset':dataset,'renewal':'blocked',**diagnostic(e)});good=False
             for ds in ALLOWED:
                 try:
                     v=io.inventory(ds);good &= bool(v['capFits']);show({'dataset':ds,'state':'ready' if v['capFits'] else 'limit_below_largest_scenario',**v})
-                except Exception as e:show({'dataset':ds,'state':'blocked','code':getcode(e)});good=False
+                except Exception as e:show({'dataset':ds,'state':'blocked',**diagnostic(e)});good=False
             good=bool(good and len(set(io.owners.values()))==4);show({'sha':a.sha,'package':a.package,'groups':io.meta['rows'],'offlineVerified':bool(evidence),'allDatasetsReady':good,'publicResearch':'reviewed_free_source_no_fetch' if io.webDigest else 'disabled','paidCalls':0,'changedData':False})
             if not good or not evidence:sys.exit(2)
             return
@@ -331,4 +353,4 @@ def main():
     finally:io.stop()
 if __name__=='__main__':
     try:main()
-    except Exception as e:show({'status':'STOP_NO_BLIND_RETRY','code':getcode(e),'formalAcceptance':False});sys.exit(2)
+    except Exception as e:show({'status':'STOP_NO_BLIND_RETRY',**diagnostic(e),'formalAcceptance':False});sys.exit(2)

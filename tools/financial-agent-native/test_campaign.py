@@ -122,7 +122,8 @@ class Tests(unittest.TestCase):
         control={n.name:hashlib.sha256(ast.get_source_segment(code,n).encode()).hexdigest() for n in cls.body if isinstance(n,ast.FunctionDef) and n.name in ('evidence','prepare','publish','send','report','retire','save','acquire')}
         self.assertEqual(control,{'evidence': '2aa0a3d87247ab30d4da15bc516c7049298d8dde46fa6eca730d61d4622917c4', 'acquire': '5c198662b1d526fa0c4ac8d9202b206856d5e6621e466c238e0d621e8a704d4b', 'save': 'a47eb86a17e4412ba583c0e1b3198bb9796cebe983102d4bf735d0a9e57b8e90', 'prepare': '8ec5522e102afe643ec24e74361ceedd178141344b71c31954ea512b8251b6dd', 'publish': '93ef398009ad2de612836944bcd1552238bc3b3a10a992329c1c256427c04ec7', 'send': '40698fbe89cfdcc80000cf0dff58eb4cabacc9c8602aa04c182c8abea06a61d2', 'report': 'd5ff122c07f9eef88b9b0064933bdb9f3de0781a726f255eec6645d01790c142', 'retire': '942fb265c3004e4d0703de4d5a1b69f3b18af629dbd90557d869f2b62f1d5b93'})
         tail=code.split("        need(evidence,'AGENT_EXACT_OFFLINE_GATE_REQUIRED');io.acquire()",1)[1]
-        self.assertEqual(hashlib.sha256(tail.encode()).hexdigest(),'dcf9d5599e255de216943883cce4e74cd34b98e3faad1567c777be6c072af702')
+        tail=tail.partition("if __name__=='__main__':")[0]
+        self.assertEqual(hashlib.sha256(tail.encode()).hexdigest(),'4fe8c1e96a2c35edeb7c84021bb3917d80adcdfbf3511a9a8faffed05d7c8e08')
     def test_maintenance_and_campaign_invocations_are_separate_and_an_explicit_cap_is_required(self):
         import os,tempfile,subprocess
         from pathlib import Path
@@ -139,4 +140,91 @@ class Tests(unittest.TestCase):
                 self.assertNotEqual(run(invalid).returncode,0,invalid);self.assertFalse(calls.exists(),invalid)
             res=run(valid);self.assertEqual(res.returncode,0,res.stderr);out=calls.read_text();self.assertIn('/campaign/',out);self.assertIn('25.50',out);self.assertIn('safe-fixture',out)
             calls.unlink();res=run(['fix-empty-zone']);self.assertEqual(res.returncode,0,res.stderr);self.assertIn('/maintenance/',calls.read_text());self.assertNotIn('\nrun\n',calls.read_text())
+    def test_operator_python_has_no_unresolved_global_references(self):
+        # Validate all branches, including root-only cancel and new UUID setup;
+        # parse/compile alone does not reject a missing Python import.
+        import symtable,builtins
+        src=(Path(__file__).parent/'staging_owner.py').read_text();root=symtable.symtable(src,'staging_owner.py','exec')
+        known={x.get_name() for x in root.get_symbols() if x.is_assigned() or x.is_imported()}|set(dir(builtins))|{'__name__','__file__'}
+        def visit(t):
+            for x in t.get_symbols():
+                if x.is_referenced() and x.is_global():self.assertIn(x.get_name(),known,(t.get_name(),x.get_name()))
+            for child in t.get_children():visit(child)
+        visit(root)
+    def test_first_owner_cli_main_persists_then_resumes_same_trial_and_cancels(self):
+        # Run the *whole actual main*, not just campaign.execute: new ledger,
+        # exact evidence, inventory, UUID allocation, durable writes, real CLI
+        # quote & draft and independent validation, fsynced sends, status,
+        # second invocation & cancellation. External service/DB are doubles.
+        import os,tempfile,io,contextlib,types,importlib.util,subprocess,hashlib,uuid
+        from unittest.mock import patch
+        pkg=Path(__file__).resolve().parent
+        sp=importlib.util.spec_from_file_location('cashneuro_test_owner',pkg/'staging_owner.py');m=importlib.util.module_from_spec(sp)
+        with patch.object(os,'geteuid',return_value=65534):sp.loader.exec_module(m)
+        self.assertEqual(m.getcode(NameError("private account details")),'AGENT_OPERATOR_SYMBOL_UNDEFINED')
+        self.assertEqual(m.getcode(KeyError('SOME_PRIVATE_VALUE')),'AGENT_OPERATOR_MISSING_FIELD')
+        self.assertNotIn('private',json.dumps(m.diagnostic(ValueError('postgres://private:password@db/'))))
+        with tempfile.TemporaryDirectory() as td, contextlib.ExitStack() as stack:
+            base=Path(td);perm=base/'perm';perm.mkdir();statepath=base/'state';target=m.HOTFIX_TARGET
+            scope='native-smoke-01';calls={};payloads={};goodgate=[False];gen={d:str(uuid.uuid4()) for d in m.ALLOWED}
+            cli=['node','--import','tsx','src/analyzer-native-agent-cli.ts']
+            def node(mode,body):
+                return json.loads(subprocess.check_output([*cli,mode],input=json.dumps({**body,'package':'smoke-v1'}).encode(),cwd=pkg.parents[1]/'apps/api'))
+            meta=node('manifest',{});digest=meta['manifestSha256']
+            class Native(m.Native):
+                def __init__(self,a):
+                    self.a=a;self.file=statepath/target/a.package/a.trial/'campaign.json';self.state=None;self.cases=M['datasets'];self.meta=meta;self.unit=meta['bound'];self.cookies={};self.owners={};self.snap={};self.webDigest=None
+                    self.source='e'*64;self.price=dict(version='local-mock',currency='RUB',inputRubPerMillion='15.86',outputRubPerMillion='61')
+                def active(self):pass
+                def evidence(self,preferred=None):
+                    c.need(goodgate[0] and preferred in (None,'b'*64),'AGENT_EXACT_OFFLINE_GATE_REQUIRED');return 'b'*64
+                def inventory(self,ds,**scope):
+                    self.owners[ds]='synthetic-'+ds;v=dict(generation=gen[ds],dataRevision='1',globalRevision=0,sealSha256=None if ds=='empty_workspace' else '1'*64,parentScope='2'*64,budgetCohort='3'*64,availableAtoms=str(100*c.ATOM))
+                    self.snap[ds]=v;return v
+                def node(self,mode,obj):return node(mode,obj)
+                def http(self,j,path,body):
+                    if path=='/finance/analyzer-chat':return {'id':body['id'],'chatEpoch':str(uuid.uuid4())}
+                    assert path=='/finance/analyzer-task'
+                    saved=json.loads(self.file.read_bytes());rid=body['id']
+                    assert any(job['turns'].get(rid)=={'status':'send_requested'} for job in saved['jobs'])
+                    assert (perm/('agent-authorization-'+j['run']+'.json')).is_file() and not (perm/('paused-'+j['run'])).exists()
+                    assert rid not in calls
+                    calls[rid]=1;payloads[rid]=body
+                    return {'status':'synthetic'}
+                def report(self,j):
+                    rows=[]
+                    for ch in j['chats']:
+                        for rid in ch['ids']:
+                            if rid not in calls:rows.append({'id':rid,'state':'unseen'});continue
+                            rows.append(dict(id=rid,state='reconciled',question=payloads[rid]['text'],calculation={'endingMinor':'132600'},answer='synthetic local response',calls=0,spentAtoms='0',inputTokens=0,outputTokens=0,runtimeMs=0))
+                    return dict(results=rows,modelCalls=0,spentAtoms='0',heldAtoms='0',projectSpentAtoms='0',projectHeldAtoms='0')
+                def stop(self):
+                    if hasattr(self,'lock'):os.close(self.lock)
+            def tmpguard(path,directory=False):
+                assert path==base or base in path.parents
+                assert (path.is_dir() if directory else path.is_file()) and not path.is_symlink()
+                return path
+            for key,v in {'STATE':statepath,'PERMITS':perm,'Native':Native,'installed':True,'q':Path('/usr/local/lib/example/campaign')/('1'*64)/'staging_owner.py','safe':tmpguard}.items():stack.enter_context(patch.object(m,key,v))
+            stack.enter_context(patch.object(os,'geteuid',return_value=0))
+            file=statepath/target/'smoke-v1'/scope/'campaign.json'
+            def invoke(mode,cap='100'):
+                args=['owner',mode,target,'--package','smoke-v1','--trial',scope,'--slots','3','--max-rub',cap]+(['--confirm','smoke-v1'] if mode!='status' else [])
+                out=io.StringIO()
+                with patch.object(sys,'argv',args),contextlib.redirect_stdout(out):
+                    code=0
+                    try:m.main()
+                    except SystemExit as x:code=x.code
+                return code,[json.loads(line) for line in out.getvalue().splitlines()]
+            with self.assertRaisesRegex(ValueError,'EXACT_OFFLINE_GATE'):invoke('run')
+            self.assertFalse(file.exists());self.assertEqual(calls,{});self.assertEqual(list(perm.iterdir()),[])
+            goodgate[0]=True
+            code,lines=invoke('run');self.assertEqual(code,3) # deliberately ordinary failed answers; all four dataset groups still exercised
+            self.assertEqual(lines[-1]['status'],'FINISHED');s=json.loads(file.read_bytes());self.assertEqual(str(uuid.UUID(s['campaignId'])),s['campaignId'])
+            self.assertEqual(len(s['closed']),10);self.assertEqual(len(s['jobs']),4);self.assertIn('PASS',s['closed'].values());self.assertIn('FAIL',s['closed'].values())
+            before=dict(calls);self.assertGreater(len(before),0);self.assertEqual(lines[-1]['modelCallsReconciled'],0)
+            code,ls=invoke('status');self.assertEqual(code,0);self.assertTrue(ls[-1]['reconciled'])
+            code,ls=invoke('run');self.assertEqual(code,3);self.assertEqual(ls[-1]['status'],'FINISHED');self.assertEqual(before,calls)
+            with self.assertRaisesRegex(ValueError,'FROZEN_CAMPAIGN'):invoke('run','99')
+            code,ls=invoke('cancel');self.assertEqual(code,0);self.assertEqual(ls[-1]['status'],'CANCELLED_NO_NEW_DISPATCH');self.assertEqual(before,calls)
+            with self.assertRaisesRegex(ValueError,'CAMPAIGN_CANCELLED'):invoke('run')
 if __name__=='__main__':unittest.main()

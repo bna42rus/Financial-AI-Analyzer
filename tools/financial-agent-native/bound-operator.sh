@@ -43,14 +43,14 @@ if [[ $mode != status && $mode != cancel ]];then
 fi
 # Compare exact package bytes again under root before installation; named
 # files cannot be symlinks, executable redirections, or replacements.
-bundle=72c960fe2531f9982687d7596cc7ba87160ab059e98863b40aef9da2b2d86ab0
+bundle=b64be772e03f734c5ed5a7e3fa1f9d1fa36bfa8947d7685828f30ad40c591998
 dst=/usr/local/lib/cashneuro-financial-agent-operator-v1/$target/$lane/$bundle
 { for name in staging_owner.py registered_empty_zone.mjs; do git -C "$repo" show "$tool:tools/financial-agent-native/$name"|base64 -w0; printf '\n';done; } | sudo /usr/bin/python3 -IB -c '
 import os,sys,stat,hashlib,base64,re
 from pathlib import Path
 dst=Path(sys.argv[1]);root=Path("/usr/local/lib/cashneuro-financial-agent-operator-v1");target="d3f123da38158294dc643ccf594a8d13f0f6b418"
-expected={"staging_owner.py":"623dce91ed502a19e91ed2e30ebbb1f4af80bf5e3b5f974b7645dee2ba28bed7","registered_empty_zone.mjs":"78c616f8918c11d8f9e27294d61d6546bc6fe99531529155a7f8ae71cf4ea51a"}
-if not re.fullmatch(str(root)+"/"+target+"/(?:maintenance|campaign)/72c960fe2531f9982687d7596cc7ba87160ab059e98863b40aef9da2b2d86ab0",str(dst)):raise SystemExit("AGENT_UNTRUSTED_OPERATOR_PATH")
+expected={"staging_owner.py":"faab01ece290badd37c2c866862e366287de820ea2962da7c3ccd6ceeecffbaa","registered_empty_zone.mjs":"78c616f8918c11d8f9e27294d61d6546bc6fe99531529155a7f8ae71cf4ea51a"}
+if not re.fullmatch(str(root)+"/"+target+"/(?:maintenance|campaign)/b64be772e03f734c5ed5a7e3fa1f9d1fa36bfa8947d7685828f30ad40c591998",str(dst)):raise SystemExit("AGENT_UNTRUSTED_OPERATOR_PATH")
 raw=sys.stdin.buffer.read(200001);lines=raw.splitlines()
 if len(raw)>200000 or len(lines)!=2:raise SystemExit("AGENT_OPERATOR_SIZE_INVALID")
 h=hashlib.sha256();files=[]
