@@ -243,4 +243,21 @@ class Tests(unittest.TestCase):
         tap='\n'.join(lines).encode();self.assertEqual(g.verify(tap,M['datasets']),rows)
         for broken in [tap.replace(b'AGENT_TARGETED_ROW',b'skipped',1),tap.replace(b'ok 3',b'not ok 3'),tap.replace(b'# skipped 0',b'# skipped 1'),tap.replace(b'# tests 5',b'# tests 2220'),tap+b'\n# pass 5',tap+b'\nBail out!']:
             with self.assertRaises(ValueError):g.verify(broken,M['datasets'])
+    def test_docker_path_requires_absence_or_immutable_nonwritable_mask_mount(self):
+        import stat,types,target_gate as g
+        s=types.SimpleNamespace(st_uid=0,st_mode=stat.S_IFSOCK)
+        self.assertTrue(g.masked_socket(s,False,True))
+        for st,w,m in [(s,True,True),(s,False,False),(types.SimpleNamespace(st_uid=1,st_mode=stat.S_IFSOCK),False,True),(types.SimpleNamespace(st_uid=0,st_mode=stat.S_IFSOCK|0o660),False,True),(types.SimpleNamespace(st_uid=0,st_mode=stat.S_IFLNK),False,True)]:self.assertFalse(g.masked_socket(st,w,m))
+    def test_repair_preserves_verifier_and_worker_isolation_and_never_issues_permits(self):
+        import subprocess,hashlib,ast
+        pkg=Path(__file__).parent;wrapper=(pkg/'repair-installed-target.sh').read_text();driver=(pkg/'repair_target.py').read_text()
+        old=subprocess.check_output(['git','show','2a9d00e01c50099d00ce2c51ebf8e9db8603f7ca:tools/financial-agent-native/target_gate.py'],cwd=pkg,text=True);new=(pkg/'target_gate.py').read_text()
+        sig=lambda s,name:next(ast.get_source_segment(s,x) for x in ast.parse(s).body if isinstance(x,ast.FunctionDef) and x.name==name)
+        self.assertEqual(sig(new,'verify'),sig(old,'verify'))
+        self.assertEqual(next(x for x in old.splitlines() if ' props=' in x),next(x for x in new.splitlines() if ' props=' in x))
+        h=hashlib.sha256()
+        for n in ('repair_target.py','target_gate.py'):
+            d=hashlib.sha256((pkg/n).read_bytes());h.update(n.encode()+bytes([0])+d.digest());self.assertIn(d.hexdigest(),wrapper)
+        self.assertIn(h.hexdigest(),wrapper);self.assertIn('original_gate.verify(tap,io.cases)',driver)
+        for fn in ('publish','send','execute','renew','retire'):self.assertFalse(any(isinstance(n,ast.Call) and isinstance(n.func,ast.Attribute) and n.func.attr==fn for n in ast.walk(ast.parse(driver))))
 if __name__=='__main__':unittest.main()

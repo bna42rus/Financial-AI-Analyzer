@@ -16,30 +16,63 @@ def verify(log,suites):
  expected=[[d,c['id'],i+1,digest(t['text'].encode())] for d in DS for c in suites[d] for i,t in enumerate(c['turns'])]
  rows=[json.loads(l[len('# AGENT_TARGETED_ROW '):]) for l in lines if l.startswith('# AGENT_TARGETED_ROW ')]
  need(len(expected)==14 and rows==expected,'TARGET_CASES_NOT_PROVEN');return rows
+def masked_socket(st,writable,mounted):
+ # A systemd InaccessiblePaths socket mask is itself a stat-able mount.
+ # Do NOT accept a real but momentarily closed socket, or mere group denial.
+ return st.st_uid==0 and not stat.S_ISLNK(st.st_mode) and stat.S_IMODE(st.st_mode)==0 and not writable and mounted
+def sandbox():
+ p='/run/docker.sock';status=dict((v.split(':',1)[0],v.split(':',1)[1].strip()) for v in Path('/proc/self/status').read_text().splitlines() if ':' in v)
+ need(os.geteuid()!=0 and status.get('NoNewPrivs')=='1' and int(status['CapEff'],16)==0,'TARGET_SANDBOX_IDENTITY')
+ need({line.split(':',1)[0].strip() for line in Path('/proc/net/dev').read_text().splitlines() if ':' in line}=={'lo'},'TARGET_NETWORK_NOT_PRIVATE')
+ need(not os.path.exists('/etc/cashneuro/staging/finance-api.env'),'TARGET_SECRET_PATH_VISIBLE')
+ try:s=os.lstat(p)
+ except FileNotFoundError:return
+ except PermissionError:raise ValueError('TARGET_CANNOT_ATTEST_DOCKER_MASK')
+ mounts={v.split()[4] for v in Path('/proc/self/mountinfo').read_text().splitlines()}
+ need(masked_socket(s,os.access(p,os.W_OK,effective_ids=True),p in mounts),'TARGET_DOCKER_MASK_NOT_PROVEN')
+def code_for(data):
+ data=data.lower()
+ for v,code in [(b'could not look up effective user','USER_LOOKUP'),(b'permission denied','ACCESS'),(b'no space left','DISK'),(b'cannot allocate memory','MEMORY'),(b'shared memory','SHMEM'),(b'err_module_not_found','MODULE'),(b'err_invalid_package_config','PACKAGE'),(b'connection refused','DB_UNAVAILABLE'),(b'could not translate host name','LOOKUP'),(b'no such file','FILE_NOT_FOUND')]:
+  if v in data:return code
+ return 'FAILED'
+def checked(step,cmd,cwd,env,timeout=60):
+ try:r=subprocess.run(cmd,env=env,stdin=subprocess.DEVNULL,capture_output=True,cwd=cwd,timeout=timeout)
+ except OSError as e:raise ValueError('TARGET_'+step+'_OS_'+str(e.errno)) from None
+ except subprocess.TimeoutExpired:raise ValueError('TARGET_'+step+'_TIMEOUT') from None
+ if r.returncode:
+  code=code_for(r.stdout+r.stderr)
+  if step=='NODE':
+   fails=[str(i) for i,n in enumerate(NAMES,1) if (' - '+n).encode() in b'\n'.join(v for v in r.stdout.splitlines() if v.startswith(b'not ok '))]
+   if fails:code='CASE_'+'_'.join(fails)+'_'+code
+  raise ValueError('TARGET_'+step+'_'+code+'_EXIT_'+str(abs(r.returncode)))
+ return r.stdout
 def worker(src):
- need(os.geteuid()!=0 and {line.split(':',1)[0].strip() for line in Path('/proc/net/dev').read_text().splitlines() if ':' in line}=={'lo'} and not os.path.exists('/run/docker.sock') and not os.path.exists('/etc/cashneuro/staging/finance-api.env'),'TARGET_PRIVATE_TEST_SANDBOX_REQUIRED')
- pg=Path('/usr/lib/postgresql/18/bin')
+ sandbox();cluster_suite(src,Path('/usr/lib/postgresql/18/bin'),'/usr/bin/node',ENV)
+def cluster_suite(src,pg,node,clean_env):
  with tempfile.TemporaryDirectory(dir='/tmp') as t:
   d=Path(t);data=str(d/'pg');pw=secrets.token_hex(24);secret=d/'pw';secret.write_text(pw+'\n')
-  def run(cmd,**kwargs):return subprocess.run(cmd,env=ENV,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,cwd=src,timeout=60,check=True,**kwargs)
-  run([pg/'initdb','-D',data,'-U','postgres','--no-locale','--encoding=UTF8','--auth-local=trust','--auth-host=scram-sha-256','--pwfile='+str(secret)]);secret.unlink()
+  checked('INITDB',[pg/'initdb','-D',data,'-U','postgres','--no-locale','--encoding=UTF8','--auth-local=trust','--auth-host=scram-sha-256','--pwfile='+str(secret)],src,clean_env);secret.unlink()
   with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
-  run([pg/'pg_ctl','-D',data,'-l',d/'pg.log','-o',f'-h 127.0.0.1 -p {port} -k {d}','-w','start'])
+  checked('PG_START',[pg/'pg_ctl','-D',data,'-l',d/'pg.log','-o',f"-h 127.0.0.1 -p {port} -k ''",'-w','start'],src,clean_env)
   try:
-   env={**ENV,'TMPDIR':t,'SECURITY_TEST_DATABASE_URL':f'postgresql://postgres:{pw}@127.0.0.1:{port}/postgres'}
-   r=subprocess.run(['/usr/bin/node','--import','tsx','--test','--test-reporter=tap','--test-concurrency=1','--test-name-pattern=^N: (smoke-v2 public texts|targeted diagnostic)','test/analyzer-next-http.test.ts'],cwd=src/'apps/api',env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=230,check=True)
-   need(len(r.stdout)<=2_000_000,'TARGET_LOG_LIMIT');sys.stdout.buffer.write(r.stdout)
-  finally:run([pg/'pg_ctl','-D',data,'-m','fast','-w','stop'])
+   env={**clean_env,'TMPDIR':t,'SECURITY_TEST_DATABASE_URL':f'postgresql://postgres:{pw}@127.0.0.1:{port}/postgres'}
+   raw=checked('NODE',[node,'--import','tsx','--test','--test-reporter=tap','--test-concurrency=1','--test-name-pattern=^N: (smoke-v2 public texts|targeted diagnostic)','test/analyzer-next-http.test.ts'],src/'apps/api',env,230)
+   need(len(raw)<=2_000_000,'TARGET_LOG_LIMIT');sys.stdout.buffer.write(raw)
+  finally:checked('PG_STOP',[pg/'pg_ctl','-D',data,'-m','fast','-w','stop'],src,clean_env)
 def isolated(io):
- script=io.home/'tools/financial-agent-native/target_gate.py'
+ script=Path(__file__).resolve();source=script.read_bytes();need(len(source)<=20000,'TARGET_WORKER_SIZE_LIMIT')
  props=['DynamicUser=yes','SupplementaryGroups=cashneuro-staging-code','NoNewPrivileges=yes','PrivateNetwork=yes','PrivateTmp=yes','PrivateDevices=yes','ProtectSystem=strict','ProtectHome=yes','ProtectKernelTunables=yes','ProtectControlGroups=yes','RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6','MemoryMax=2G','TasksMax=120','CPUQuota=150%','UMask=0077','RuntimeMaxSec=330s','LimitCORE=0','InaccessiblePaths=-/etc/cashneuro -/etc/cashneuro-analyzer-acceptance -/run/docker.sock -/run/credentials -/var/lib/cashneuro -/var/lib/cashneuro-agent-native -/var/lib/cashneuro-staging-promotion -/run/postgresql']
- cmd=['/usr/bin/systemd-run','--quiet','--pipe','--wait','--collect',*['--property='+p for p in props],'--','/usr/bin/python3','-IB',str(script),'worker',io.a.sha]
- r=subprocess.run(cmd,stdin=subprocess.DEVNULL,env=ENV,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=350)
+ cmd=['/usr/bin/systemd-run','--quiet','--pipe','--wait','--collect',*['--property='+p for p in props],'--','/usr/bin/python3','-IB','-','worker',io.a.sha]
+ r=subprocess.run(cmd,input=source,env=ENV,capture_output=True,timeout=350)
+ if r.returncode:
+  messages=[v.decode() for v in r.stderr.splitlines() if re.fullmatch(rb'TARGET_[A-Z0-9_]{2,80}',v)]
+  raise ValueError(messages[-1] if messages else 'TARGET_SYSTEMD_EXIT_'+str(abs(r.returncode)))
  need(r.returncode==0,'TARGET_ISOLATED_TEST_FAILED');rows=verify(r.stdout,io.cases)
  return r.stdout,{'version':VERSION,'formalAcceptance':False,'releaseSha':io.a.sha,'sourceSha256':io.source,'manifestSha256':io.meta['manifestSha256'],'paidProviderCalls':0,'method':'isolated-loopback-pg18-synthetic','tests':5,'rows':rows,'testLogSha256':digest(r.stdout),'completedAt':dt.datetime.now(dt.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')}
 if __name__=='__main__':
  os.umask(0o077)
  try:
   need(len(sys.argv)==3 and sys.argv[1]=='worker' and re.fullmatch(r'[a-f0-9]{40}',sys.argv[2]),'TARGET_ARGUMENT_INVALID');src=ROOT/sys.argv[2]
-  need(Path(__file__)==src/'tools/financial-agent-native/target_gate.py' and src.resolve()==src,'TARGET_INSTALLED_WORKER_REQUIRED');worker(src)
- except Exception:sys.exit('TARGET_ISOLATED_TEST_FAILED')
+  need(__file__=='<stdin>' and src.resolve()==src,'TARGET_INSTALLED_WORKER_REQUIRED');worker(src)
+ except Exception as e:
+  v=str(e);sys.exit(v if re.fullmatch('TARGET_[A-Z0-9_]{2,80}',v) else 'TARGET_WORKER_'+type(e).__name__.upper())

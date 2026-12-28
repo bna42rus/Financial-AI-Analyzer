@@ -74,7 +74,7 @@ def getcode(e):
     # bodies. Only deliberate scoped error codes may cross the terminal.
     v=e.args[0] if len(e.args)==1 and type(e.args[0]) is str else None
     if isinstance(e,(ValueError,RuntimeError)) or type(e).__name__=='Blocked':
-        if v and re.fullmatch(r'(?:AGENT|STAGING|ACCEPTANCE|PREFLIGHT)_[A-Z_0-9]{1,78}',v):return v
+        if v and re.fullmatch(r'(?:AGENT|STAGING|ACCEPTANCE|PREFLIGHT|TARGET)_[A-Z_0-9]{1,78}',v):return v
     for et,code in ((NameError,'SYMBOL_UNDEFINED'),(KeyError,'MISSING_FIELD'),(FileNotFoundError,'FILE_NOT_FOUND'),(PermissionError,'ACCESS_DENIED'),(TimeoutError,'TIMEOUT'),(subprocess.TimeoutExpired,'SUBPROCESS_TIMEOUT'),(subprocess.CalledProcessError,'SUBPROCESS_EXIT'),(json.JSONDecodeError,'INVALID_JSON'),(TypeError,'VALUE_TYPE'),(OSError,'OS_ERROR'),(ValueError,'VALUE_INVALID')):
         if isinstance(e,et):return 'AGENT_OPERATOR_'+code
     return 'AGENT_OPERATOR_UNEXPECTED'
