@@ -477,7 +477,15 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const specialized=scoped&&!scoped.complete&&!hasRoute?proveSpecializedLedger(scoped,env,session.snapshot()):null;
   const authoritative=specialized&&isDeepStrictEqual(priorLocal,specialized.source)?specialized:null;
   const local=complete&&scoped?scoped.intent:scoped&&!scoped.complete&&priorLocal?.action==='read'?authoritative?.intent:priorLocal;
-  if(additional?.wantsAgent?.(local??undefined))throw new FinancialAgentHandoff(local??undefined,scoped?.intent);
+  if(additional?.wantsAgent?.(local??undefined)){
+   // A compilable subset is NOT proof of the requested selection.
+   if(scoped&&!complete&&!authoritative&&!local) {
+    await authorize();const recognized=scoped.locked.filter(k=>k.quote).slice(0,5).map(k=>'«'+k.quote.slice(0,80)+'»').join(', ');
+    const next=/(?:дороже|дешевле|больше|меньше|выше|ниже|[<>≥≤])/iu.test(env.question)&&!scoped.locked.some(k=>k.field==='amount')?'Ограничение суммы относится к каждой операции или к итогу группы?':'Какое ещё условие, кроме распознанных, должно ограничивать выборку?';
+    return ask('TASK_READ_SCOPE_CONFLICT',(recognized?'Распознано: '+recognized+'. ':'')+next+' Более широкую сумму не считал.');
+   }
+   throw new FinancialAgentHandoff(local??undefined,complete&&scoped?scoped.intent:undefined);
+  }
   recordRoutingTime();
   if(localOnly!==null&&!local){
    await authorize();

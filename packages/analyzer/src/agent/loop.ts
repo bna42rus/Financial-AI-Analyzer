@@ -1,4 +1,6 @@
-import {agentVersion,parseAgentAction,callFact,type AgentAction,type ToolCall} from './contracts.ts';
+import {qualifiedGuidance} from './guidance.ts';
+import {modelAction,WireIssue} from './model-wire.ts';
+import {agentVersion,callFact,type AgentAction,type ToolCall} from './contracts.ts';
 import {agentSystemPrompt,actionShape} from './prompt.ts';
 import {renderAdvice,type AgentAdvice} from './answer.ts';
 import {AgentFacts,type AgentBasis} from './facts.ts';
@@ -32,10 +34,12 @@ function restore(p:Port,step:AgentStep):ToolResult{
  for(const f of saved.result.facts){const {ref,display:_display,...input}=f;const issued=p.facts.add(p.basis,input);if(issued!==ref||canonicalFinancial(p.facts.get(p.basis,ref))!==canonicalFinancial(f))throw new Error('AGENT_CHECKPOINT_INVALID');}
  return structuredClone(saved.result);
 }
-export type AgentLoopResult={advice:AgentAdvice;field?:string;options?:string[];modelCalls:number;toolCalls:number};
+export type AgentLoopResult={advice:AgentAdvice;field?:string;options?:string[];modelCalls:number;toolCalls:number;issues?:{step:number;code:string;path:string;tool?:string}[]};
 export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
- const seen=new Set<string>(),observed:ToolResult[]=[];let calls=0,steps=0,external=0,repair:string|null=null,repaired=false;
- const finish=(reason:string)=>({advice:partial(p,reason),modelCalls:calls,toolCalls:steps});
+ const seen=new Set<string>(),observed:ToolResult[]=[];let calls=0,steps=0,external=0,repair:unknown=null,repaired=false;
+ let partialBatch=false;
+ const issues:{step:number;code:string;path:string;tool?:string}[]=[];
+ const finish=(reason:string)=>({advice:qualifiedGuidance(p.question,p.facts.list(p.basis),reason)??partial(p,reason),modelCalls:calls,toolCalls:steps,issues});
  const effectOf=(c:ToolCall)=>p.registry.catalog().find(x=>x.id===c.tool)!.effect;
  const fatal=(code:string)=>/(?:AUTH|BASIS|ACCESS|STATE_CHANGED|DEPENDENCY_UNAVAILABLE|RECONCIL|CANCEL|DELIVERY_UNKNOWN|CHECKPOINT_INVALID)/u.test(code);
  const begin=async(c:ToolCall,i:number)=>{
@@ -64,7 +68,7 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
   if(p.now()>=p.deadline)return finish('AGENT_DEADLINE');await p.guard();
   const context={protocol:agentVersion,step:i,question:p.question,calendar:{date:p.date,timezone:p.timezone},previous:p.previous,
    webPolicy:p.webPolicy??null,confirmed:p.facts.list(p.basis),locked:p.known,missing:p.missingFields,capabilities:p.registry.catalog(),ledgerScopes:p.scopes,
-   schemas:i===0?p.initialSchemas:observed.flatMap(o=>o.descriptions??[]).slice(-4),shape:actionShape,
+   schemas:[...new Map([...p.initialSchemas,...observed.flatMap(o=>(o.descriptions??[]).map(d=>({tool:d.id,schema:d.schema,...(d.kind?{kind:d.kind}:{})})))].map(d=>[d.tool+('kind'in d?':'+d.kind:''),d])).values()],shape:actionShape,
    results:observed.map(r=>({tool:r.toolId,status:r.status,facts:r.facts.map(f=>f.ref),warnings:r.warnings,...(r.web?.candidates?{candidates:r.web.candidates.map(c=>({ref:c.ref,title:c.title,host:new URL(c.url).hostname,authority:c.authority}))}:{})})),...(repair?{wireCorrection:repair}:{})};
   if(new TextEncoder().encode(agentSystemPrompt+JSON.stringify(context)).length>p.limits.maxContextBytes)return finish('AGENT_CONTEXT_LIMIT');
   let raw:unknown;try{raw=await p.ask(i,agentSystemPrompt,context);calls++;}catch(e){
@@ -74,17 +78,19 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
    if(['AI_PROJECT_COST_EXHAUSTED','AI_USER_COST_EXHAUSTED','AI_ALLOWANCE_EXHAUSTED'].includes(code))return finish('AGENT_COST_LIMIT');throw e;
   }
   let action:AgentAction;
-  try{action=parseAgentAction(raw,{maxCalls:Math.min(16,p.limits.maxToolActions),admitted:p.registry.admitted,checkArgs:p.registry.validate,checkDeferred:p.registry.validateDeferred,
-    fact:r=>p.facts.get(p.basis,r),source:r=>p.sources.get(p.basis,r),missingField:f=>p.missingFields.includes(f)});
+  try{const decoded=modelAction(raw,{maxCalls:Math.min(16,p.limits.maxToolActions),admitted:p.registry.admitted,checkArgs:p.registry.validate,checkDeferred:p.registry.validateDeferred,
+    fact:r=>p.facts.get(p.basis,r),source:r=>p.sources.get(p.basis,r),missingField:f=>p.missingFields.includes(f)},p.registry.catalog(),(id,k)=>p.registry.describe(id,k).inputSchema);
+   action=decoded.action;repair=null;
+   if(decoded.errors.length){partialBatch=true;for(const e of decoded.errors)issues.push({step:i,...e});repair={rejected:decoded.errors,instruction:'Используй полученные результаты. Исправь только отклонённую часть или явно обозначь ограничение.'};repaired=true;}
    if(action.kind==='finish'){
     if(p.consultation&&!action.blocks.some(b=>b.kind==='recommendation'))throw new TypeError('AGENT_RECOMMENDATION_MISSING');
     if(p.consultation&&p.facts.list(p.basis).length&&!action.blocks.some(b=>b.segments.some(seg=>'factRef'in seg)))throw new TypeError('AGENT_PERSONAL_BASIS_MISSING');
     const advice=renderAdvice(action,p.basis,p.facts,p.sources);
-    return {advice,modelCalls:calls,toolCalls:steps};
+    if(partialBatch){advice.status='partial';advice.blocks.push({kind:'limitation',text:'Часть запрошенных действий не прошла проверку. Вывод относится только к полученным результатам.'});}
+    return {advice,modelCalls:calls,toolCalls:steps,issues};
    }
-  }catch(e){if(repaired||i+1>=p.limits.maxModelCalls)return finish('AGENT_INVALID_ACTION');repaired=true;repair=safeCode(e);continue;}
-  repair=null;
-  if(action.kind==='clarify')return {advice:{version:agentVersion,status:'clarify',blocks:[{kind:'conclusion',text:action.question}],sources:[],nextSteps:[],unresolved:[]},field:action.field,options:action.options,modelCalls:calls,toolCalls:steps};
+  }catch(e){const detail=e instanceof WireIssue?e.issue:{code:safeCode(e),path:'action'};issues.push({step:i,...detail});if(fatal(detail.code)&&detail.code!=='AGENT_PERSONAL_BASIS_MISSING'&&detail.code!=='AGENT_BINDING_BASIS_REQUIRED')throw e;if(detail.code==='AGENT_FIELD_NOT_MISSING'&&qualifiedGuidance(p.question,p.facts.list(p.basis),detail.code))return finish(detail.code);if(repaired||i+1>=p.limits.maxModelCalls)return finish('AGENT_INVALID_ACTION');repaired=true;repair=detail;continue;}
+  if(action.kind==='clarify')return {advice:{version:agentVersion,status:'clarify',blocks:[{kind:'conclusion',text:action.question}],sources:[],nextSteps:[],unresolved:[]},field:action.field,options:action.options,modelCalls:calls,toolCalls:steps,issues};
   const callsInBatch=action.calls,completed=new Map<string,ToolResult>();
   if(steps+callsInBatch.length>p.limits.maxToolActions)return finish('AGENT_TOOL_LIMIT');
   if(external+callsInBatch.filter(c=>p.registry.catalog().some(e=>e.id===c.tool&&e.effect==='public_read')).length>p.limits.maxExternalRequests)return finish('AGENT_EXTERNAL_LIMIT');

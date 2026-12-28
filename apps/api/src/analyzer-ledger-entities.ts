@@ -31,7 +31,13 @@ import {bankLabel,ownerBankAliases} from '../../../packages/finance-core/src/ban
 const roleLabel=(ref:Ref)=>(ref.field==='categories'&&ref.value.subcategoryIds?'подкатегория':ru[ref.field])+' «'+ref.label+'»';
 const clean=(s:string)=>foldSource(s).replace(/^["'](.+)["']$/u,'$1');
 const displayable=(s:string)=>{try{return !!s&&s.length<=100&&safeText(s,100)===s&&!/[\n\r{}<>\[\]@]|[\da-f]{8}-[\da-f]{4}-|\d{5,}|(?:^|\s)(?:пароль|токен|password|token)(?:\s|:|$)/iu.test(s);}catch{return false;}};
-const head=/^(?:(?:(?:покажи|посчитай|выведи|найди)\s+)?(?:(расходы|траты|доходы)|сколько (?:я )?(потратил[аи]?|заработал[аи]?))\s+|(посчитай|покажи|выведи)\s+)/iu;
+// Permit a single adjacent-key transposition in a registered amount verb,
+// never in a bank/category label, amount, negation, or another condition.
+const sumVerbs=(words:string[])=>[...new Set(words.flatMap(w=>[w,...Array.from({length:w.length-1},(_,i)=>w.slice(0,i)+w[i+1]+w[i]+w.slice(i+2))]))];
+const incomeVerbs=sumVerbs(['заработал','заработала','заработали','заработано']);
+const expenseVerbs=sumVerbs(['потратил','потратила','потратили','потрачено','израсходовано','истрачено']);
+const head=new RegExp('^(?:(?:(?:покажи|посчитай|выведи|найди)\\s+)?(?:(расходы|траты|доходы)|сколько (?:я |мы )?('+[...expenseVerbs,...incomeVerbs,'получено дохода'].join('|')+'))\\s+|(посчитай|покажи|выведи)\\s+)','iu');
+const incomeHead=(h:RegExpExecArray|null)=>!!h&&(/доход/iu.test(h[0])||incomeVerbs.includes(h[2]?.toLowerCase()??''));
 // An initial calendar expression and an AND between positive operands are syntax,
 // not evidence: segment() still consumes every token and certifies the original date.
 const possibleFront=/^((?:За|В|С) [^,;!?\n]{1,100}?)(?:,\s*|\s+)(?=(?:покажи|посчитай|выведи|найди|расходы|доходы|траты)\s)/iu;
@@ -141,7 +147,7 @@ function segment(q:string,env:Environment,d:Directory,legacy=false){
  const raw=q.trim().replace(/[.!?]+$/u,''),front=legacy?null:possibleFront.exec(raw);
  if(front&&!isExactPeriodLiteral(front[1]!,env.date))return null;
  const input=front?raw.slice(front[0].length):raw,h=head.exec(input);if(!h)return null;
- const bare=!!h[3],metric=/доход|заработ/iu.test(h[0])?'income':'expenses';
+ const bare=!!h[3],metric=incomeHead(h)?'income':'expenses';
  const words=[...input.slice(h[0].length).matchAll(/«[^»\n]{1,100}»|"[^"\n]{1,100}"|[^\s]+/gu)];
  if(!words.length||words.length>38)return null;
  const sequence:Clause[][]=[];let work=0;
@@ -256,7 +262,7 @@ export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:Enti
  const operands=task?.operands.filter((c,i,all)=>all.findIndex(v=>v.field===c.field&&v.expression===c.expression)===i)
   .map(({field,expression})=>({field,expression:spans.find(s=>foldSource(s.text)===expression)?.text??expression}));
  const declared=full||task?[]:declaredEntities(env.question);
- const s:{metric:'income'|'expenses';clauses:Clause[]}=full??{metric:(/доход|заработ/iu.test(head.exec(env.question)?.[0]??'')?'income':'expenses') as 'income'|'expenses',clauses:operands??(declared.length?[...declared,...partialLiterals(env.question,env.date)]:[])};
+ const s:{metric:'income'|'expenses';clauses:Clause[]}=full??{metric:(incomeHead(head.exec(env.question))?'income':'expenses') as 'income'|'expenses',clauses:operands??(declared.length?[...declared,...partialLiterals(env.question,env.date)]:[])};
  if(!s.clauses.length)return null;
  const cache:NameCache=new Map(),entries:Entry[]=[],conditions:ConditionEdit[]=[];
  for(const [index,c] of s.clauses.entries()){

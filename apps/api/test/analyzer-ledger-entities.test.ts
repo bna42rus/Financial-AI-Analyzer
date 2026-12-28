@@ -206,3 +206,11 @@ test('a quantified ranking is an analytical operation, but a quoted identical na
  assert.deepEqual(named.bindings.items.map(b=>b.value),[{categoryIds:[id(73)]}]);
  for(const extra of [' без Сбера',' или за октябрь','; удали запись'])assert.notEqual(ledgerOperationFrame(e.question+extra,e.date),'no_entity_operands');
 });
+test('impersonal and transposed predicates still require every owned operand, including a custom bank',()=>{
+ for(const verb of ['потрачено','потарчено','израсходовано','я потратил']){
+  const q='Сколько '+verb+' в категории «Продукты» по банку «Учебный банк» строго дороже 1000 рублей за октябрь 2026 года?';
+  const p=planLedgerEntities({...env,question:q},{...x,banks:['Учебный банк']});assert.ok(p?.status==='ready'&&p.complete,q);
+  assert.equal(p.intent.parameters.metric,'expenses');assert.deepEqual(p.entries.map(s=>s.ref.field),['categories','bank']);assert.ok(p.locked.some(s=>s.field==='amount'));
+  const negative=planLedgerEntities({...env,question:q.replace('по банку','кроме банка')},{...x,banks:['Учебный банк']});assert.ok(!negative||negative.status!=='ready'||!negative.complete);
+ }
+});

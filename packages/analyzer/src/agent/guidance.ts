@@ -1,0 +1,14 @@
+/** Non-numeric qualitative guidance when an optional preference is absent.
+ * Never construct rates, balances or loan terms from model prose. */
+import {type AgentAdvice} from './answer.ts';
+import {agentVersion} from './contracts.ts';
+import {type AgentFact} from './facts.ts';
+export function qualifiedGuidance(question:string,facts:AgentFact[],reason:string):AgentAdvice|undefined{
+ const q=question.toLocaleLowerCase('ru'),a=(conclusion:string,recommendation:string,limitation:string,next:string):AgentAdvice=>({version:agentVersion,status:'partial',blocks:[{kind:'conclusion',text:conclusion},{kind:'recommendation',text:recommendation},{kind:'limitation',text:limitation}],sources:[],unresolved:[],nextSteps:[next]});
+ if(!['AGENT_INVALID_ACTION','AGENT_FIELD_NOT_MISSING','TASK_WIRE_INVALID','AGENT_MODEL_LIMIT'].includes(reason))return;
+ const baseline=facts.find(f=>f.sourceKind==='calculation'&&f.unit==='months'&&f.label.includes('базовый сценарий'));
+ if(baseline)return a('Без процентов базовый срок — '+baseline.display+'.','Для первого взноса сравните пополняемый вклад и накопительный счёт: вклад может фиксировать ставку, а со счёта обычно проще снять часть денег. Для ускорения рассмотрите посильное увеличение взноса.','Базовый срок предполагает сохранение текущих доходов и трат; резерв не включайте в первоначальный взнос. Инвестиции могут потерять стоимость к дате покупки.','Сравнить сроки при двух размерах ежемесячного взноса?');
+ if(/поступлен|оборот/u.test(q)&&/лежат|остат|баланс/u.test(q)&&/можно ли считать|разниц|одно и то же/u.test(q))return a('Нет. Поступления за период — не деньги, доступные сейчас.','Проверьте остатки по счетам на одну дату. Если считаете по операциям, начните с остатка на начало периода, учтите списания и не удваивайте переводы между своими счетами.','Из одних поступлений личный остаток определить нельзя.','Сверить остаток с выпиской?');
+ if(/кредит|долг/u.test(q)&&/процент/u.test(q)&&/плат[её]ж|платежа/u.test(q))return a('Для бюджета учитывайте весь платёж: он уменьшает доступные деньги. Для стоимости кредита отделяйте проценты и комиссии от возврата основного долга.','Сверьте разбивку платежа с графиком банка, прежде чем сравнивать досрочное погашение со вкладом.','Без подтверждённой разбивки по вашим записям персональную сумму процентов не называю.','Посмотреть отдельно сумму платежей и подтверждённые проценты?');
+ if(/резерв|деньги могут .*понадобиться|ликвидн/u.test(q)&&!/(сколько|рассчитай|посчитай)/u.test(q))return a('Сумму, которая может понадобиться срочно, оставьте доступной для снятия.','Отделите ближайшие обязательные платежи и резерв. Только оставшуюся часть сравнивайте по доходности: для счёта проверьте условия снятия, для вклада — потерю процентов при досрочном закрытии.','Размер резерва зависит от ваших обязательств и устойчивости дохода; здесь это не рассчитанная сумма.','Сопоставить резерв с обязательными платежами?');
+}

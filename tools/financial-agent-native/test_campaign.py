@@ -127,7 +127,7 @@ class Tests(unittest.TestCase):
     def test_maintenance_and_campaign_invocations_are_separate_and_an_explicit_cap_is_required(self):
         import os,tempfile,subprocess
         from pathlib import Path
-        root=Path(__file__).resolve().parents[2];sha=subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip();tree=subprocess.check_output(['git','rev-parse','HEAD:'],cwd=root,text=True).strip()
+        root=Path(__file__).resolve().parents[2];sha='113c8b8b9b5e54ec65b40204b69255aabc33d65f';tree=subprocess.check_output(['git','rev-parse',sha+':'],cwd=root,text=True).strip()
         sh=str(root/'tools/financial-agent-native/bound-operator.sh')
         with tempfile.TemporaryDirectory() as td:
             b=Path(td);calls=b/'log'
@@ -227,4 +227,11 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'FROZEN_CAMPAIGN'):invoke('run','99')
             code,ls=invoke('cancel');self.assertEqual(code,0);self.assertEqual(ls[-1]['status'],'CANCELLED_NO_NEW_DISPATCH');self.assertEqual(before,calls)
             with self.assertRaisesRegex(ValueError,'CAMPAIGN_CANCELLED'):invoke('run')
+    def test_separate_quality_grade_does_not_inherit_questionmark_pass(self):
+        import runpy
+        assess=runpy.run_path(str(Path(__file__).parent/'quality-report.py'))['assess']
+        t={'status':'PASS','observed':{'state':'reconciled','answer':'Сколько денег?','advice':{'status':'clarify','blocks':[{'kind':'conclusion','text':'Сколько денег?'}]},'calls':1}}
+        self.assertIn('useful_before_question',assess('liquidity',1,t));self.assertEqual(t['status'],'PASS')
+        exact={'status':'PASS','observed':{'state':'reconciled','answer':'2400 ₽','calls':0,'analysis':{'value':'240000'},'exactLabels':[1],'foodCategoryVerified':True,'query':{'filter':{'bankId':'tbank','amountFrom':'100001','from':'2026-10-01','through':'2026-10-31'}}}}
+        self.assertEqual(assess('recorded-expense',1,exact),[]);exact['observed']['exactLabels']=[1,2];self.assertIn('exact_selection',assess('recorded-expense',1,exact))
 if __name__=='__main__':unittest.main()

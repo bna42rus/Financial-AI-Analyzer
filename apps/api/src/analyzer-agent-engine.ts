@@ -42,7 +42,8 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  const goalFields=new Set(['targetRubles','initialRubles','monthlyIncomeRubles','monthlyExpensesRubles','priceRubles']);
  const namedSelf=/(?:\bмой\b|(?:^|[^\p{L}])мо[ияеюё][йих]? (?:расход|доход|категори|сч[её]т|бюджет|истори)|по моим|на мо[её]м|у меня|в мо(?:ем|ём|ей)|по моим данным)/iu.test(e.question);
  const definition=/^(?:расскажи[, ]+)?(?:что (?:такое|так[ио]е|знач(?:ит|ат)|означа(?:ет|ют))|чем отлич|объясни(?:те)? (?:что|смысл|разниц)|как (?:вообще )?работа)/iu.test(e.question.trim());
- const needsPrivate=(!definition||namedSelf)&&(!!input.previous||!!lockedQuery||!!input.known.length||ledgerContextSignal(e.question)||
+ const stockFlowConcept=/(поступлен|оборот|доход)/iu.test(e.question)&&/(остат[ок]|баланс|лежат|сейчас на сч)/iu.test(e.question)&&/(можно ли считать|одно и то же|чем отлич|разниц|равн)/iu.test(e.question)&&!/(сколько|посчитай|покажи мои операции|рассчитай)/iu.test(e.question);
+ const needsPrivate=!stockFlowConcept&&(!definition||namedSelf)&&(!!input.previous||!!lockedQuery||!!input.known.length||ledgerContextSignal(e.question)||
   /(?:накоп|бюджет|долг|платеж|обязательств|квартир|взнос|сбережени|зарплат|свои финансы|мо[иеях] счет)/iu.test(e.question));
  const household=needsPrivate&&!Object.keys(e.global.filter).some(k=>!['from','through'].includes(k));
  if(!needsPrivate)input.issuedQueries.length=0;
@@ -108,12 +109,21 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  const policies=['goal_amount','period','net_income','living_expenses','initial_savings','risk_preference','horizon','liquidity','profession','source','reference','criterion'];
  const filled:Record<string,string>={goal_amount:'targetRubles',living_expenses:'monthlyLivingRubles',initial_savings:'initialRubles',horizon:'months'};
  const missing=policies.filter(k=>!(filled[k]&&sourceByRole.has(filled[k]!))&&!(k==='net_income'&&sourceByRole.has('monthlyIncomeRubles')&&sourceByRole.get('incomeBasis')?.value==='На руки')&&!(k==='period'&&(input.periodKnown||lockedQuery?.filter.from&&lockedQuery?.filter.through||consultationIntent(e.question)&&!/(?:тот|этот|прошлый) период/iu.test(e.question))));
- const initial=tools.registry.catalog().filter(d=>['ledger.query','analytics.cashflow','calculator.describe','scenario.assume','scenario.compare','sources.reference'].includes(d.id)).map(v=>({tool:v.id,schema:tools.registry.describe(v.id).inputSchema}));
+ const initial=tools.registry.catalog().filter(d=>d.id!=='calculator.run'&&(d.effect==='read'||['scenario.assume','scenario.compare','sources.reference'].includes(d.id))).map(v=>({tool:v.id,schema:tools.registry.describe(v.id).inputSchema}));
+ const plan=sourceByRole.has('targetRubles'),hasBaseline=tools.facts.list(basis).some(f=>f.sourceKind==='calculation'&&f.unit==='months');
+ const adviceOnly=consultationIntent(e.question)||stockFlowConcept||/(как .*оценить|объясни разницу)/iu.test(e.question);
+ const required=missing.filter(k=>{
+  if(!adviceOnly)return ['period','reference','criterion'].includes(k);
+  if(hasBaseline||stockFlowConcept)return false;
+  if(k==='horizon')return plan&&!sourceByRole.has('monthlyIncomeRubles')&&!/(ликвид|срочно|до востребован)/iu.test(e.question);
+  if(k==='net_income'||k==='living_expenses')return /накоп|рассчита|пополн|сколько .*отклад/iu.test(e.question);
+  return k==='initial_savings'&&plan&&/(срок|сколько .*месяц)/iu.test(e.question);
+ });
  const result=await runAgentLoop({limits:policy,basis,facts:tools.facts,sources:tools.sources,registry:tools.registry,scopes:tools.scopes,previous:input.previous,
-  known,webPolicy:tools.web?.fingerprint,restoreWeb:tools.web?.restore,consultation:consultationIntent(e.question),question:e.question,date:e.date,timezone:ctx.calendar.timezone,initialSchemas:initial,missingFields:missing,deadline,now:()=>performance.now(),
+  known,webPolicy:tools.web?.fingerprint,restoreWeb:tools.web?.restore,consultation:consultationIntent(e.question),question:e.question,date:e.date,timezone:ctx.calendar.timezone,initialSchemas:initial,missingFields:required,deadline,now:()=>performance.now(),
   guard:()=>ctx.within(async()=>{}),records:()=>journal.receipt.toolSteps??[],record:s=>journal.recordToolStep!(s),digest:s=>createHash('sha256').update(s).digest('hex'),
   ask:async(i,prompt,wire)=>{
-   const call={phase:'agent_action' as const,protocol:agentVersion,prompt,input:wire,schema:{type:'object',required:['version','kind'],properties:{version:{const:agentVersion},kind:{enum:['tools','clarify','finish']}}}};
+   const call={phase:'agent_action' as const,protocol:agentVersion,prompt,input:wire,schema:{type:'object',required:['kind'],properties:{kind:{enum:['tools','clarify','finish']}}}};
    if(Buffer.byteLength(assistantWireBody(call,model.bound,'cashneuro-intent-prototype/1'))>policy.maxContextBytes)throw new Error('AGENT_CONTEXT_LIMIT');
    return (await agentModelCall(model,journal,call,i,deadline)).value;
   }});
@@ -124,6 +134,6 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  const base={advice:true as const,replayed:false,historical:false,asOfRevision:e.dataRevision,understandingCalls:journal.receipt.calls.length};
  const turn:AgentTurnResult=advice.status==='complete'?{...base,status:'completed',outcome:{kind:'agent_answer',requestId:e.requestId}}:
   {...base,status:advice.status==='clarify'?'ambiguous':advice.status,code:advice.status==='clarify'?'TASK_CLARIFICATION_REQUIRED':advice.status==='partial'?'AGENT_PARTIAL':'AGENT_UNAVAILABLE'};
- return {result:turn,agentTrace:{...(ctx.nativeAgentEvidence?{nativeFacts:tools.facts.list(basis).slice(0,128).map(f=>({label:f.label,value:f.value,unit:f.unit,coverage:f.coverage,sourceKind:f.sourceKind,...(known.some(k=>k.ref===f.ref)?{field:known.find(k=>k.ref===f.ref)!.field}:{})}))}:{}),protocol:agentVersion,contextVersion:'agent-context/1',promptSha256:createHash('sha256').update(agentSystemPrompt).digest('hex'),tools:tools.registry.catalog().map(t=>t.id),modelCalls:journal.receipt.calls.length,toolActions:result.toolCalls,elapsedMs:Math.round(performance.now()-started)},answer:{registryVersion,mode:advice.status==='clarify'?'clarification':advice.status==='unavailable'?'unavailable':'ai',text,advice,
+ return {result:turn,agentTrace:{...(ctx.nativeAgentEvidence?{nativeFacts:tools.facts.list(basis).slice(0,128).map(f=>({label:f.label,value:f.value,unit:f.unit,coverage:f.coverage,sourceKind:f.sourceKind,...(known.some(k=>k.ref===f.ref)?{field:known.find(k=>k.ref===f.ref)!.field}:{})}))}:{}),actionIssues:result.issues??[],protocol:agentVersion,contextVersion:'agent-context/1',promptSha256:createHash('sha256').update(agentSystemPrompt).digest('hex'),tools:tools.registry.catalog().map(t=>t.id),modelCalls:journal.receipt.calls.length,toolActions:result.toolCalls,elapsedMs:Math.round(performance.now()-started)},answer:{registryVersion,mode:advice.status==='clarify'?'clarification':advice.status==='unavailable'?'unavailable':'ai',text,advice,
   ...(result.options?.length?{entityChoices:result.options.map(label=>({label,reply:label}))}:{})},dependencyIds:[...deps]};
 }

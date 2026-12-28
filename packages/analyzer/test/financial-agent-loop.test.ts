@@ -57,3 +57,42 @@ test('a dependent calculator consumes an issued semantic result in the SAME mode
  const out=await runAgentLoop(p);assert.equal(out.advice.status,'complete');assert.equal(out.modelCalls,2);assert.equal(log.length,2);
  assert.equal(facts.get(basis,'f4').value,'121200');assert.deepEqual(facts.get(basis,'f4').dependencies,['f1']);
 });
+
+test('audited live response projections (16, redacted): distinguish optional questions, envelope/field/edge errors and a genuinely executable read',async()=>{
+ const {modelAction}=await import('../src/agent/model-wire.ts'),{assertClosedSchema}=await import('../src/closed-schema.ts');
+ const v=agentVersion,tools=(...calls:any[])=>({version:v,kind:'tools',calls}),clarify=(field:string)=>({version:v,kind:'clarify',field,question:'Вопрос?',options:[]});
+ const c=(tool:string,args:Record<string,unknown>,bindings:any[]=[],after:string[]=[],id='c1')=>({id,tool,toolVersion:'1',args,bindings,after});
+ const schemas:Record<string,any>=Object.fromEntries(Object.entries({'catalog.describe':{id:['ledger.query']},'ledger.query':{scopeRef:['r3','r4'],metric:['expenses'],grouping:['category']},'analytics.cashflow':{window:['three_closed_months']},'obligations.read':{}}).map(([name,props])=>[name,{type:'object',required:Object.keys(props).slice(0,1),properties:Object.fromEntries(Object.entries(props).map(([k,en])=>[k,{type:'string',enum:en}]))}]));
+ const catalog=Object.keys(schemas).map(id=>({id,version:'1',effect:'read'}));
+ const scope={maxCalls:12,admitted:(t:string,v:string)=>v==='1'&&Object.hasOwn(schemas,t),checkArgs:(c:any)=>{if(c.bindings.length)throw Error('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,schemas[c.tool]);},fact:()=>{throw Error('AGENT_FACT_UNKNOWN');},source:()=>{},missingField:()=>false};
+ const fake=(targetField:string,factRef='f1')=>[{targetField,factRef}];
+ const snapshots=[clarify('risk_preference'),clarify('goal_amount'),clarify('filter_type'),
+  tools(c('catalog.describe',{tool:'ledger.query'}),c('ledger.query',{scopeId:'r4',filters:{bank:'tbank',category:'Продукты',minAmount:1000}},[],['c1'],'c2')),
+  {version:v,tools:{kind:'tools',calls:[c('ledger.query',{metric:'expenses',grouping:'category',scopeRef:'r3'},fake('expensesByCategory'))]}},
+  tools(c('ledger.query',{scopeId:'r3'})),tools(c('analytics.cashflow',{window:'three_closed_months'},fake('cashflowData'))),
+  {version:v,kind:'clarify',field:'net_income',question:'Вопрос?'},clarify('current_balance'),clarify('current_balance'),
+  tools(c('ledger.query',{metric:'expenses',grouping:'category',scopeRef:'r3'},fake('expensesByCategory'))),
+  tools(c('catalog.describe',{toolId:'ledger.query'}),c('ledger.query',{scopeId:'r3',groupBy:'category',period:'month'},[],['c1'],'c2')),
+  tools(c('ledger.query',{metric:'loan_costs'},fake('amount','c1.result')),c('ledger.query',{metric:'loan_principal'},fake('amount','c2.result'),[],'c2')),
+  tools(c('obligations.read',{})),clarify('interest_rate'),clarify('initial_savings')];
+ assert.equal(snapshots.length,16);for(const [i,raw] of snapshots.entries()){const parse=()=>modelAction(raw,scope,catalog,id=>schemas[id]);if(i===13)assert.equal(parse().action.kind,'tools');else assert.throws(parse);}
+ const ok=modelAction({kind:'tools',calls:[{tool:'analytics.cashflow',args:{window:'three_closed_months'}},{tool:'ledger.query',args:{scopeId:'r4'}}]},scope,catalog,id=>schemas[id]);
+ assert.equal(ok.action.kind,'tools');assert.deepEqual(ok.errors.map(e=>[e.path,e.code]),[['calls[1].args.scopeRef','AGENT_ARGUMENT_FIELDS']]);if(ok.action.kind==='tools')assert.deepEqual(ok.action.calls.map(c=>[c.id,c.tool,c.bindings,c.after]),[['c1','analytics.cashflow',[],[]]]);
+ assert.throws(()=>modelAction({kind:'tools',calls:[{tool:'ledger.query',args:{scopeRef:'r4'},bindings:fake('field')}]},scope,catalog,id=>schemas[id]));
+});
+test('contextual possession does not turn another person’s cash, a loan, an earmarked reserve or a conditional into own savings',async()=>{
+ const {goalEvidence}=await import('../src/next/goal-context.ts');const prefix='Хочу накопить первоначальный взнос 3500000 на квартиру за 10000000 рублей. ';
+ for(const tail of ['Если есть 50000 рублей, как поступить?','У брата есть 50000 рублей.','Есть 50000 рублей в долг.','Есть 50000 рублей на лечение.','Есть 50000 рублей, но это неприкосновенный резерв.']){
+  const facts=goalEvidence(prefix+tail);assert.ok(!facts.some(f=>f.field==='initialRubles'),tail);
+ }
+ assert.equal(goalEvidence(prefix+'Есть 50000 рублей.').find(f=>f.field==='initialRubles')?.value,'50000.00');
+ assert.equal(goalEvidence(prefix+'Есть 50000 рублей.').find(f=>f.field==='priceRubles')?.value,'10000000.00');
+});
+test('compact graph publishes only independent validated reads, retains relevant schemas and refuses cross-owner batches wholesale',async()=>{
+ const {p}=setup([],async()=>{});p.consultation=false;p.initialSchemas=[{tool:'test.first',schema:{type:'object',properties:{}}}];
+ // These test adapters take no arguments. Advertised schema mirrors parser.
+ const describe=p.registry.describe.bind(p.registry);p.registry.describe=(id,k)=>({...describe(id,k),inputSchema:{type:'object',properties:{},required:[],additionalProperties:false}});
+ p.ask=async i=>i===0?{kind:'tools',calls:[{tool:'test.first',args:{}},{tool:'test.second',args:{unexpected:1}}]}:{kind:'finish',blocks:[{kind:'conclusion',segments:[{text:'Доступна только проверенная часть.'}]}]};
+ const out=await runAgentLoop(p);assert.equal(out.advice.status,'partial');assert.equal(out.toolCalls,1);assert.equal(out.issues?.[0]?.path,'calls[1].args.<unknown>');assert.ok(out.advice.blocks.some(b=>b.kind==='limitation'));
+ const bad=setup([],async()=>assert.fail('mixed-authority batch executed')).p;bad.ask=async()=>({kind:'tools',calls:[{tool:'test.first',args:{}},{tool:'test.second',args:{ownerId:'other'}}]});await assert.rejects(runAgentLoop(bad),/AUTHORITY_INPUT_DENIED/);assert.equal(bad.records().length,0);
+});

@@ -2,12 +2,13 @@
 # No secrets or sudo until the immutable local candidate and arguments are
 # checked. This script NEVER targets production or manufactures free evidence.
 set -Eeuo pipefail; umask 077
+trap 'rc=$?; printf "STAGING_OPERATOR_STOP action=%s line=%d exit=%d; do not resend unknown requests\n" "${mode:-arguments}" "$LINENO" "$rc" >&2' ERR
 mode=${1:?plan|preflight|prepare-fixtures|update-and-prepare|update-and-preflight|update-and-run|run|status|cancel}; repo=${2:?checkout}; sha=${3:?exact_candidate_commit}; tree=${4:?exact_candidate_tree}; shift 4
 [[ "$sha" =~ ^[0-9a-f]{40}$ && "$tree" =~ ^[0-9a-f]{40}$ ]]
 test "$(git -C "$repo" rev-parse "$sha^{commit}")" = "$sha"
 test "$(git -C "$repo" rev-parse "$sha^{tree}")" = "$tree"
 git -C "$repo" merge-base --is-ancestor d66afaa9c3563f666c395eb17d4a1da3422581a6 "$sha"
-case "$mode" in plan|preflight|prepare-fixtures|update-and-prepare|update-and-preflight|update-and-run|run|status|cancel);;*)exit 2;;esac
+case "$mode" in quality|plan|preflight|prepare-fixtures|update-and-prepare|update-and-preflight|update-and-run|run|status|cancel);;*)exit 2;;esac
 pkg=smoke-v1;ds=all;trial=first;cap='';slots=3;confirm='';from='';free=0;renew=0;web=0
 while (($#)); do case "$1" in
 --package)pkg=${2:?};shift 2;; --dataset)ds=${2:?};shift 2;; --trial)trial=${2:?};shift 2;;
@@ -22,6 +23,9 @@ if [[ $mode == plan ]];then
  git -C "$repo" show "$sha:tools/financial-agent-native/suites.json" | python3 -c 'import json,sys;r=json.load(sys.stdin);print(json.dumps({k:{d:{"scenarios":len(v),"turns":sum(len(c["turns"]) for c in v)} for d,v in r[k].items()} for k in ("datasets","broad")}))';exit
 fi
 root=/srv/cashneuro/staging/backend-releases;release="$root/$sha"
+if [[ $mode == quality ]];then
+ sudo /usr/bin/python3 -IB "$release/tools/financial-agent-native/quality-report.py" "$sha" "$pkg" "$trial";exit
+fi
 if [[ $mode == update-and-run || $mode == update-and-preflight || $mode == update-and-prepare ]];then
  [[ "$confirm" == "$pkg" && "$from" =~ ^[0-9a-f]{40}$ ]]; git -C "$repo" merge-base --is-ancestor "$from" "$sha"
  active=$(systemctl show --no-pager -p WorkingDirectory --value cashneuro-staging-api@finance.service)
@@ -40,7 +44,7 @@ if [[ $mode == update-and-run || $mode == update-and-preflight || $mode == updat
  fi
  case "$mode" in update-and-run)mode=run;;update-and-prepare)mode=prepare-fixtures;;*)mode=preflight;;esac
 fi
-if [[ $mode == preflight && ! -f "$release/tools/financial-agent-native/staging_owner.py" ]];then echo AGENT_CANDIDATE_NOT_INSTALLED_NO_DISPATCH;exit 2;fi
+if [[ $mode == preflight ]] && ! sudo test -f "$release/tools/financial-agent-native/staging_owner.py";then echo AGENT_CANDIDATE_NOT_INSTALLED_NO_DISPATCH;exit 2;fi
 if [[ $mode == run || ( $mode == preflight || $mode == prepare-fixtures ) && $free == 1 ]];then
  [[ $mode == preflight || "$confirm" == "$pkg" ]]
  if ((free));then

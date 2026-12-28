@@ -6841,3 +6841,42 @@ test('N: isolated synthetic full-year statements establish monthly income and ex
   const r=await run(b,app);assert.equal(r.statusCode,200,r.body);assert.equal(r.json().answer.advice?.status,'complete',r.body);assert.equal(calls,2);
  }finally{await app.close();}
 });
+
+for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledger'] as const)test('N: smoke-v2 public texts through owned API, evidence, follow-ups and replay: '+ds,async()=>{
+ const {readFileSync}=await import('node:fs'),{seedAnalyzerGoalHistory,seedAnalyzerCreditLedger}=await import('../src/analyzer-standard-ledger.ts');
+ const scenarios=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8')).datasets[ds] as {id:string;turns:{text:string}[]}[];
+ if(ds==='standard_ledger'){await within(db=>seedAnalyzerStandardLedger(db,'first'));await within(db=>seedAnalyzerStandardLedger(db,'second',['2026-10-25','T','purchase',-99999,'Учебная изоляция','food']),'second');}
+ if(ds==='credit_ledger')await within(db=>seedAnalyzerCreditLedger(db,'first'));
+ if(ds==='goal_history')await within(db=>seedAnalyzerGoalHistory(db,'first',new Date(),account));
+ const app=await createServer({...config,...featureForFixture});
+ try{for(const sc of scenarios){const chat=await body();
+  for(const [idx,v] of sc.turns.entries()){
+   const b={...chat,id:randomUUID(),text:v.text},before=calls;
+   agentResponder=p=>{
+    const schema=(id:string)=>p.schemas?.find((s:any)=>s.tool===id)?.schema;
+    assert.ok(schema('catalog.describe')?.properties.id);
+    if(!idx&&['housing-advice','liquidity','cashflow-vs-assets','credit-reserve'].includes(sc.id))return {kind:'clarify',field:({'housing-advice':'risk_preference',liquidity:'goal_amount','cashflow-vs-assets':'current_balance','credit-reserve':'initial_savings'} as Record<string,string>)[sc.id],question:'Каковы дополнительные условия?'};
+    if(!idx&&p.step===0){let tool='',args:Record<string,unknown>={};
+     if(sc.id==='payment-split'){tool='obligations.read';}
+     if(sc.id==='trim-expense'){tool='ledger.details';args={scopeRef:schema(tool)?.properties.scopeRef.enum[0]};}
+     if(['saving-plan','remove-one-expense'].includes(sc.id)){tool='analytics.cashflow';args={window:'three_closed_months'};}
+     if(tool)return {kind:'tools',calls:[{tool,args}]};
+    }
+    if(sc.id==='payment-split'&&!idx)return {kind:'clarify',field:'interest_rate',question:'Какая ставка?'};
+    const f=p.confirmed.find((x:any)=>x.sourceKind==='ledger')??p.confirmed[0];
+    return {kind:'finish',blocks:[{kind:'conclusion',segments:[{text:'Сначала отделите обязательные траты и деньги, которые должны быть доступны.'},...(f?[{factRef:f.ref}]:[])]},{kind:'recommendation',segments:[{text:'Сравните возможное сокращение переменных расходов, не включая обязательные платежи в экономию.'}]}],nextSteps:['Посмотреть по категориям?']};
+   };
+   const r=await run(b,app);assert.equal(r.statusCode,200,r.body);const y=r.json();
+   assert.ok(!['failed','ambiguous','unavailable'].includes(y.result.status),sc.id+': '+r.body);
+   if(!idx&&sc.id==='recorded-expense'){
+    assert.equal(calls,before);const a=y.answer;assert.equal(a.query.filter.from,'2026-10-01');assert.equal(a.query.filter.through,'2026-10-31');assert.equal(a.query.filter.bankId,'tbank');assert.equal(a.query.filter.amountFrom,'100001');assert.equal(a.query.filter.categoryIds.length,1);assert.equal(a.analysis.value,'240000');
+   } else if(!idx&&sc.id==='local-deposit'){assert.equal(calls,before);}
+   else if(!idx){assert.ok(y.answer.advice.blocks.some((c:any)=>c.kind==='recommendation'),r.body);
+    if(sc.id==='housing-advice'){assert.match(y.answer.text,/35/);assert.match(y.answer.text,/вклад/);assert.equal(calls-before,1);}
+    if(sc.id==='cashflow-vs-assets'){assert.match(y.answer.text,/не деньги/);assert.equal(calls-before,1);}
+    if(sc.id==='payment-split')assert.match(y.answer.text,/основного долга/);
+   }
+   const settled=calls;const replay=await run(b,app);assert.equal(replay.statusCode,200);assert.equal(replay.json().answer.text,y.answer.text);assert.equal(calls,settled);
+  }
+ }}finally{await app.close();}
+});

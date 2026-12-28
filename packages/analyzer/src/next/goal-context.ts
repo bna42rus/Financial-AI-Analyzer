@@ -118,6 +118,16 @@ export function goalEvidence(question:string):Evidence[]{
   }
   if(suffix[field])for(const m of q.matchAll(new RegExp(boundary+'('+amount+')\\s+'+suffix[field]+'(?!\\p{L})','gu')))add(field,money(m[1]!),m);
  }
+ // An asset's purchase price and cash already held are different roles.
+ // Bare possession is eligible only inside a savings goal, as a whole
+ // affirmative, own-money clause. Do not consume recurring income, debts,
+ // earmarked reserves, alternatives, someone else's money or hypotheses.
+ if(result.some(f=>f.field==='targetRubles')&&!foreignGoalUnit(q)&&
+    !/(?:если|предположим|допустим|вместо|кроме|либо|(?:^| )или |(?:у (?:него|нее|них|брата|сестры|друга|родителей))|в долг|в кредит|заемн|занял|не трогать|не тратить|не учитыва|подушк|неприкосновенн|чужи)/u.test(q)){
+  const object=Object.keys(pricedObjects).join('|');
+  for(const m of q.matchAll(new RegExp('(?<![\\p{L}])(?:на |купить )?(?:'+object+') (?:за|стоимостью|по цене) ('+amount+')'+end+'(?=\\s*(?:[,.!?;]|$))','gu'))){const before=q.slice(0,m.index).split(/[;.!?,]/u).at(-1)??'';if(!/(?:^| )(?:не|вместо|без)(?: |$)/u.test(before))add('priceRubles',money(m[1]!),m);}
+  for(const m of q.matchAll(new RegExp('(?:^|(?<=[.;,!])\\s*)(?:у меня |у нас )?(?:сейчас |на сегодня )?есть\\s+('+amount+')'+end+'(?=\\s*(?:[,.!?;]|$))','gu')))add('initialRubles',money(m[1]!),m);
+ }
  for(const m of q.matchAll(/(?<!\p{L})(?:срок накопления(?:\s+на)?|накопить за)\s*[:=—–-]?\s*(\d{1,3})\s*(лет|год(?:а)?|месяц(?:а|ев)?|мес\.?)(?!\p{L})/gu)){
   const n=Number(m[1])*(m[2]!.startsWith('мес')?1:12);if(n>=1&&n<=600)add('months',n,m);
  }
