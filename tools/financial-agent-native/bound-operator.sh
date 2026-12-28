@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Install only immutable root operator assets; never touch an installed
+# financial release, app UID/GID memberships, financial limits or offline gate.
+set -Eeuo pipefail; umask 077
+[[ $# -ge 4 ]]
+repo=$1; tool=$2; tree=$3; mode=$4; shift 4
+target=d3f123da38158294dc643ccf594a8d13f0f6b418
+rtree=7a8d8a65db241b55ce272edad2f6a7864df58ec0
+[[ $tool =~ ^[0-9a-f]{40}$ && $tree =~ ^[0-9a-f]{40}$ ]]
+test "$(git -C "$repo" rev-parse "$tool^{tree}")" = "$tree"
+test "$(git -C "$repo" rev-parse "$target^{tree}")" = "$rtree"
+git -C "$repo" merge-base --is-ancestor 0eaab46cc1d80b15b9263b4584984c33aa5fae8e "$tool"
+files=$(git -C "$repo" diff --name-only "$target" "$tool")
+while IFS= read -r f;do case "$f" in
+ tools/financial-agent-native/staging_owner.py|tools/financial-agent-native/registered_empty_zone.mjs|tools/financial-agent-native/bound-operator.sh|tools/financial-agent-native/installed-sidecar.sh|tools/financial-agent-native/test_campaign.py|tools/financial-agent-native/test_empty_zone.mjs|tools/financial-agent-native/README.md);;*)echo AGENT_OPERATOR_DIFF_NOT_OPS_ONLY >&2;exit 2;;esac;done <<< "$files"
+case "$mode" in
+ fix-empty-zone) [[ $# == 0 ]]; lane=maintenance;args=(fix-empty-zone "$target" --package smoke-v1 --dataset empty_workspace --trial first --slots 3 --max-rub 100 --confirm fix-empty-zone);;
+ preflight) [[ $# == 0 ]]; lane=maintenance;args=(preflight "$target" --package smoke-v1 --dataset all --trial first --slots 3 --max-rub 100);;
+ *)echo AGENT_EXPLICIT_OPERATOR_ACTION_REQUIRED >&2;exit 2;;
+esac
+[[ "$(systemctl show --no-pager -p WorkingDirectory --value cashneuro-staging-api@finance.service)" == "/srv/cashneuro/staging/backend-releases/$target/apps/api" ]] || { echo AGENT_INSTALLED_RELEASE_CHANGED >&2;exit 2; }
+# Compare exact package bytes again under root before installation; named
+# files cannot be symlinks, executable redirections, or replacements.
+bundle=72c960fe2531f9982687d7596cc7ba87160ab059e98863b40aef9da2b2d86ab0
+dst=/usr/local/lib/cashneuro-financial-agent-operator-v1/$target/$lane/$bundle
+{ for name in staging_owner.py registered_empty_zone.mjs; do git -C "$repo" show "$tool:tools/financial-agent-native/$name"|base64 -w0; printf '\n';done; } | sudo /usr/bin/python3 -IB -c '
+import os,sys,stat,hashlib,base64,re
+from pathlib import Path
+dst=Path(sys.argv[1]);root=Path("/usr/local/lib/cashneuro-financial-agent-operator-v1");target="d3f123da38158294dc643ccf594a8d13f0f6b418"
+expected={"staging_owner.py":"623dce91ed502a19e91ed2e30ebbb1f4af80bf5e3b5f974b7645dee2ba28bed7","registered_empty_zone.mjs":"78c616f8918c11d8f9e27294d61d6546bc6fe99531529155a7f8ae71cf4ea51a"}
+if not re.fullmatch(str(root)+"/"+target+"/maintenance/72c960fe2531f9982687d7596cc7ba87160ab059e98863b40aef9da2b2d86ab0",str(dst)):raise SystemExit("AGENT_UNTRUSTED_OPERATOR_PATH")
+raw=sys.stdin.buffer.read(200001);lines=raw.splitlines()
+if len(raw)>200000 or len(lines)!=2:raise SystemExit("AGENT_OPERATOR_SIZE_INVALID")
+h=hashlib.sha256();files=[]
+for (name,digest),line in zip(expected.items(),lines,strict=True):
+ b=base64.b64decode(line,validate=True)
+ if hashlib.sha256(b).hexdigest()!=digest:raise SystemExit("AGENT_OPERATOR_BYTES_CHANGED")
+ h.update(name.encode()+b"\0"+bytes.fromhex(digest));files.append((name,b))
+if h.hexdigest()!=dst.name:raise SystemExit("AGENT_OPERATOR_BUNDLE_CHANGED")
+for d in (*reversed(dst.parents),dst):
+ if not d.exists() and (d==root or root in d.parents):d.mkdir(mode=0o700,exist_ok=True)
+ s=d.lstat()
+ if not stat.S_ISDIR(s.st_mode) or s.st_uid or s.st_mode&0o022 or (d==root or root in d.parents) and s.st_mode&0o077:raise SystemExit("AGENT_UNTRUSTED_OPERATOR_DIRECTORY")
+for name,b in files:
+ p=dst/name
+ try:fd=os.open(p,os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_WRONLY,0o500)
+ except FileExistsError:
+  fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK);s=os.fstat(fd)
+  with os.fdopen(fd,"rb") as f:
+   if not stat.S_ISREG(s.st_mode) or s.st_uid or s.st_mode&0o022 or s.st_nlink!=1 or s.st_size!=len(b) or f.read(len(b)+1)!=b:raise SystemExit("AGENT_OPERATOR_DIVERGED")
+ else:
+  with os.fdopen(fd,"wb") as f:f.write(b);f.flush();os.fsync(f.fileno())
+fd=os.open(dst,os.O_DIRECTORY|os.O_NOFOLLOW);os.fsync(fd);os.close(fd)
+' "$dst"
+sudo /usr/bin/python3 -IB "$dst/staging_owner.py" "${args[@]}"

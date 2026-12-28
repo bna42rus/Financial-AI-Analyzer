@@ -102,8 +102,15 @@ class Tests(unittest.TestCase):
     def test_transient_operator_is_exactly_pinned_and_nonpaying(self):
         import hashlib
         root=Path(__file__).parent;script=(root/'installed-sidecar.sh').read_text();owner=(root/'staging_owner.py').read_text()
-        self.assertIn(hashlib.sha256(owner.encode()).hexdigest(),script)
+        self.assertIn('873d9b078d11d96f9d3924f3263a30e9474d8de57ac1f5e9dc2869fd9e38d38b',script) # frozen nonpaying 0eaab46 package
         self.assertIn("a.mode in ('preflight','prepare-fixtures') and not a.reviewed_free_public_search",owner)
         self.assertIn('test "$(git -C "$repo" rev-parse "$tool^")" = "$target"',script)
         for word in ('usermod ','systemctl restart','daemon-reload','offline start','chmod ','chown '):self.assertNotIn(word,script)
+    def test_registered_empty_zone_package_has_separate_root_bound_lane(self):
+        import hashlib
+        root=Path(__file__).parent;script=(root/'bound-operator.sh').read_text();owner=(root/'staging_owner.py').read_text();zone=(root/'registered_empty_zone.mjs').read_bytes();h=hashlib.sha256()
+        for name,data in [('staging_owner.py',owner.encode()),('registered_empty_zone.mjs',zone)]:
+            v=hashlib.sha256(data);self.assertIn(v.hexdigest(),script);h.update(name.encode()+b'\0'+v.digest())
+        self.assertIn(h.hexdigest(),script);self.assertIn("lane=='maintenance' and a.mode in ('fix-empty-zone','preflight','prepare-fixtures')",owner)
+        self.assertIn("a.mode in ('preflight','prepare-fixtures') and not a.reviewed_free_public_search",owner)
 if __name__=='__main__':unittest.main()
