@@ -16,9 +16,31 @@ while IFS= read -r f;do case "$f" in
 case "$mode" in
  fix-empty-zone) [[ $# == 0 ]]; lane=maintenance;args=(fix-empty-zone "$target" --package smoke-v1 --dataset empty_workspace --trial first --slots 3 --max-rub 100 --confirm fix-empty-zone);;
  preflight) [[ $# == 0 ]]; lane=maintenance;args=(preflight "$target" --package smoke-v1 --dataset all --trial first --slots 3 --max-rub 100);;
+ run|status|cancel)
+   # No default cap, slots, trial, package or implied approval on a paying lane.
+   # The previously shipped transient repair cannot enter this installed path.
+   lane=campaign;pkg=;trial=;slots=;cap=;confirm=;ds=all;dsSeen=0;freeWeb=0
+   while (($#)); do case "$1" in
+    --package) [[ -z "$pkg" && $# -ge 2 && -n "$2" ]];pkg=$2;shift 2;;
+    --trial) [[ -z "$trial" && $# -ge 2 && -n "$2" ]];trial=$2;shift 2;;
+    --slots) [[ -z "$slots" && $# -ge 2 && -n "$2" ]];slots=$2;shift 2;;
+    --max-rub) [[ -z "$cap" && $# -ge 2 && -n "$2" ]];cap=$2;shift 2;;
+    --confirm) [[ -z "$confirm" && $# -ge 2 && -n "$2" ]];confirm=$2;shift 2;;
+    --dataset) [[ $dsSeen == 0 && $# -ge 2 ]];ds=$2;dsSeen=1;shift 2;;
+    --reviewed-free-public-search) [[ "$mode" == run && $freeWeb == 0 ]];freeWeb=1;shift;;
+    *)echo AGENT_UNKNOWN_OPTION >&2;exit 2;;esac;done
+   [[ "$pkg" =~ ^(smoke-v1|advice-v1)$ && "$trial" =~ ^[a-z][a-z0-9-]{0,40}$ && "$slots" =~ ^[1-8]$ && "$ds" =~ ^(all|empty_workspace|standard_ledger|goal_history|credit_ledger)$ ]]
+   [[ "$cap" =~ ^(0|[1-9][0-9]{0,3})(\.[0-9]{1,2})?$ ]]
+   python3 -I -c 'from decimal import Decimal as D;import sys;sys.exit(0 if 0<D(sys.argv[1])<=1000 else 2)' "$cap"
+   args=("$mode" "$target" --package "$pkg" --trial "$trial" --slots "$slots" --max-rub "$cap" --dataset "$ds")
+   if [[ "$mode" == run || "$mode" == cancel ]];then [[ "$confirm" == "$pkg" ]] || { echo AGENT_NEW_EXPLICIT_BUDGET_CONFIRMATION_REQUIRED >&2;exit 2; };args+=(--confirm "$pkg")
+   else [[ -z "$confirm" ]];fi
+   if ((freeWeb));then args+=(--reviewed-free-public-search);fi;;
  *)echo AGENT_EXPLICIT_OPERATOR_ACTION_REQUIRED >&2;exit 2;;
 esac
-[[ "$(systemctl show --no-pager -p WorkingDirectory --value cashneuro-staging-api@finance.service)" == "/srv/cashneuro/staging/backend-releases/$target/apps/api" ]] || { echo AGENT_INSTALLED_RELEASE_CHANGED >&2;exit 2; }
+if [[ $mode != status && $mode != cancel ]];then
+ [[ "$(systemctl show --no-pager -p WorkingDirectory --value cashneuro-staging-api@finance.service)" == "/srv/cashneuro/staging/backend-releases/$target/apps/api" ]] || { echo AGENT_INSTALLED_RELEASE_CHANGED >&2;exit 2; }
+fi
 # Compare exact package bytes again under root before installation; named
 # files cannot be symlinks, executable redirections, or replacements.
 bundle=72c960fe2531f9982687d7596cc7ba87160ab059e98863b40aef9da2b2d86ab0
@@ -28,7 +50,7 @@ import os,sys,stat,hashlib,base64,re
 from pathlib import Path
 dst=Path(sys.argv[1]);root=Path("/usr/local/lib/cashneuro-financial-agent-operator-v1");target="d3f123da38158294dc643ccf594a8d13f0f6b418"
 expected={"staging_owner.py":"623dce91ed502a19e91ed2e30ebbb1f4af80bf5e3b5f974b7645dee2ba28bed7","registered_empty_zone.mjs":"78c616f8918c11d8f9e27294d61d6546bc6fe99531529155a7f8ae71cf4ea51a"}
-if not re.fullmatch(str(root)+"/"+target+"/maintenance/72c960fe2531f9982687d7596cc7ba87160ab059e98863b40aef9da2b2d86ab0",str(dst)):raise SystemExit("AGENT_UNTRUSTED_OPERATOR_PATH")
+if not re.fullmatch(str(root)+"/"+target+"/(?:maintenance|campaign)/72c960fe2531f9982687d7596cc7ba87160ab059e98863b40aef9da2b2d86ab0",str(dst)):raise SystemExit("AGENT_UNTRUSTED_OPERATOR_PATH")
 raw=sys.stdin.buffer.read(200001);lines=raw.splitlines()
 if len(raw)>200000 or len(lines)!=2:raise SystemExit("AGENT_OPERATOR_SIZE_INVALID")
 h=hashlib.sha256();files=[]

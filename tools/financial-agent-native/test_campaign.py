@@ -113,4 +113,30 @@ class Tests(unittest.TestCase):
             v=hashlib.sha256(data);self.assertIn(v.hexdigest(),script);h.update(name.encode()+b'\0'+v.digest())
         self.assertIn(h.hexdigest(),script);self.assertIn("lane=='maintenance' and a.mode in ('fix-empty-zone','preflight','prepare-fixtures')",owner)
         self.assertIn("a.mode in ('preflight','prepare-fixtures') and not a.reviewed_free_public_search",owner)
+    def test_operator_financial_path_matches_approved_installed_release(self):
+        import ast,hashlib
+        root=Path(__file__).parent
+        self.assertEqual(hashlib.sha256((root/'campaign.py').read_bytes()).hexdigest(),'8b448a3da5a49abbbb45e9b6dab054c47d2f198f92282af4e96d95b2f197fb95')
+        self.assertEqual(hashlib.sha256((root/'suites.json').read_bytes()).hexdigest(),'5c61b470cdce4f265d860953cda768397e40637720c586fe97c32cbcf131976e')
+        code=(root/'staging_owner.py').read_text();cls=next(n for n in ast.parse(code).body if isinstance(n,ast.ClassDef) and n.name=='Native')
+        control={n.name:hashlib.sha256(ast.get_source_segment(code,n).encode()).hexdigest() for n in cls.body if isinstance(n,ast.FunctionDef) and n.name in ('evidence','prepare','publish','send','report','retire','save','acquire')}
+        self.assertEqual(control,{'evidence': '2aa0a3d87247ab30d4da15bc516c7049298d8dde46fa6eca730d61d4622917c4', 'acquire': '5c198662b1d526fa0c4ac8d9202b206856d5e6621e466c238e0d621e8a704d4b', 'save': 'a47eb86a17e4412ba583c0e1b3198bb9796cebe983102d4bf735d0a9e57b8e90', 'prepare': '8ec5522e102afe643ec24e74361ceedd178141344b71c31954ea512b8251b6dd', 'publish': '93ef398009ad2de612836944bcd1552238bc3b3a10a992329c1c256427c04ec7', 'send': '40698fbe89cfdcc80000cf0dff58eb4cabacc9c8602aa04c182c8abea06a61d2', 'report': 'd5ff122c07f9eef88b9b0064933bdb9f3de0781a726f255eec6645d01790c142', 'retire': '942fb265c3004e4d0703de4d5a1b69f3b18af629dbd90557d869f2b62f1d5b93'})
+        tail=code.split("        need(evidence,'AGENT_EXACT_OFFLINE_GATE_REQUIRED');io.acquire()",1)[1]
+        self.assertEqual(hashlib.sha256(tail.encode()).hexdigest(),'dcf9d5599e255de216943883cce4e74cd34b98e3faad1567c777be6c072af702')
+    def test_maintenance_and_campaign_invocations_are_separate_and_an_explicit_cap_is_required(self):
+        import os,tempfile,subprocess
+        from pathlib import Path
+        root=Path(__file__).resolve().parents[2];sha=subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip();tree=subprocess.check_output(['git','rev-parse','HEAD:'],cwd=root,text=True).strip()
+        sh=str(root/'tools/financial-agent-native/bound-operator.sh')
+        with tempfile.TemporaryDirectory() as td:
+            b=Path(td);calls=b/'log'
+            (b/'systemctl').write_text('#!/bin/sh\nprintf "%s\\n" /srv/cashneuro/staging/backend-releases/d3f123da38158294dc643ccf594a8d13f0f6b418/apps/api\n');(b/'systemctl').chmod(0o700)
+            (b/'sudo').write_text('#!/bin/sh\nif [ "$3" = "-c" ]; then cat >/dev/null; echo install >> "$BOUND_TEST_LOG"; else printf "%s\\n" "$@" >> "$BOUND_TEST_LOG"; fi\n');(b/'sudo').chmod(0o700)
+            env={**os.environ,'PATH':str(b)+':'+os.environ['PATH'],'BOUND_TEST_LOG':str(calls)}
+            def run(args):return subprocess.run(['bash',sh,str(root),sha,tree,*args],env=env,capture_output=True,timeout=10)
+            valid=['run','--package','smoke-v1','--trial','safe-fixture','--slots','3','--max-rub','25.50','--confirm','smoke-v1']
+            for invalid in [valid[:-2],valid[:-4]+valid[-2:],valid+['--max-rub','500'],valid[:-1]+['advice-v1'],valid[:8]+['0']+valid[9:],['fix-empty-zone','--confirm','smoke-v1']]:
+                self.assertNotEqual(run(invalid).returncode,0,invalid);self.assertFalse(calls.exists(),invalid)
+            res=run(valid);self.assertEqual(res.returncode,0,res.stderr);out=calls.read_text();self.assertIn('/campaign/',out);self.assertIn('25.50',out);self.assertIn('safe-fixture',out)
+            calls.unlink();res=run(['fix-empty-zone']);self.assertEqual(res.returncode,0,res.stderr);self.assertIn('/maintenance/',calls.read_text());self.assertNotIn('\nrun\n',calls.read_text())
 if __name__=='__main__':unittest.main()
