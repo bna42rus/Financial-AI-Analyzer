@@ -9,4 +9,8 @@
 - `tsc --noEmit -p apps/api/tsconfig.json`, `tsc --noEmit -p packages/analyzer/tsconfig.next.json`; `git diff --check`.
 - Не проверены все поздние реплики обоих диалогов, UI, реальные источники/провайдер и staging на этом SHA. Это не формальная приёмка и не повтор исходного ожидания маршрута weak_review; исходные оракулы не менялись.
 
-**B–F:** см. ТЗ §8. Адаптеры, журнал, цикл и интерфейс ещё не готовы. Допуск к Production не выдавался.
+**B — первый срез, не весь блок.** В `packages/analyzer/src/agent/` реализованы закрытая форма actions (tools/clarify/finish), связь фактов с областью запроса и реестр. Первый адаптер вызывает штатный `parseCalculatorInput/calculateFinancial`, проверяет свежие права до/после, использует `sectionFacts`, возвращает типизированные показатели. Денежная единица сама по себе не даёт разрешения переиспользовать показатель в другой роли. Пакет фактов публикуется атомарно; сборка ответа для пользователя, durable execution и включение в HTTP ещё не выполнены. Чекпоинт A: `79e53844882de92d7bf4c6468cb6426373c1b5e2`.
+
+Проверено: `node --test packages/analyzer/test/{financial-agent-contract,calculators,condition-coverage}.test.ts` (28 тестов); `tsc --noEmit -p packages/analyzer/tsconfig.next.json`. Этим подтверждена работоспособность чистого контракта, не всего runtime B.
+
+**Остаток:** прочие штатные адаптеры и подключение B, затем C–F по ТЗ §8. Платных вызовов не было; допуск к Production не выдавался.

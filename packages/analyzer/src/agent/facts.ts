@@ -1,0 +1,67 @@
+import {factDisplay} from '../fact-display.ts';
+import type {TaskScope} from '../task-context.ts';
+
+/** Server-owned; never serialise this basis or allow model output to supply it. */
+export type AgentBasis=Readonly<TaskScope & {requestId:string;dataRevision:string;accessRevision:string;globalRevision:number}>;
+export type FactRef=`f${number}`;
+export type SourceKind='user'|'ledger'|'calculation'|'public'|'assumption';
+export type AgentUnit='money'|'percent'|'count'|'months'|'days'|'date'|'text';
+export type Coverage='exact'|'partial'|'unknown'|'conditional';
+export type AgentFact={ref:FactRef;label:string;value:string;unit:AgentUnit;display:string;sourceKind:SourceKind;coverage:Coverage;
+ bindFields?:readonly string[];period?:{from:string;through:string};dependencies:FactRef[];sourceRefs:string[]};
+export type NewFact=Omit<AgentFact,'ref'|'display'>;
+const ownBasisKeys=['ownerId','chatId','chatEpoch','generation','requestId','dataRevision','accessRevision','globalRevision'] as const;
+const refuse=(code:string):never=>{throw new TypeError(code);};
+const day=(s:string)=>/^\d{4}-\d{2}-\d{2}$/u.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
+const clean=(s:string,n:number)=>typeof s==='string'&&s.trim().length>0&&s.length<=n&&!/[\u0000-\u001f\u007f]/u.test(s);
+function display(unit:AgentUnit,value:string){
+ if(unit==='text'||unit==='date')return value;
+ if(unit==='months')return value+' мес.';
+ if(unit==='days')return value+' дн.';
+ return factDisplay(value,unit);
+}
+export function assertSameAgentBasis(expected:AgentBasis,actual:AgentBasis){
+ if(!ownBasisKeys.every(k=>expected[k]===actual[k]))refuse('AGENT_BASIS_CHANGED');
+}
+/** Request-local, bounded projection; history must be revalidated and imported
+ * by the server, not treated as a global bag of model-issued references. */
+export class AgentFacts{
+ readonly #basis:AgentBasis;readonly #entries=new Map<FactRef,AgentFact>();readonly #limit:number;readonly #source:(ref:string)=>boolean;
+ constructor(basis:AgentBasis,limit=128,source:(ref:string)=>boolean=()=>false){
+  if(!Number.isSafeInteger(limit)||limit<1||limit>256)refuse('AGENT_FACT_LIMIT');
+  if(!ownBasisKeys.every(k=>k==='globalRevision'?Number.isSafeInteger(basis[k])&&basis[k]>=0:clean(basis[k],256)))refuse('AGENT_BASIS_INVALID');
+  this.#basis=Object.freeze({...basis});this.#limit=limit;this.#source=source;
+ }
+ add(basis:AgentBasis,input:NewFact):FactRef{
+  assertSameAgentBasis(this.#basis,basis);
+  if(this.#entries.size>=this.#limit)refuse('AGENT_FACT_LIMIT');
+  if(!clean(input.label,160)||!clean(input.value,512)||!['exact','partial','conditional','unknown'].includes(input.coverage)
+   ||!['user','ledger','calculation','public','assumption'].includes(input.sourceKind)
+   ||!['money','percent','count','months','days','date','text'].includes(input.unit))refuse('AGENT_FACT_INVALID');
+  if(input.unit==='date'&&!day(input.value)||input.period&&(!day(input.period.from)||!day(input.period.through)||input.period.from>input.period.through))refuse('AGENT_PERIOD_INVALID');
+  if(input.unit!=='text'&&input.unit!=='date'&&(!/^(?:0|-?[1-9]\d{0,31})$/u.test(input.value)||input.coverage==='unknown'))refuse('AGENT_FACT_INVALID');
+  if(input.sourceKind==='assumption'&&input.coverage!=='conditional'||input.sourceKind==='public'&&!input.sourceRefs.length)refuse('AGENT_FACT_BASIS_REQUIRED');
+  if(input.dependencies.length>32||new Set(input.dependencies).size!==input.dependencies.length||input.dependencies.some(r=>!this.#entries.has(r)))refuse('AGENT_DEPENDENCY_INVALID');
+  if(input.sourceRefs.length>16||new Set(input.sourceRefs).size!==input.sourceRefs.length||input.sourceRefs.some(r=>!/^src[1-9]\d{0,3}$/u.test(r)||!this.#source(r)))refuse('AGENT_SOURCE_INVALID');
+  // Derived results do not silently upgrade input certainty. A conditional or
+  // partial input remains visible even when the arithmetic itself is exact.
+  if(input.coverage==='exact'&&input.dependencies.some(r=>this.#entries.get(r)!.coverage!=='exact'))refuse('AGENT_COVERAGE_CONFLICT');
+  const ref:FactRef=`f${this.#entries.size+1}`;
+  const {label,value,unit,sourceKind,coverage,period,dependencies,sourceRefs,bindFields}=input;
+  if(bindFields&&(bindFields.length>16||new Set(bindFields).size!==bindFields.length||bindFields.some(f=>!/^([a-z][A-Za-z0-9]{0,62})(?:Rubles|Percent|Months)$|^months$/u.test(f))))refuse('AGENT_BIND_FIELDS_INVALID');
+  this.#entries.set(ref,structuredClone({label,value,unit,sourceKind,coverage,...(period?{period:{from:period.from,through:period.through}}:{}),...(bindFields?{bindFields:[...bindFields]}:{}),dependencies,sourceRefs,display:display(unit,value),ref}));return ref;
+ }
+ /** Synchronous atomic publication: a malformed last item cannot leave usable
+  * prefix handles. No observer runs until all facts have been checked. */
+ addBatch(basis:AgentBasis,inputs:readonly NewFact[]):AgentFact[]{
+  assertSameAgentBasis(this.#basis,basis);
+  if(inputs.length>this.#limit-this.#entries.size)refuse('AGENT_FACT_LIMIT');
+  const added:FactRef[]=[];
+  try{for(const f of inputs)added.push(this.add(basis,f));return added.map(r=>this.get(basis,r));}
+  catch(e){for(const r of added)this.#entries.delete(r);throw e;}
+ }
+ get(basis:AgentBasis,ref:string):AgentFact{
+  assertSameAgentBasis(this.#basis,basis);const f=this.#entries.get(ref as FactRef);
+  if(!f)throw new TypeError('AGENT_FACT_REF_UNKNOWN');return structuredClone(f);
+ }
+}

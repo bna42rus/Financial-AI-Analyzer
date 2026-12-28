@@ -1,0 +1,99 @@
+import {calculateFinancial,calculatorCapabilities,parseCalculatorInput} from '../calculators.ts';
+import {sectionFacts} from '../report.ts';
+import {financialMetric} from '../financial-metrics.ts';
+import type {AgentBasis,AgentFact,NewFact} from './facts.ts';
+import {AgentFacts,assertSameAgentBasis} from './facts.ts';
+import {parseAgentAction,agentVersion,type ToolCall} from './contracts.ts';
+import {assertClosedSchema} from '../closed-schema.ts';
+
+export type ToolEffect='read'|'calculate'|'public_read'|'propose';
+export type ToolStatus='ok'|'partial'|'needs_input'|'unavailable'|'denied'|'failed';
+export type Descriptor={id:string;version:'1';title:string;description:string;effect:ToolEffect;inputSchema:unknown;outputSchema:unknown};
+export type ToolOutput={status:ToolStatus;facts:AgentFact[];warnings:string[];descriptions?:{id:string;version:string;schema:unknown}[]};
+export type ToolResult=ToolOutput & {callId:string;toolId:string;toolVersion:string};
+type AdapterOutput=Omit<ToolOutput,'facts'> & {facts:NewFact[]};
+type Context={basis:AgentBasis;facts:Pick<AgentFacts,'get'>};
+export type ToolAdapter={descriptor:Descriptor;parse:(call:ToolCall,ctx:Context)=>unknown;execute:(args:unknown,ctx:Context,call:ToolCall)=>Promise<AdapterOutput>};
+/** The production caller must supply a real fresh scope/capability check, not
+ * a model verdict. The registry does not own a parallel budget or session. */
+export type Guard={basis:AgentBasis;check:(tool:string,effect:ToolEffect)=>Promise<AgentBasis>};
+const invalid=(code:string):never=>{throw new TypeError(code);};
+export class AgentRegistry{
+ readonly #basis:AgentBasis;readonly #guard:Guard['check'];readonly #facts:AgentFacts;readonly #entries=new Map<string,ToolAdapter>();
+ constructor(guard:Guard,facts:AgentFacts,adapters:readonly ToolAdapter[]){
+  this.#basis=Object.freeze({...guard.basis});this.#guard=guard.check;this.#facts=facts;
+  for(const entry of adapters){
+   if(this.#entries.has(entry.descriptor.id)||!/^[a-z]+\.[a-z]+$/u.test(entry.descriptor.id)||entry.descriptor.version!=='1')invalid('AGENT_TOOL_REGISTRATION_INVALID');
+   this.#entries.set(entry.descriptor.id,{descriptor:structuredClone(entry.descriptor),parse:entry.parse,execute:entry.execute});
+  }
+ }
+ catalog(){return [...this.#entries.values()].map(({descriptor:{id,version,title,effect}})=>({id,version,title,effect}));}
+ admitted=(id:string,v:string)=>this.#entries.get(id)?.descriptor.version===v;
+ #entry(call:ToolCall){const e=this.#entries.get(call.tool);if(!e||e.descriptor.version!==call.toolVersion)throw new TypeError('AGENT_TOOL_UNAVAILABLE');return e;}
+ #context():Context{return {basis:this.#basis,facts:{get:(b,r)=>this.#facts.get(b,r)}};}
+ validate=(call:ToolCall)=>{this.#entry(call).parse(call,this.#context());};
+ async execute(call:ToolCall):Promise<ToolResult>{
+  // A single call cannot assert that its own prerequisites succeeded.
+  // The step scheduler resolves materialised dependencies before issuing it.
+  if(!Array.isArray(call.after)||call.after.length)invalid('AGENT_DEPENDENCY_NOT_READY');
+  const a=parseAgentAction({version:agentVersion,kind:'tools',calls:[call]},{
+   maxCalls:1,admitted:this.admitted,checkArgs:()=>{},fact:r=>this.#facts.get(this.#basis,r),source:()=>{},missingField:()=>false});
+  if(a.kind!=='tools')throw new Error('AGENT_TOOL_REQUIRED');const c=a.calls[0]!;const entry=this.#entry(c);
+  assertSameAgentBasis(this.#basis,await this.#guard(c.tool,entry.descriptor.effect));
+  const args=entry.parse(c,this.#context()),output=await entry.execute(args,this.#context(),c);
+  assertSameAgentBasis(this.#basis,await this.#guard(c.tool,entry.descriptor.effect));
+  const {status,warnings,descriptions}=output;
+  const before=output.facts.length;
+  const projection={status,factCount:before,warnings,...(descriptions?{descriptions}:{})};
+  assertClosedSchema(projection,entry.descriptor.outputSchema);
+  if((status==='ok'||status==='partial')===false&&before)invalid('AGENT_RESULT_CONFLICT');
+  const facts=this.#facts.addBatch(this.#basis,output.facts);
+  return {callId:c.id,toolId:c.tool,toolVersion:c.toolVersion,status,facts,warnings:[...warnings],...(descriptions?{descriptions:structuredClone(descriptions)}:{})};
+ }
+}
+const resultSummary={type:'object',additionalProperties:false,properties:{status:{type:'string',enum:['ok','partial','unavailable','denied','failed','needs_input']},factCount:{type:'integer',minimum:0,maximum:128},warnings:{type:'array',maxItems:16,items:{type:'string',minLength:1,maxLength:80,pattern:'^[A-Z_0-9]+$'}}},required:['status','factCount','warnings']};
+const descriptor=(id:string,title:string,inputSchema:unknown,description:string):Descriptor=>({id,version:'1',title,description,effect:'calculate',inputSchema,outputSchema:resultSummary});
+function boundValue(f:AgentFact,target:string){
+ // A type match alone cannot turn transaction turnover or a forecast into
+ // current cash. This first adapter consumes server-authorized assumptions or
+ // calculator facts only; real ledger bindings need flow/stock proof.
+ if(f.coverage!=='exact'&&f.coverage!=='conditional'||f.sourceKind==='ledger'||f.sourceKind==='public')invalid('AGENT_BINDING_BASIS_REQUIRED');
+ if(!f.bindFields?.includes(target))invalid('AGENT_BINDING_ROLE');
+ if(target==='months'||target.endsWith('Months')){
+  if(f.unit!=='months'||!/^\d{1,4}$/u.test(f.value))invalid('AGENT_BINDING_UNIT');return Number(f.value);
+ }
+ if(!target.endsWith('Rubles')&&!target.endsWith('Percent')||f.unit!==(target.endsWith('Rubles')?'money':'percent'))invalid('AGENT_BINDING_UNIT');
+ const n=BigInt(f.value),a=n<0n?-n:n;return (n<0n?'-':'')+String(a/100n)+'.'+String(a%100n).padStart(2,'0');
+}
+function boundCalculator(call:ToolCall,ctx:Context){
+ if(typeof call.args.kind!=='string')invalid('AGENT_CALCULATOR_UNKNOWN');
+ const cap=calculatorCapabilities.find(c=>c.kind===call.args.kind);if(!cap)throw new TypeError('AGENT_CALCULATOR_UNKNOWN');
+ const args={...call.args};for(const b of call.bindings){
+  if(!Object.hasOwn(cap.schema.properties,b.targetField)||Object.hasOwn(args,b.targetField))invalid('AGENT_BINDING_CONFLICT');
+  args[b.targetField]=boundValue(ctx.facts.get(ctx.basis,b.factRef),b.targetField);
+ }
+ return parseCalculatorInput(args);
+}
+/** Only enable after validating relevance/grounding of *literal* arguments
+ * against the user's plan. An invented rate cannot become a confirmed fact. */
+export function calculatorAdapter(checkGrounding:(args:ReturnType<typeof parseCalculatorInput>,call:ToolCall)=>'exact'|'conditional'):ToolAdapter{
+ return {descriptor:descriptor('calculator.run','Финансовый расчёт',{anyOf:calculatorCapabilities.map(c=>c.schema)},'Исполняет выбранный штатный калькулятор; возвращает ссылки на рассчитанные показатели.'),
+  parse:(c,x)=>{const a=boundCalculator(c,x);const coverage=checkGrounding(a,c);if(coverage!=='exact'&&coverage!=='conditional')throw new TypeError('AGENT_GROUNDING_REQUIRED');return {a,coverage};},
+  execute:async(raw,x,c)=>{
+   const {a,coverage}=raw as {a:ReturnType<typeof parseCalculatorInput>;coverage:'exact'|'conditional'};const result=calculateFinancial(a);
+   const reportFacts=sectionFacts({index:1,label:'Результат расчёта',calculation:result});
+   const deps=[...new Set(c.bindings.map(b=>x.facts.get(x.basis,b.factRef).ref))];
+   const effective=deps.some(d=>x.facts.get(x.basis,d).coverage==='conditional')?'conditional':coverage;
+   const facts=reportFacts.map(f=>{
+    // Match the exact metric identity. Equal numeric magnitudes are not a
+    // duration proof. Scenario metric positions are validated by the registry.
+    const idx=/^s1\.metric([1-9]\d*)$/u.exec(f.ref);
+    const months=f.unit==='count'&&(f.ref==='s1.months'||!!idx&&'metrics' in result&&
+     result.metrics[Number(idx[1])-1]?.metricId==='months'&&financialMetric(result,'months','count')===f.value);
+    const binding=f.ref==='s1.ending'&&result.kind==='deposit'?['initialRubles','principalRubles']:months?['months']:[];
+    const input:NewFact={label:f.label,value:f.value,unit:months?'months':f.unit,sourceKind:'calculation',coverage:effective,dependencies:deps,sourceRefs:[],bindFields:binding};
+    return input;
+   });
+   return {status:facts.length?'ok':'partial',facts,warnings:facts.length?[]:['AGENT_NO_PROJECTABLE_FACTS']};
+  }};
+}

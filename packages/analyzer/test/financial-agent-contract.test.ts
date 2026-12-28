@@ -1,0 +1,45 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {AgentFacts,type AgentBasis,type NewFact} from '../src/agent/facts.ts';
+import {parseAgentAction,agentVersion,type ToolCall} from '../src/agent/contracts.ts';
+import {AgentRegistry,calculatorAdapter} from '../src/agent/registry.ts';
+const b:AgentBasis={ownerId:'owner-a',chatId:'chat-a',chatEpoch:'3',generation:'1',requestId:'req-a',dataRevision:'0',globalRevision:2,accessRevision:'0'};
+const base:NewFact={label:'Начальный капитал',value:'12345',unit:'money',coverage:'exact',sourceKind:'user',bindFields:['principalRubles'],sourceRefs:[],dependencies:[]};
+const req=(args:Record<string,unknown>,i=1):ToolCall=>({id:'c'+i,tool:'calculator.run',toolVersion:'1',args,bindings:[],after:[]});
+const input={kind:'deposit',months:12,annualRatePercent:'0',capitalization:false};
+test('typed facts bind request, owner, chat, revision and certainty; batch rejection has no side effects',()=>{
+ const book=new AgentFacts(b,4),id=book.add(b,base);assert.equal(book.get(b,id).display,'123,45 ₽');
+ for(const k of Object.keys(b) as (keyof AgentBasis)[])assert.throws(()=>book.get({...b,[k]:k==='globalRevision'?1:'not-the-same'},id),/BASIS/);
+ book.get(b,id).dependencies.push('f1');assert.equal(book.get(b,id).dependencies.length,0);
+ assert.throws(()=>book.addBatch(b,[base,{...base,value:'01'}]),/INVALID/);assert.throws(()=>book.get(b,'f2'),/UNKNOWN/);
+ const conditional=book.add(b,{...base,sourceKind:'assumption',coverage:'conditional'});
+ assert.throws(()=>book.add(b,{...base,sourceKind:'calculation',dependencies:[conditional]}),/COVERAGE/);
+ assert.throws(()=>book.add(b,{...base,period:{from:'2026-02-29',through:'2026-03-01'}}),/PERIOD/);
+ assert.throws(()=>book.add(b,{...base,coverage:'unknown',value:'0'}),/INVALID/);
+ assert.throws(()=>book.add(b,{...base,sourceKind:'public',sourceRefs:['src1']}),/SOURCE/);
+});
+test('action discriminators, graph, refs, extra fields, unavailable tools and missing field contract',()=>{
+ const facts=new AgentFacts(b);facts.add(b,base);
+ const registry=new AgentRegistry({basis:b,check:async()=>b},facts,[calculatorAdapter(()=>'conditional')]);
+ const scope={maxCalls:4,admitted:registry.admitted,checkArgs:registry.validate,fact:(r:string)=>facts.get(b,r),source:()=>{throw Error('BAD_SOURCE');},missingField:(key:string)=>key==='term'};
+ const ok=req({...input,principalRubles:'123.45'});const wire=(...calls:ToolCall[])=>({version:agentVersion,kind:'tools',calls});
+ const next={...ok,id:'c2',after:['c1']};assert.equal(parseAgentAction(wire(next,ok),scope).kind,'tools');
+ for(const bad of [wire(ok,ok),wire({...ok,after:['c2']},next),wire({...ok,after:['c9']}),wire({...ok,tool:'proposal.commit'}),wire({...ok,toolVersion:'2'}),wire({...ok,args:{...ok.args,ownerId:'someone'}}),wire({...ok,bindings:[{targetField:'principalRubles',factRef:'f1'}]}),{...wire(ok),ownerId:'a'}])assert.throws(()=>parseAgentAction(bad,scope));
+ const cl={version:agentVersion,kind:'clarify',field:'term',question:'На какой срок?',options:[]};assert.equal(parseAgentAction(cl,scope).kind,'clarify');assert.throws(()=>parseAgentAction({...cl,field:'income'},scope),/NOT_MISSING/);
+ const fi={version:agentVersion,kind:'finish',blocks:[{kind:'conclusion',segments:[{factRef:'f1'}]}],sourceRefs:[],nextSteps:[],unresolved:[]};assert.equal(parseAgentAction(fi,scope).kind,'finish');
+ assert.throws(()=>parseAgentAction({...fi,nextSteps:['Доходность 20%']},scope),/NARRATIVE/);
+ assert.throws(()=>parseAgentAction({...fi,sourceRefs:['src1']},scope),/BAD_SOURCE/);assert.throws(()=>parseAgentAction({...fi,blocks:[{kind:'conclusion',segments:[{factRef:'f2'}]}]},scope),/REF_UNKNOWN/);
+});
+test('existing calculator executes typed bindings and publishes only after freshness recheck',async()=>{
+ const facts=new AgentFacts(b),principal=facts.add(b,base);let guards=0;
+ const t=req(input);t.bindings=[{targetField:'principalRubles',factRef:principal}];
+ const registry=new AgentRegistry({basis:b,check:async()=>{guards++;return b;}},facts,[calculatorAdapter((args)=>{assert.equal(args.kind,'deposit');return 'conditional';})]);
+ const out=await registry.execute(t);assert.equal(guards,2);assert.equal(out.status,'ok');assert.equal(out.facts.length,3);assert.equal(out.facts[0]!.display,'123,45 ₽');assert.equal(out.facts[0]!.coverage,'conditional');assert.deepEqual(out.facts[0]!.dependencies,[principal]);
+ const wrong=req({kind:'goal_term',targetRubles:'1200',initialRubles:'0',annualRatePercent:'0'});wrong.bindings=[{targetField:'monthlyAdditionRubles',factRef:principal}];
+ assert.throws(()=>registry.validate(wrong),/BINDING_ROLE/);
+ await assert.rejects(registry.execute({...t,after:['c8']}),/DEPENDENCY_NOT_READY/);
+ assert.equal(registry.catalog()[0]?.effect,'calculate');assert.throws(()=>registry.validate({...t,bindings:[{targetField:'months',factRef:principal}]}),/CONFLICT/);
+ const other=new AgentFacts(b);other.add(b,base);let n=0;
+ const stale=new AgentRegistry({basis:b,check:async()=>++n===1?b:{...b,chatEpoch:'4'}},other,[calculatorAdapter(()=>'exact')]);
+ await assert.rejects(stale.execute(t),/BASIS/);assert.throws(()=>other.get(b,'f2'),/UNKNOWN/);
+});

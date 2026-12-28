@@ -12,6 +12,7 @@
     "types": []
   },
   "files": [
+    "src/agent/registry.ts",
     "src/next/intent.ts",
     "src/next/tasks.ts",
     "src/next/workflow.ts",
