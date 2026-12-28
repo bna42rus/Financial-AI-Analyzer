@@ -84,4 +84,26 @@ class Tests(unittest.TestCase):
         account={'dataSet':'empty_workspace','email':'fixture@example.test'};stub=types.SimpleNamespace(pf=types.SimpleNamespace(dataset_account=lambda ds:account),env={'APP_ENV':'staging'},nextAllVerified=True,accounts={},owners={},owner=lambda a:'synthetic')
         self.assertEqual(ns['resolve'](stub,'empty_workspace'),'synthetic');stub.nextAllVerified=False
         with self.assertRaisesRegex(ValueError,'NEXT_PROFILE'):ns['resolve'](stub,'empty_workspace')
+    def test_sidecar_uses_only_effective_service_ids_and_the_active_code_group(self):
+        import ast,types
+        code=(Path(__file__).parent/'staging_owner.py').read_text();f=next(n for n in ast.parse(code).body if isinstance(n,ast.FunctionDef) and n.name=='sidecar_argv')
+        import re,grp,pwd
+        ns={'need':c.need,'re':re,'grp':grp,'pwd':pwd};exec(compile(ast.Module(body=[f],type_ignores=[]),'<sidecar-argv>','exec'),ns)
+        users=lambda name:types.SimpleNamespace(pw_uid=922,pw_gid=923)
+        def groups(name):return types.SimpleNamespace(gr_gid={'cashneuro-staging-code':812,'test-finance':923}[name],gr_name=name)
+        bygid=lambda gid:groups('test-finance')
+        p={'User':'finance-test','Group':'','SupplementaryGroups':'cashneuro-staging-code unused-group'}
+        active={'Uid':'922 922 922 922','Gid':'923 923 923 923','Groups':'812 923 999'}
+        def cmd(props=p,fields=active):return ns['sidecar_argv'](props,fields,users,groups,bygid)
+        self.assertEqual(cmd()[:9],['/usr/sbin/runuser','-u','finance-test','-g','test-finance','-G','cashneuro-staging-code','--','/usr/bin/env'])
+        self.assertNotIn('unused-group',cmd());self.assertNotIn('999',cmd());self.assertIn('-i',cmd())
+        for props,fields in [({**p,'SupplementaryGroups':''},active),(p,{**active,'Groups':'999'}),(p,{**active,'Uid':'0 0 0 0'}),(p,{**active,'Gid':'1 1 1 1'})]:
+            with self.assertRaises(ValueError):cmd(props,fields)
+    def test_transient_operator_is_exactly_pinned_and_nonpaying(self):
+        import hashlib
+        root=Path(__file__).parent;script=(root/'installed-sidecar.sh').read_text();owner=(root/'staging_owner.py').read_text()
+        self.assertIn(hashlib.sha256(owner.encode()).hexdigest(),script)
+        self.assertIn("a.mode in ('preflight','prepare-fixtures') and not a.reviewed_free_public_search",owner)
+        self.assertIn('test "$(git -C "$repo" rev-parse "$tool^")" = "$target"',script)
+        for word in ('usermod ','systemctl restart','daemon-reload','offline start','chmod ','chown '):self.assertNotIn(word,script)
 if __name__=='__main__':unittest.main()

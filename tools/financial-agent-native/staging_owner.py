@@ -1,18 +1,31 @@
 """Local root operator for an exact, public, synthetic STAGING campaign only.
 No SSH, external model client, production path, secret echo or automatic retry.
 The actual model transport stays behind the application's native transaction."""
-import argparse, datetime as dt, fcntl, hashlib, importlib.util, json, os, pwd, re, stat, subprocess, sys, tempfile, time
+import argparse, datetime as dt, fcntl, grp, hashlib, importlib.util, json, os, pwd, re, stat, subprocess, sys, tempfile, time
 from pathlib import Path
 from urllib.parse import urlsplit
-# Verify the sibling before importing it under root, even before CLI parsing.
+# Root entry points: ordinary installed release, or one explicitly pinned
+# transient operator for the already installed release. The transient bundle
+# may only inspect or renew existing unchanged synthetic certificates.
 sys.dont_write_bytecode=True
+HOTFIX_TARGET='d3f123da38158294dc643ccf594a8d13f0f6b418'
+q=Path(__file__).absolute()
+hotfix=bool(re.fullmatch(r'/run/cashneuro-native-sidecar\.[a-zA-Z0-9]{8}/staging_owner\.py',str(q)))
+base=Path('/srv/cashneuro/staging/backend-releases')/HOTFIX_TARGET
+siblings=base/'tools/financial-agent-native' if hotfix else q.parent
 if os.geteuid()==0:
-    q=Path(__file__).resolve()
-    if not re.fullmatch(r'/srv/cashneuro/staging/backend-releases/[0-9a-f]{40}/tools/financial-agent-native/staging_owner\.py',str(q)):raise SystemExit('AGENT_TRUSTED_OPERATOR_REQUIRED')
-    for f in [*q.parents,q,q.with_name('campaign.py')]:
-        info=f.lstat()
-        if info.st_uid or info.st_mode&0o022 or not(stat.S_ISDIR(info.st_mode) if f in q.parents else stat.S_ISREG(info.st_mode) and info.st_nlink==1):raise SystemExit('AGENT_UNTRUSTED_OPERATOR_PATH')
-sys.path.insert(0,str(Path(__file__).resolve().parent))
+    if q!=q.resolve() or not (re.fullmatch(r'/srv/cashneuro/staging/backend-releases/[0-9a-f]{40}/tools/financial-agent-native/staging_owner\.py',str(q)) or hotfix):raise SystemExit('AGENT_TRUSTED_OPERATOR_REQUIRED')
+    files=[q,siblings/'campaign.py']
+    pins={'tools/financial-agent-native/staging_owner.py':'7a3fa2a661001c04c7dc2f726707c997cd06f184f2500743bad7b4e65a679203','tools/financial-agent-native/campaign.py':'8b448a3da5a49abbbb45e9b6dab054c47d2f198f92282af4e96d95b2f197fb95','tools/financial-agent-native/suites.json':'5c61b470cdce4f265d860953cda768397e40637720c586fe97c32cbcf131976e','apps/api/src/analyzer-native-agent-cli.ts':'f1265d2e289ff1f7ac8a980bead7f96d9a7148fa9dc8ec3cda9d9b17b1d3136d','package.json':'a5e64b13a4776784c5abada27819433da03c4bad4f81761d4732f204664ba1e3','apps/api/package.json':'3b7dbf9599e16a74b87e0152dc4c65bd6f45596d7f8a4912557c635c22327941'}
+    if hotfix:
+        if q.parent.lstat().st_mode&0o077:raise SystemExit('AGENT_PRIVATE_HOTFIX_DIRECTORY_REQUIRED')
+        files.extend(base/name for name in pins)
+    for file in files:
+        for f in [*file.parents,file]:
+            info=f.lstat()
+            if info.st_uid or info.st_mode&0o022 or not(stat.S_ISDIR(info.st_mode) if f!=file else stat.S_ISREG(info.st_mode) and info.st_nlink==1):raise SystemExit('AGENT_UNTRUSTED_OPERATOR_PATH')
+    if hotfix and any((base/name).stat().st_size>1000000 or hashlib.sha256((base/name).read_bytes()).hexdigest()!=v for name,v in pins.items()):raise SystemExit('AGENT_INSTALLED_RELEASE_CONTENT_CHANGED')
+sys.path.insert(0,str(siblings))
 import campaign as core
 OPS=Path('/usr/local/lib/cashneuro-staging-operations-v1'); RELEASES=Path('/srv/cashneuro/staging/backend-releases')
 PERMITS=Path('/etc/cashneuro-analyzer-acceptance'); STATE=Path('/var/lib/cashneuro-agent-native'); ALLOWED=['empty_workspace','standard_ledger','goal_history','credit_ledger']
@@ -50,10 +63,21 @@ def stamp(d):return d.isoformat(timespec='milliseconds').replace('+00:00','Z')
 def sha(b):return hashlib.sha256(b).hexdigest()
 def getcode(s):
     v=str(s);return v if re.fullmatch('[A-Z][A-Z_0-9]{2,89}',v) else 'AGENT_OPERATOR_FAILURE'
+def sidecar_argv(props,fields,users=pwd.getpwnam,groups=grp.getgrnam,bygid=grp.getgrgid):
+    name=props.get('User','');need(re.fullmatch(r'[a-z_][a-z0-9_-]{1,39}',name),'AGENT_FINANCE_SERVICE_USER_REQUIRED')
+    u=users(name);g=groups(props['Group']) if props.get('Group') else bygid(u.pw_gid)
+    code='cashneuro-staging-code';cg=groups(code).gr_gid
+    need(u.pw_uid>0 and g.gr_gid>0 and cg>0 and re.fullmatch(r'[a-z_][a-z0-9_-]{0,63}',g.gr_name),'AGENT_FINANCE_SERVICE_IDENTITY_INVALID')
+    need(list(map(int,fields.get('Uid','').split()))==[u.pw_uid]*4 and list(map(int,fields.get('Gid','').split()))==[g.gr_gid]*4,'AGENT_FINANCE_SERVICE_IDENTITY_CHANGED')
+    need(code in props.get('SupplementaryGroups','').split() and cg in set(map(int,fields.get('Groups','').split()))|{g.gr_gid},'AGENT_SERVICE_CODE_GROUP_NOT_ACTIVE')
+    # No inherited PAM environment, unrelated supplementary groups or
+    # credentials. The active service's primary group plus its declared code
+    # group are sufficient for Node's absolute ancestor/package lookups.
+    return ['/usr/sbin/runuser','-u',name,'-g',g.gr_name,'-G',code,'--','/usr/bin/env','-i','PATH=/usr/bin:/bin','LANG=C.UTF-8','/usr/bin/node','--import','tsx','src/analyzer-native-agent-cli.ts']
 class Native:
     def __init__(self,a):
         self.a=a;self.home=RELEASES/a.sha;need(os.geteuid()==0,'AGENT_STAGING_OPERATOR_REQUIRED')
-        need(Path(__file__).resolve()==self.home/'tools/financial-agent-native/staging_owner.py','AGENT_ACTIVE_OPERATOR_PATH_REQUIRED')
+        need(q==self.home/'tools/financial-agent-native/staging_owner.py' or hotfix and a.sha==HOTFIX_TARGET and a.mode in ('preflight','prepare-fixtures'),'AGENT_ACTIVE_OPERATOR_PATH_REQUIRED')
         safe(Path(__file__).resolve());safe(self.home/'tools/financial-agent-native/campaign.py');safe(self.home/'apps/api/src/analyzer-native-agent-cli.ts')
         self.pf=load(OPS/'scripts/staging-ssh-preflight.py');self.ctl=load(OPS/'scripts/staging-operations/ssh.py')
         self.diag=load(OPS/'scripts/diagnose-analyzer-account-staging.py');self.bridge=load(OPS/'scripts/staging-operations/paid.py')
@@ -81,17 +105,24 @@ class Native:
             need(set(w)=={'version','fee','config','expiresAt'} and w['version']=='cashneuro-native-free-web/1' and w['fee']=='operator_verified_zero_external_charge' and now<dt.datetime.fromisoformat(w['expiresAt'])<=now+dt.timedelta(days=31),'AGENT_REVIEWED_FREE_WEB_REQUIRED')
             self.webDigest=sha(raw)
         self.source=settings['sourceSha256'];self.cost=settings['cost'];self.price=self.cost['price'];self.monthly=settings['monthly']
-        user=subprocess.check_output(['/usr/bin/systemctl','show','--no-pager','--value','-p','User','cashneuro-staging-api@finance.service'],env=ENV,timeout=10).decode().strip()
-        need(re.fullmatch(r'[a-z_][a-z0-9_-]{1,39}',user) and pwd.getpwnam(user).pw_uid>0,'AGENT_FINANCE_SERVICE_USER_REQUIRED');self.service_user=user
-        self.meta=self.node('manifest',{'runtime':True});need((a.mode=='status' or self.meta['sourceSha256']==self.source) and self.meta['manifestSha256']==sha(read(self.home/'tools/financial-agent-native/suites.json')),'AGENT_RUNTIME_SOURCE_CHANGED')
+        lines=subprocess.check_output(['/usr/bin/systemctl','show','--no-pager','-p','User','-p','Group','-p','SupplementaryGroups','-p','MainPID','-p','ActiveState','cashneuro-staging-api@finance.service'],env=ENV,timeout=10).decode().splitlines()
+        props=dict(line.split('=',1) for line in lines if '=' in line);pid=props.get('MainPID','')
+        need(props.get('ActiveState')=='active' and re.fullmatch('[1-9][0-9]{0,8}',pid),'AGENT_FINANCE_SERVICE_USER_REQUIRED')
+        # Read only numeric process identity, never /proc/.../environ.
+        fields={line.partition(':')[0]:line.partition(':')[2].strip() for line in Path('/proc',pid,'status').read_text().splitlines() if line.startswith(('Uid:','Gid:','Groups:'))}
+        self.sidecar=sidecar_argv(props,fields)
+        self.meta=self.node('manifest',{'runtime':True});need((not hotfix or self.meta['sourceSha256']=='d5605dbf7cb3a902165806947d932081731286e5e115508df644b5a268ad2028') and (a.mode=='status' or self.meta['sourceSha256']==self.source) and self.meta['manifestSha256']==sha(read(self.home/'tools/financial-agent-native/suites.json')),'AGENT_RUNTIME_SOURCE_CHANGED')
         if self.webDigest:need(self.node('web-policy',{})=={'digest':self.webDigest,'networkRequests':0},'AGENT_REVIEWED_FREE_WEB_REQUIRED')
         self.unit=self.meta['bound'];self.checks={}
     def active(self):need(self.pf.active_sha()==self.a.sha,'AGENT_CURRENT_STAGING_SHA_REQUIRED')
     def node(self,mode,obj):
-        obj={**obj,'package':self.a.package};cmd=['/usr/sbin/runuser','-u',self.service_user,'--','/usr/bin/node','--import','tsx','src/analyzer-native-agent-cli.ts',mode]
+        obj={**obj,'package':self.a.package};cmd=[*self.sidecar,mode]
         r=subprocess.run(cmd,cwd=self.home/'apps/api',env=ENV,input=json.dumps(obj).encode(),capture_output=True,timeout=125)
         if r.returncode:
-            lines=r.stderr.decode(errors='replace').splitlines();raise ValueError(getcode(lines[-1]) if lines else 'AGENT_OPERATOR_HELPER_FAILED')
+            lines=r.stderr.decode(errors='replace').splitlines()
+            if any('ERR_INVALID_PACKAGE_CONFIG' in line for line in lines):raise ValueError('AGENT_SIDECAR_PACKAGE_CONFIG_INVALID_OR_UNREADABLE')
+            if any('ERR_MODULE_NOT_FOUND' in line for line in lines):raise ValueError('AGENT_SIDECAR_MODULE_NOT_AVAILABLE')
+            raise ValueError(next((line for line in reversed(lines) if re.fullmatch(r'[A-Z][A-Z_0-9]{2,89}',line)),'AGENT_OPERATOR_HELPER_FAILED'))
         need(len(r.stdout)<2000000,'AGENT_REPORT_SIZE_LIMIT');return json.loads(r.stdout)
     def owner(self,account):
         e=account['email'].lower().encode().hex();q="BEGIN READ ONLY; SET LOCAL statement_timeout='5s'; SELECT user_id FROM commerce.account_directory WHERE status='active' AND lower(email)=convert_from(decode('"+e+"','hex'),'UTF8'); ROLLBACK;"
@@ -200,6 +231,7 @@ class Native:
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('mode',choices=['preflight','prepare-fixtures','run','status','cancel']);parser.add_argument('sha');parser.add_argument('--package',choices=['smoke-v1','advice-v1'],default='smoke-v1');parser.add_argument('--trial',default='first');parser.add_argument('--max-rub',required=True);parser.add_argument('--slots',type=int,default=3);parser.add_argument('--dataset',choices=['all',*ALLOWED],default='all');parser.add_argument('--confirm');parser.add_argument('--renew-existing-test-seals',action='store_true');parser.add_argument('--reviewed-free-public-search',action='store_true')
     a=parser.parse_args();need(re.fullmatch('[a-f0-9]{40}',a.sha) and re.fullmatch('[a-z][a-z0-9-]{0,40}',a.trial) and 1<=a.slots<=8,'AGENT_ARGUMENT_INVALID');core.atoms(a.max_rub)
+    if hotfix:need(a.sha==HOTFIX_TARGET and a.mode in ('preflight','prepare-fixtures') and not a.reviewed_free_public_search,'AGENT_HOTFIX_READ_OR_FIXTURES_ONLY')
     if a.mode in ('run','cancel','prepare-fixtures'):need(a.confirm==a.package,'AGENT_EXPLICIT_COMMAND_CONFIRM_REQUIRED')
     if a.mode=='cancel':
         need(os.geteuid()==0 and Path(__file__).resolve()==RELEASES/a.sha/'tools/financial-agent-native/staging_owner.py','AGENT_TRUSTED_OPERATOR_REQUIRED')
