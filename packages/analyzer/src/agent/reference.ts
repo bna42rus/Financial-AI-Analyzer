@@ -1,3 +1,4 @@
+import {calculatorRublesMinor} from '../calculators.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
 import {financialSourceSchema,marketReferenceSchema,parseFinancialSourceRequest,sourceEvidenceChronology,uniqueSourceFact,type VerifiedSource,type FinancialSourceRequest,type FinancialSourcesResult} from '../financial-sources.ts';
 import {canonicalFinancial} from '../next/financial-equality.ts';
@@ -40,7 +41,9 @@ export function referenceAdapter(basis:AgentBasis,sources:SourceBook,read:(reque
      // Keep the published qualifier in the text: e.g. “до 12%” is not a
      // confirmed individual rate and must not become an arithmetic operand.
      const money=f.unit==='money'&&typeof f.minor==='string'&&/^-?(0|[1-9]\d{0,31})$/.test(f.minor);
-     facts.push({label:f.label,value:money?f.minor!:f.value,unit:money?'money':'text',coverage:'exact',sourceKind:'public',dependencies:[],sourceRefs:[source]});
+     const rate=f.unit==='percent'&&request.kind==='market_reference'&&request.product==='deposit'&&/(?:ставк|годов)/iu.test(f.label)
+      ?/^(\d{1,2}(?:[.,]\d{1,2})?)\s*%(?: годовых)?$/iu.exec(f.value.trim()):null;
+     facts.push({label:f.label,value:rate?calculatorRublesMinor(rate[1]!):money?f.minor!:f.value,unit:rate?'percent':money?'money':'text',coverage:rate?'conditional':'exact',sourceKind:'public',dependencies:[],sourceRefs:[source],...(rate?{bindFields:['annualRatePercent']}:{})});
     }
    }
    return {status:facts.length?'ok':'unavailable',facts,warnings:facts.length?[]:['AGENT_SOURCE_UNAVAILABLE']};

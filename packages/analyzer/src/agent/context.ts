@@ -1,0 +1,59 @@
+import {goalEvidence,foreignGoalUnit} from '../next/goal-context.ts';
+import {foldSource} from '../next/source-literals.ts';
+import {periodFacts} from '../next/period.ts';
+import {parseMoneyLiteral} from '../money-literals.ts';
+import {calculatorRublesMinor} from '../calculators.ts';
+import {readCapability,type Query} from '../registry.ts';
+import {canonicalQuery} from '../next/financial-equality.ts';
+import type {Environment} from '../next/tasks.ts';
+import type {NewFact} from './facts.ts';
+import type {AgentMemo} from './answer.ts';
+export type Known={field:string;value:string;unit:string;quote:string};
+const labels:Record<string,string>={targetRubles:'Цель накопления',initialRubles:'Уже накоплено',priceRubles:'Цена покупки',monthlyIncomeRubles:'Доход в месяц',monthlyLivingRubles:'Расходы на жизнь в месяц',months:'Срок в месяцах',annualRatePercent:'Заданная условная ставка',incomeBasis:'Основание дохода',risk_preference:'Отношение к риску',liquidity:'Потребность в свободном доступе',profession:'Профессия'};
+const yearWindow=(d:string)=>{const end=new Date(d.slice(0,7)+'-01T00:00:00.000Z'),start=new Date(end);start.setUTCFullYear(start.getUTCFullYear()-1);end.setUTCDate(0);return {from:start.toISOString().slice(0,10),through:end.toISOString().slice(0,10)};};
+export const consultationIntent=(q:string)=>/(?:как (?:мне |нам |лучше )?(?:накопить|собрать|сэкономить|сократить|достичь|поступить|распорядиться)|помоги(?:те)? (?:накопить|выбрать|решить|спланировать)|посоветуй|посоветуйте|что (?:выгоднее|предпочесть|лучше делать)|предложи(?:те)? (?:стратеги|план|вариант)|какие (?:есть )?(?:варианты|стратегии)|как бы (?:ты|вы) поступил|дай совет)/iu.test(q);
+export function prepareAgentContext(env:Environment,memo?:AgentMemo,lockedQuery?:Query){
+ const q=env.question;const continuation=!!memo&&memo.dataRevision===env.dataRevision&&memo.accessRevision===env.accessRevision&&memo.globalRevision===env.global.revision&&
+  (memo.status==='clarify'&&!/^(?:новый запрос|отмена|забудь|покажи расходы за)/iu.test(q)||/^(?:а (?:если|теперь|почему)|а что если|если|тогда|сравни (?:их|эти)|продолжи|да(?:[,!. ]|$)|подробнее|тот же|вместо)/iu.test(q));
+ const known=new Map<string,Known>();if(continuation)for(const k of memo!.known)known.set(k.field,k);
+ const byRole=new Map<string,Known[]>();if(!foreignGoalUnit(q))for(const e of goalEvidence(q)){
+  if(typeof e.value!=='string'&&typeof e.value!=='number'||!Object.hasOwn(labels,e.field))continue;
+  const before=foldSource(q).slice(0,e.start).split(/[;.!?,]/u).at(-1)??'';
+  if(/(?:^| )(?:не|вместо|кроме|если|допустим|предположим|или)(?: |$)/u.test(before))continue;
+  const unit=e.field==='incomeBasis'?'text':e.field==='months'?'months':e.field==='annualRatePercent'?'percent':'money';
+  const value=unit==='text'?(e.value==='gross'?'До налогов':'На руки'):unit==='months'?String(e.value):calculatorRublesMinor(String(e.value));
+  byRole.set(e.field,[...(byRole.get(e.field)??[]),{field:e.field,value,unit,quote:e.quote}]);
+ }
+ // The original missing field is bound to this chat and data revision.
+ // A bare number is not silently assigned when no such question was asked.
+ if(continuation&&memo?.status==='clarify'&&memo.field&&!foreignGoalUnit(q)){
+  const reply=foldSource(q).replace(/[.!?]+$/u,'');
+  const moneyRole:Record<string,string>={net_income:'monthlyIncomeRubles',living_expenses:'monthlyLivingRubles',initial_savings:'initialRubles',goal_amount:'targetRubles'};
+  if(memo.field==='horizon'){
+   const t=/^(?:на |за )?(\d{1,3}) (месяц(?:а|ев)?|мес|года?|лет)$/u.exec(reply);
+   if(t){const n=Number(t[1])*(t[2]!.startsWith('мес')?1:12);if(n>0&&n<=600)known.set('months',{field:'months',value:String(n),unit:'months',quote:q});}
+  }else if(Object.hasOwn(moneyRole,memo.field)&&reply.length<70){
+   try{const role=moneyRole[memo.field]!;const value=parseMoneyLiteral(reply);if(BigInt(value)>=0n){
+    known.set(role,{field:role,value,unit:'money',quote:q});if(memo.field==='net_income')known.set('incomeBasis',{field:'incomeBasis',value:'На руки',unit:'text',quote:q});
+   }}catch{/* Original question stays in context. */}
+  }else if(['risk_preference','profession','liquidity'].includes(memo.field)&&q.length<=100&&!/[<>@]|https?:/iu.test(q))known.set(memo.field,{field:memo.field,value:q,quote:q,unit:'text'});
+ }
+ const conflicts:string[]=[];for(const [role,rows] of byRole){if(rows.length!==1){known.delete(role);conflicts.push(role);}else known.set(role,rows[0]!);}
+ const queryList:{label:string;query:Query}[]=[],add=(label:string,query:Query)=>{const normalized=readCapability.parse(query);if(!queryList.some(x=>canonicalQuery(x.query)===canonicalQuery(normalized)))queryList.push({label,query:normalized});};
+ if(lockedQuery)add('По явно установленным условиям запроса',lockedQuery);
+ const global=env.global.filter,periods=(()=>{try{return (()=>{const current=periodFacts(q,env.date,global);return current.length||!continuation||!memo?current:periodFacts(memo.question,env.date,global);})().filter(p=>p.period.from&&p.period.through).slice(0,4);}catch{return [];}})();
+ // These are offered *labelled* evidence windows, not a guessed answer to an
+ // unresolved date. Respect active account/category scope on every query.
+ const windows=periods.length?periods.map(p=>({label:p.source,from:p.period.from!,through:p.period.through!})):
+  global.from||global.through?[{label:'активный период',from:global.from,through:global.through}]:[{label:'последние двенадцать завершённых месяцев',...yearWindow(env.date)}];
+ for(const w of windows)for(const [metric,label] of [['income','Доходы'],['expenses','Расходы']] as const){
+  const filter={...global,...(w.from?{from:w.from}:{}),...(w.through?{through:w.through}:{})};
+  add(label+' · '+w.label,{name:'query_finances',metric,grouping:'none',comparison:'none',filter});
+  add(label+' по месяцам · '+w.label,{name:'query_finances',metric,grouping:'time',comparison:'none',filter});
+ }
+ return {known:[...known.values()],conflicts,periodKnown:periods.length>0||!!(global.from&&global.through),issuedQueries:queryList,previous:continuation?{question:memo!.question,answer:memo!.answer,field:memo!.field??null}:null};
+}
+export function knownInput(k:Known):NewFact{
+ if(!Object.hasOwn(labels,k.field)||!['money','months','percent','text'].includes(k.unit))throw new TypeError('AGENT_LOCKED_FACT_INVALID');
+ return {label:labels[k.field]!,unit:k.unit as NewFact['unit'],value:k.value,sourceKind:'user',coverage:'exact',dependencies:[],sourceRefs:[],bindFields:k.unit==='text'?[]:[k.field]};
+}

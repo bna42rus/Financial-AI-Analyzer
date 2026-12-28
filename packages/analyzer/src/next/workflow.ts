@@ -102,6 +102,13 @@ export class PrototypeSession {
  snapshot():State{return clone(this.state);}
  /** Commit only after the actual guarded financial read. The prior ordinary
   * task stays in history but is no longer the implicit continuation target. */
+ clearAgentTurn(){if(this.state.agentLast){delete this.state.agentLast;this.state.revision++;}}
+ rememberAgentTurn(env:Environment,memo:NonNullable<State['agentLast']>){
+  if(!sameScope(this.state.scope,env.scope)||this.state.running||memo.version!=='cashneuro-agent/1'||memo.requestId!==env.requestId||
+   memo.dataRevision!==env.dataRevision||memo.accessRevision!==env.accessRevision||memo.globalRevision!==env.global.revision||
+   memo.answer.length>12000||memo.known.length>24)fail('TASK_CONTEXT_INCOMPATIBLE');
+  this.state.agentLast=clone(memo);this.state.revision++;
+ }
  rememberSemanticGap(gap:NonNullable<State['semanticGap']>){if(this.state.pending||this.state.running)fail('TASK_CONTEXT_INCOMPATIBLE');this.state.semanticGap=clone(gap);this.state.revision++;}
  clearSemanticGap(){if(this.state.semanticGap){delete this.state.semanticGap;this.state.revision++;}}
  rememberLedgerEntityChoice(choice:NonNullable<State['ledgerEntityChoice']>){

@@ -36,6 +36,7 @@ import {privateOfflineModelDisposition,createPrivateOfflineTrace} from '../../..
 let pg: Awaited<ReturnType<typeof postgresFixture>>, server: Awaited<ReturnType<typeof createServer>>, config: Config;
 let cookie: string, generation: string, account: string, operationIds: string[], calls = 0, outputs: unknown[], outgoing: any[], behavior = 'normal';
 let wireBytes:number[]=[];
+let agentResponder:((input:any)=>unknown)|undefined;
 let activePlan:any;let reviewAccepted=true;let reviewEvidence:string[]|undefined;let conceptAnswer:string|undefined;
 let onDispatch: (() => Promise<void>) | undefined;
 const password = 'Synthetic Assistant password 123!';
@@ -54,7 +55,8 @@ const fetcher: typeof fetch = async (_url, options) => {
   if (behavior === 'timeout') throw Error('synthetic-timeout');
   if (behavior === 'unavailable') return new Response(null,{status:503});
   let value: any;
-  if(input.version===nextReviewVersion){value={version:nextReviewVersion,decision:reviewAccepted?'accept':'reject',conditions:(reviewEvidence??[input.question]).map(quote=>({quote,covered:reviewAccepted})),...(input.mode==='cashneuro-open-concept/1'?{explanation:conceptAnswer??''}:{})};}
+  if(input.protocol==='cashneuro-agent/1'&&agentResponder){value=agentResponder(input);}
+  else if(input.version===nextReviewVersion){value={version:nextReviewVersion,decision:reviewAccepted?'accept':'reject',conditions:(reviewEvidence??[input.question]).map(quote=>({quote,covered:reviewAccepted})),...(input.mode==='cashneuro-open-concept/1'?{explanation:conceptAnswer??''}:{})};}
   else if (input.candidate) {
     const next: any = outputs[0];
     if (next?.plan) value = outputs.shift();
@@ -80,7 +82,7 @@ async function within<T>(action: (db: PoolClient) => Promise<T>, user = 'first')
 }
 const request = (path: string, payload: unknown = {}, target = server) => target.fastify.inject({ method: 'POST', url: path, payload: payload as Record<string, unknown>, headers: { origin: config.origin, cookie, 'content-type': 'application/json' } });
 beforeEach(async () => {
-  reviewAccepted=true;reviewEvidence=undefined;conceptAnswer=undefined;calls = 0; outputs = []; outgoing = []; wireBytes=[]; behavior = 'normal'; onDispatch = undefined; activePlan = undefined;
+  agentResponder=undefined;reviewAccepted=true;reviewEvidence=undefined;conceptAnswer=undefined;calls = 0; outputs = []; outgoing = []; wireBytes=[]; behavior = 'normal'; onDispatch = undefined; activePlan = undefined;
   await pg.owner.query('TRUNCATE identity.auth_user,identity.rate_limit,finance.workspace,commerce.access_cycle,commerce.ai_project_budget CASCADE');
   for (const user of ['first', 'second']) {
     await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic user',$2,true,now(),now())", [user, user + '@example.test']);
@@ -6484,4 +6486,41 @@ test('C: source erasure retires only its interrupted agent chat; commercial rece
  assert.equal((await pg.owner.query('SELECT 1 FROM finance.analyzer_chat WHERE id=$1',[b.chatId])).rowCount,0);
  assert.equal((await pg.owner.query('SELECT 1 FROM finance.analyzer_chat WHERE id=$1',[unrelated.chatId])).rowCount,1);
  assert.equal((await pg.owner.query('SELECT state FROM commerce.ai_cost_reservation WHERE request_id=$1',[b.id])).rows[0].state,'settled');
+});
+
+test('D: stock HTTP agent uses owned expenses then cites the verified figure; a plain calculation stays local',async()=>{
+ const {parseAgentLimits}=await import('../../../packages/analyzer/src/agent/limits.ts');
+ const policy=parseAgentLimits({version:'cashneuro-agent/1',maxModelCalls:3,maxToolActions:6,maxConcurrentTools:2,maxExternalRequests:1,turnDeadlineMs:110000,maxContextBytes:98304,maxReceiptBytes:2097152});
+ const app=await createServer({...config,financialAgent:policy,financialAgentEmails:['first@example.test']});
+ try{
+  const simple={...await body(),text:'Вклад 1300 рублей под 12% годовых на 2 месяца без капитализации'};
+  const local=await run(simple,app);assert.equal(local.json().answer.calculation.endingMinor,'132600',local.body);assert.equal(calls,0);
+  const x={...await body(),text:'Как мне сократить расходы за сентябрь 2026 года?'};
+  agentResponder=(p)=>{
+   if(p.step===0){const r=p.ledgerScopes.find((r:any)=>r.label.startsWith('Расходы ·'));assert.ok(r);return {version:'cashneuro-agent/1',kind:'tools',calls:[{id:'c1',tool:'ledger.query',toolVersion:'1',args:{scopeRef:r.id},bindings:[],after:[]}]};}
+   const total=p.confirmed.find((f:any)=>f.value==='24690');assert.ok(total);return {version:'cashneuro-agent/1',kind:'finish',blocks:[{kind:'conclusion',segments:[{text:'По сохранённым расходам: '},{factRef:total.ref}]},{kind:'recommendation',segments:[{text:'Сначала проверьте самые крупные категории, а не сокращайте обязательные платежи.'}]}],sourceRefs:[],nextSteps:['Посмотреть, какие категории составляют эту сумму?'],unresolved:[]};
+  };
+  const out=await run(x,app);assert.equal(out.statusCode,200,out.body);const v=out.json();
+  assert.equal(v.answer.advice?.version,'cashneuro-agent/1',out.body);assert.equal(v.result.status,'partial');assert.match(v.answer.text,/246,90 ₽/);
+  assert.equal(calls,2);const checkpoint=await saved(x);assert.equal(checkpoint.agentLast?.requestId,x.id);
+  const event=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[x.id])).rows[0].receipt;
+  assert.equal(event.calls.length,2);assert.equal(event.toolSteps.length,1);assert.equal(event.toolSteps[0].state,'done');
+  const clone=await run(x,app);assert.equal(clone.json().answer.text,v.answer.text);assert.equal(calls,2);
+ }finally{await app.close();}
+});
+
+test('D: finance agent clarifies only the missing horizon and continues in the same authenticated chat',async()=>{
+ const {parseAgentLimits}=await import('../../../packages/analyzer/src/agent/limits.ts');
+ const policy=parseAgentLimits({version:'cashneuro-agent/1',maxModelCalls:3,maxToolActions:6,maxConcurrentTools:2,maxExternalRequests:1,turnDeadlineMs:110000,maxContextBytes:98304,maxReceiptBytes:2097152});
+ const app=await createServer({...config,financialAgent:policy,financialAgentEmails:['first@example.test']});
+ try{
+  const b={...await body(),text:'Помоги выбрать стратегию накопления, цель 6000000 рублей.'};
+  agentResponder=p=>{assert.ok(!p.missing.includes('period'));return {version:'cashneuro-agent/1',kind:'clarify',field:'horizon',question:'За какой срок вы хотите накопить?',options:[]};};
+  const first=await run(b,app);assert.equal(first.json().answer.advice?.status,'clarify',first.body);assert.equal(calls,1);
+  agentResponder=p=>{
+   assert.equal(p.previous.question,b.text);const months=p.confirmed.find((x:any)=>x.unit==='months'&&x.value==='24');assert.ok(months);
+   return {version:'cashneuro-agent/1',kind:'finish',blocks:[{kind:'conclusion',segments:[{text:'Вы указали срок '},{factRef:months.ref}]},{kind:'recommendation',segments:[{text:'Сравните этот срок с регулярностью пополнений, прежде чем выбирать между вкладом и инвестициями.'}]}],sourceRefs:[],nextSteps:[],unresolved:[]};};
+  const x={...b,id:randomUUID(),text:'На 2 года'};const second=await run(x,app);assert.equal(second.json().answer.advice?.status,'complete',second.body);assert.match(second.json().answer.text,/24 мес/);assert.equal(calls,2);
+  assert.equal((await saved(x)).agentLast?.requestId,x.id);
+ }finally{await app.close();}
 });

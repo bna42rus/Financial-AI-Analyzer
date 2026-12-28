@@ -94,13 +94,14 @@ import type {PreparedProtectedLedgerView} from './analyzer-recognition-protected
 
 export {nextStoreVersion,recognitionHasUnfilteredLedgerScope};
 
-export type NextReply={id:string;answer:Answer;result:TurnResult;quota:Quota};
+type NextRunResult=TurnResult|import('../../../packages/analyzer/src/agent/answer.ts').AgentTurnResult;
+export type NextReply={id:string;answer:Answer;result:NextRunResult;quota:Quota};
 export type NextTimings={version:'cashneuro-next-timings/2';understandMs:number;reviewMs:number;readMs:number;
  routeMs:number;prepareMs:number;verifyMs:number;executeMs:number;serverWallBeforeCommitMs:number;
  route:'server'|'primary'|'strong_direct'|'strong_escalated';routeReason?:NextModelRoute['reason'];reviewDecision:NextReviewDecision;conditionProof?:'source_goal_roles_v1'|'source_calculator_edits_v1'|'saved_pair_metric_v1'|'fresh_operand_terms_v1';reviewRisk?:import('./analyzer-condition-route.ts').ReviewRisk;
  readCache?:'hit'|'miss';firstFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'|WireNormalization>;retryFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'|WireNormalization>;normalization?:'bare_intent_v1';normalizations?:WireNormalization[];failureCode?:string;family?:string;
  calls:{phase:string;model:string;ms:number;bytes:number|null;reserved:boolean;contract?:string}[]};
-export type NextExecution={answer:Answer;result:TurnResult;dependencyIds?:string[];timings?:NextTimings};
+export type NextExecution={answer:Answer;result:NextRunResult;dependencyIds?:string[];timings?:NextTimings};
 type NameSourceModule=typeof import('./analyzer-recognition-entity-source.ts');
 type BindNames=NameSourceModule['bindRecognitionCatalogNames'];
 type IssuedSource=ReturnType<NameSourceModule['issueRecognitionCatalogSource']>;
@@ -3486,12 +3487,17 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   const readCacheBasis=!recognition&&pgRevision(expected.legacyReadSettingsRevision)&&pgRevision(expected.erasureRevision)?
    Object.freeze({settingsRevision:expected.legacyReadSettingsRevision,erasureRevision:expected.erasureRevision}):undefined;
   const execution=structuredClone(await execute({session,environment:structuredClone(environment),calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},journal,strong,within:contextWithin,readCanonicalNames,readCacheBasis},primary));
+  if(!('advice' in execution.result))session.clearAgentTurn();
   const checkpoint=sealNextSession(session,key),result=execution.result;
   if(result.asOfRevision!==expected.dataRevision||result.status==='discarded')fail('AI_STATE_CHANGED');
+  const advice='advice' in result&&result.advice;
+  const memo=advice?session.snapshot().agentLast:null;
+  if(advice&&(!agentPolicy||!memo||memo.requestId!==body.id||memo.answer!==execution.answer.text||execution.answer.advice?.version!==agentVersion))fail('NEXT_RESULT_INVALID');
+  if(!advice&&execution.answer.advice)fail('NEXT_RESULT_INVALID');
   const completed=result.status==='completed'?result.outcome:null;
   if(completed){
    const snapshot=session.snapshot();
-   const storedId=completed.kind==='source'?snapshot.lastSource?.requestId:snapshot.history.at(-1)?.requestId;
+   const storedId=completed.kind==='agent_answer'?memo?.requestId:completed.kind==='source'?snapshot.lastSource?.requestId:snapshot.history.at(-1)?.requestId;
    if(storedId!==body.id)fail('AI_STATE_CHANGED');
    if(completed.kind==='monthly_report'&&!isDeepStrictEqual(execution.answer,completed.answer))fail('NEXT_RESULT_INVALID');
    if(completed.kind==='savings_review'&&(execution.answer.text!==completed.review.text||execution.answer.mode!=='deterministic'||!isDeepStrictEqual(execution.dependencyIds??[],completed.review.dependencyIds)))fail('NEXT_RESULT_INVALID');

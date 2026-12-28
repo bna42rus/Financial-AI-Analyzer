@@ -17,7 +17,9 @@ import type {AssistantProvider} from './analyzer-assistant-provider.ts';
 import {extraEntityNames} from './analyzer-ledger-entities.ts';
 import {nextStoreVersion,runNextRequest} from './analyzer-next-store.ts';
 import type {NextTimings} from './analyzer-next-store.ts';
-import {executeNextTurn} from './analyzer-next-turn.ts';
+import {executeNextTurn,FinancialAgentHandoff} from './analyzer-next-turn.ts';
+import {executeAgentTurn,handOffToAgent} from './analyzer-agent-engine.ts';
+import type {AgentLimits} from '../../../packages/analyzer/src/agent/limits.ts';
 import {presentNextResult} from './analyzer-next-presenter.ts';
 import {obligationDialog,obligationDialogRequest,registryDialogRead} from './analyzer-obligation-dialog.ts';
 import {obligationRegistrySnapshot} from './obligations.ts';
@@ -54,9 +56,10 @@ function checksFirstRequestStatus(question:string):boolean{
 
 /** The only HTTP engine assembly: mandatory semantic review before private read,
  * existing deterministic tools, no pilot oracle or permissive test callbacks. */
-export function executeNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>){
+export function executeNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>,agent?:AgentLimits){
  const received=performance.now();
- return runNextRequest(pool,userId,value,provider,key,authorize,async({session,environment:env,calendar,journal,strong,within,readCacheBasis})=>{
+ return runNextRequest(pool,userId,value,provider,key,authorize,async(ctx)=>{
+  const {session,environment:env,calendar,journal,strong,within,readCacheBasis}=ctx;
   const timings:NextTimings={version:'cashneuro-next-timings/2',understandMs:0,reviewMs:0,readMs:0,
    routeMs:0,prepareMs:0,verifyMs:0,executeMs:0,serverWallBeforeCommitMs:0,route:'server',family:understandingFamily(env.question),reviewDecision:'not_reached',calls:[]};
   if(!journal.receipt.route&&journal.receipt.calls.length===0&&checksFirstRequestStatus(env.question)){
@@ -87,7 +90,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    try{return await action();}finally{timings[stage]+=Math.round(performance.now()-start);}
   };
   const observed=(model:AssistantModel):AssistantModel=>({bound:model.bound,complete:(input,beforeDispatch,_measure,deadline)=>
-   timed(input.phase==='understand'?'understandMs':'reviewMs',async()=>{
+   timed(input.phase==='understand'||input.phase==='agent_action'?'understandMs':'reviewMs',async()=>{
     const started=performance.now();
     let bytes:number|null=null,reserved=false;
     try{return await model.complete(input,async()=>{await beforeDispatch();reserved=true;},value=>{bytes=value;},deadline);}
@@ -184,6 +187,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
   if(pendingRegistry||revisionRegistry||localRegistryRequest?.kind==='plan'||registryReferenceSignal(env.question)&&!localRegistryRequest)env.registrySnapshot=await within(db=>timed('readMs',()=>obligationRegistrySnapshot(db,userId,env.dataRevision)));
   const execution=await executeNextTurn(session,env,()=>observed(provider.forNextRequest()),journal,()=>within(async()=>{}),
    (query,task,modelVersion)=>within(db=>read(db,query,modelVersion,task.parent!==null)), 'allow',{
+    ...(journal.receipt.agent?{wantsAgent:(i:import('../../../packages/analyzer/src/next/intent.ts').Intent|undefined)=>handOffToAgent(env.question,i,ctx)}:{}),
     refreshEvidence:(previous,currentIds)=>within(async db=>{
      // The old answer and dependencies belong to the authenticated chat.
      // Return only aggregate journal evidence; no private fields, IDs or
@@ -283,6 +287,10 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
       'SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',[userId,sourceAnswerId]):null;
      return {proposal,dependencyIds:dependencies?.rows.map(row=>row.transaction_id)??[]};
     }),
+   }).catch(async error=>{
+    const policy=journal.receipt.agent;if(!policy||!(error instanceof FinancialAgentHandoff))throw error;
+    const deadline=performance.now()+Math.max(0,policy.turnDeadlineMs-Math.max(0,Date.now()-calendar.now.getTime()));
+    return executeAgentTurn(ctx,error.local,error.scopedIntent,observed(provider.forNextRequest()),deadline);
    });
   timings.serverWallBeforeCommitMs=Math.round(performance.now()-received);
   if(journal.receipt.route)timings.routeReason=journal.receipt.route.reason;
@@ -290,5 +298,5 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    'strong_escalated':timings.calls.length||journal.receipt.calls.length?'primary':'server';
   if(execution.result.status==='failed')timings.failureCode=execution.result.code;
   return {...execution,timings};
- });
+ },agent);
 }

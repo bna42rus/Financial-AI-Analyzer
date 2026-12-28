@@ -60,6 +60,7 @@ export class AgentFacts{
   try{for(const f of inputs)added.push(this.add(basis,f));return added.map(r=>this.get(basis,r));}
   catch(e){for(const r of added)this.#entries.delete(r);throw e;}
  }
+ list(basis:AgentBasis):AgentFact[]{assertSameAgentBasis(this.#basis,basis);return [...this.#entries.values()].map(f=>structuredClone(f));}
  get(basis:AgentBasis,ref:string):AgentFact{
   assertSameAgentBasis(this.#basis,basis);const f=this.#entries.get(ref as FactRef);
   if(!f)throw new TypeError('AGENT_FACT_REF_UNKNOWN');return structuredClone(f);

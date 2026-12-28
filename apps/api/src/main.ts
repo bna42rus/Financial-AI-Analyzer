@@ -42,7 +42,9 @@ const paymentProvider=accessEnabled||topupsEnabled?createAccessPaymentProvider({
 const accessPayments=accessEnabled?paymentProvider:undefined;
 const testPayments=topupsEnabled?{...testYooKassa(shopId,secret,process.env.WEB_ORIGIN!),readRefund:paymentProvider?.readRefund}:undefined;
 const config:Config={ profile, pool, baseURL: process.env.API_BASE_URL!, origin: process.env.WEB_ORIGIN!, authSecret: process.env.AUTH_SECRET!,
-  wrappingKey: key.bytes, kmsKey: key.kmsKey, environment, yandexAnalyzer, assistantProvider, analyzerNextEmails:nextEmailSetting(process.env.CASHNEURO_ANALYZER_NEXT_EMAILS),analyzerNextAll:nextAllSetting(process.env.CASHNEURO_ANALYZER_NEXT_ALL),classificationEnabled,testPayments,accessPayments,launchLegal:process.env.CASHNEURO_LEGAL_REQUIRED==='1' };
+  ...(profile==='finance'&&process.env.CASHNEURO_FINANCIAL_AGENT_POLICY?{
+    financialAgent:JSON.parse(process.env.CASHNEURO_FINANCIAL_AGENT_POLICY),financialAgentEmails:nextEmailSetting(process.env.CASHNEURO_FINANCIAL_AGENT_EMAILS)
+  }:{}),wrappingKey: key.bytes, kmsKey: key.kmsKey, environment, yandexAnalyzer, assistantProvider, analyzerNextEmails:nextEmailSetting(process.env.CASHNEURO_ANALYZER_NEXT_EMAILS),analyzerNextAll:nextAllSetting(process.env.CASHNEURO_ANALYZER_NEXT_ALL),classificationEnabled,testPayments,accessPayments,launchLegal:process.env.CASHNEURO_LEGAL_REQUIRED==='1' };
 const server=applicationSource?await (await import('./analyzer-recognition-application-startup.ts')).createRecognitionApplicationServer(config):
  await createServer(config);
 await server.app.listen(Number(process.env.PORT ?? (profile === 'control' ? 3001 : 3000)), '127.0.0.1');

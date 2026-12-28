@@ -13,6 +13,8 @@
   },
   "files": [
     "src/agent/registry.ts",
+    "src/agent/loop.ts",
+    "src/agent/context.ts",
     "src/agent/limits.ts",
     "src/agent/scenarios.ts",
     "src/agent/read-tools.ts",

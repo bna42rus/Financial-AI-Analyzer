@@ -51,6 +51,9 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
   // enter an earlier multi-call analyzer or acceptance override.
   if(!stagingRuntime&&config.environment==='staging'&&config.assistantProvider?.policy.sharedCustomerMonthlyCost===nativeSharedMonthlyAiCostVersion)
    throw new Error('ANALYZER_RECOGNITION_STAGING_ACTIVATION_BLOCKED');
+  if(config.financialAgent&&(!['test','staging'].includes(config.environment)||config.profile!=='finance'||!config.assistantProvider||
+   !config.financialAgentEmails?.length||config.financialAgentEmails.some(v=>!v||v.trim().toLowerCase()!==v)))throw Error('AGENT_CONFIGURATION_DENIED');
+  const agentPolicy=config.financialAgent?(await import('../../../packages/analyzer/src/agent/limits.ts')).parseAgentLimits(config.financialAgent):undefined;
   const nextEmails=validateNextConfiguration(config.analyzerNextEmails,config.profile,config.environment,config.assistantProvider,config.analyzerNextAll??false);
   if (recognitionTestRuntime && (config.profile !== 'finance' || config.environment !== 'test' ||
       !config.assistantProvider || !nextEmails?.length || config.analyzerNextAll)) throw new Error('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
@@ -439,7 +442,8 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
             :recognitionEngine
             ?await recognitionEngine.executeRecognitionHttpRequest(config.pool,s.user.id,request.body,selectedProvider!,config.wrappingKey,authorize,recognitionTestRuntime!)
             :nextSelected
-            ?await nextEngine!.executeNextRequest(config.pool,s.user.id,request.body,selectedProvider!,config.wrappingKey,authorize)
+            ?await nextEngine!.executeNextRequest(config.pool,s.user.id,request.body,selectedProvider!,config.wrappingKey,authorize,
+              selectedProvider===config.assistantProvider&&config.financialAgentEmails?.includes(s.user.email.toLowerCase())?agentPolicy:undefined)
             :assistant
             ?await assistant.executeAssistant(config.pool,s.user.id,request.body,config.assistantProvider!,authorize)
             :await tasks.executeAnalyzerTask(config.pool,s.user.id,request.body,config.taskProvider!,authorize);

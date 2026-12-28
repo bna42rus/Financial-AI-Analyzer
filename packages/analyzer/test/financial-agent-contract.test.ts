@@ -34,7 +34,7 @@ test('existing calculator executes typed bindings and publishes only after fresh
  const facts=new AgentFacts(b),principal=facts.add(b,base);let guards=0;
  const t=req(input);t.bindings=[{targetField:'principalRubles',factRef:principal}];
  const registry=new AgentRegistry({basis:b,check:async()=>{guards++;return b;}},facts,[calculatorAdapter((args)=>{assert.equal(args.kind,'deposit');return 'conditional';})]);
- const out=await registry.execute(t);assert.equal(guards,2);assert.equal(out.status,'ok');assert.equal(out.facts.length,3);assert.equal(out.facts[0]!.display,'123,45 ₽');assert.equal(out.facts[0]!.coverage,'conditional');assert.deepEqual(out.facts[0]!.dependencies,[principal]);
+ const out=await registry.execute(t);assert.equal(guards,3);assert.equal(out.status,'ok');assert.equal(out.facts.length,3);assert.equal(out.facts[0]!.display,'123,45 ₽');assert.equal(out.facts[0]!.coverage,'conditional');assert.deepEqual(out.facts[0]!.dependencies,[principal]);
  const wrong=req({kind:'goal_term',targetRubles:'1200',initialRubles:'0',annualRatePercent:'0'});wrong.bindings=[{targetField:'monthlyAdditionRubles',factRef:principal}];
  assert.throws(()=>registry.validate(wrong),/BINDING_ROLE/);
  await assert.rejects(registry.execute({...t,after:['c8']}),/DEPENDENCY_NOT_READY/);

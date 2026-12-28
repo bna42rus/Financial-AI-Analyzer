@@ -1,6 +1,7 @@
 import {AgentFacts,type AgentBasis} from '../../../packages/analyzer/src/agent/facts.ts';
 import {LedgerScopeBook} from '../../../packages/analyzer/src/agent/read-tools.ts';
 import {AgentRegistry,calculatorAdapter,type Guard} from '../../../packages/analyzer/src/agent/registry.ts';
+import {assumptionAdapter} from '../../../packages/analyzer/src/agent/assumptions.ts';
 import {scenarioAdapters} from '../../../packages/analyzer/src/agent/scenarios.ts';
 import {referenceAdapter,SourceBook} from '../../../packages/analyzer/src/agent/reference.ts';
 import {historyAdapter,proposalAdapter} from '../../../packages/analyzer/src/agent/other-tools.ts';
@@ -13,7 +14,7 @@ import {prepareAssistantChange} from './assistant-changes.ts';
 import {readReference} from './reference-directory.ts';
 type Input=Omit<Parameters<typeof assembleOwnedAgentReads>[0],'book'> & {questionDate:string;state:State;guard:Guard['check'];
  issuedQueries:readonly {label:string;query:Query}[];ground:Parameters<typeof calculatorAdapter>[0];comparable:Parameters<typeof scenarioAdapters>[0];
- reference?:true;explicitProposal?:{change:NextChange;sourceAnswerId:string|null}};
+ reference?:true;scenarios?:true;explicitProposal?:{change:NextChange;sourceAnswerId:string|null}};
 /** Server-only assembly: no new public endpoint, independent budget or writes.
  * A writable preview adapter exists only with an explicit, server-compiled
  * proposal. Keep the actual preview out of model context and use ordinary UI. */
@@ -23,6 +24,7 @@ export function assembleAgentTools(input:Input){
  let preview:AssistantProposal|null=null;
  for(const {label,query} of input.issuedQueries)book.issue(basis,label,query);
  const adapters=[calculatorAdapter(input.ground),...scenarioAdapters(input.comparable),...assembleOwnedAgentReads({...input,basis,book})];
+ if(input.scenarios)adapters.push(assumptionAdapter());
  const history=historyAdapter(basis,input.state);if(history)adapters.push(history);
  if(input.reference)adapters.push(referenceAdapter(basis,sources,request=>input.within(db=>readReference(db,request,input.questionDate))));
  if(offer)adapters.push(proposalAdapter(basis,async()=>{if(preview)return;

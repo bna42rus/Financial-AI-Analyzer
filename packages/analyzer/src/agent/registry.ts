@@ -60,7 +60,10 @@ export class AgentRegistry{
  #entry(call:ToolCall){const e=this.#entries.get(call.tool);if(!e||e.descriptor.version!==call.toolVersion)throw new TypeError('AGENT_TOOL_UNAVAILABLE');return e;}
  #context():Context{return {basis:this.#basis,facts:{get:(b,r)=>this.#facts.get(b,r)}};}
  validate=(call:ToolCall)=>{this.#entry(call).parse(call,this.#context());};
- async execute(call:ToolCall):Promise<ToolResult>{
+ async execute(call:ToolCall):Promise<ToolResult>{return (await this.defer(call))();}
+ /** Read/calculate independently; publish facts in the scheduler's stable DAG
+  * order. A deferred result cannot be published twice or after scope change. */
+ async defer(call:ToolCall):Promise<()=>Promise<ToolResult>>{
   // A single call cannot assert that its own prerequisites succeeded.
   // The step scheduler resolves materialised dependencies before issuing it.
   if(!Array.isArray(call.after)||call.after.length)invalid('AGENT_DEPENDENCY_NOT_READY');
@@ -78,8 +81,12 @@ export class AgentRegistry{
   }
   assertClosedSchema(projection,entry.descriptor.outputSchema);
   if((status==='ok'||status==='partial')===false&&before)invalid('AGENT_RESULT_CONFLICT');
-  const facts=this.#facts.addBatch(this.#basis,output.facts);
-  return {callId:c.id,toolId:c.tool,toolVersion:c.toolVersion,status,facts,warnings:[...warnings],...(descriptions?{descriptions:structuredClone(descriptions)}:{})};
+  let used=false;return async()=>{
+   if(used)throw new TypeError('AGENT_RESULT_ALREADY_PUBLISHED');used=true;
+   assertSameAgentBasis(this.#basis,await this.#guard(c.tool,entry.descriptor.effect));
+   const facts=this.#facts.addBatch(this.#basis,output.facts);
+   return {callId:c.id,toolId:c.tool,toolVersion:c.toolVersion,status,facts,warnings:[...warnings],...(descriptions?{descriptions:structuredClone(descriptions)}:{})};
+  };
  }
 }
 export const resultSummary={type:'object',additionalProperties:false,properties:{status:{type:'string',enum:['ok','partial','unavailable','denied','failed','needs_input']},factCount:{type:'integer',minimum:0,maximum:128},warnings:{type:'array',maxItems:16,items:{type:'string',minLength:1,maxLength:80,pattern:'^[A-Z_0-9]+$'}}},required:['status','factCount','warnings']};
@@ -88,7 +95,7 @@ function boundValue(f:AgentFact,target:string){
  // A type match alone cannot turn transaction turnover or a forecast into
  // current cash. This first adapter consumes server-authorized assumptions or
  // calculator facts only; real ledger bindings need flow/stock proof.
- if(f.coverage!=='exact'&&f.coverage!=='conditional'||f.sourceKind==='ledger'||f.sourceKind==='public')invalid('AGENT_BINDING_BASIS_REQUIRED');
+ if(f.coverage!=='exact'&&f.coverage!=='conditional'||f.sourceKind==='ledger'||f.sourceKind==='public'&&!(target==='annualRatePercent'&&f.unit==='percent'&&f.coverage==='conditional'&&f.sourceRefs.length))invalid('AGENT_BINDING_BASIS_REQUIRED');
  if(!f.bindFields?.includes(target))invalid('AGENT_BINDING_ROLE');
  if(target==='months'||target.endsWith('Months')){
   if(f.unit!=='months'||!/^\d{1,4}$/u.test(f.value))invalid('AGENT_BINDING_UNIT');return Number(f.value);

@@ -126,7 +126,7 @@ export type StoredTask=ReadTask|LoanTask|CalculationTask|(Base&{kind:'budgets';r
  (Base&{kind:'deposit_comparison';scenarios:string[];variantInputs?:DepositInput[]})|(Base&{kind:'calculation_comparison';scenarios:string[];variantInputs?:GeneralCalculatorInput[];goal?:GoalDraft})|
  (Base&{kind:'read_report';count:number;parts?:ReportRead[];globalRevision?:number;partial?:true;monthly?:StoredMonthlyReport;savingsReview?:StoredSavingsReview})|
  (Base&{kind:'composed_report';count:number;loanGroups?:LoanInput[][];graph?:SavedCompositionGraph;partial?:true;calendar?:{section:number;input:CashflowCalendarInput;obligationSource?:ObligationSourceSnapshot}});
-export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;revision:number;book:TaskBook;history:StoredTask[];active:string|null;
+export type State={agentLast?:import('../agent/answer.ts').AgentMemo;version:'cashneuro-task-state-prototype/1';scope:TaskScope;revision:number;book:TaskBook;history:StoredTask[];active:string|null;
   pending:{handle:string;draft:Draft;parent:string|null}|null;running:{requestId:string;revision:number}|null;failure:string|null;
   semanticGap?:{field:'metric'|'period'|'amount'|'grouping'|'entity'|'reference'|'unit'|'dependency'|'task';quote:string|null;known:{field:string;quote:string}[];question:string;revision:string;access:string;global:number;date:string;until:number};
   ledgerEntityChoice?:{question:string;options:LedgerEntityOffer[];selected:LedgerEntityOffer[];request:string;revision:string;access:string;global:number;date:string;until:number};
