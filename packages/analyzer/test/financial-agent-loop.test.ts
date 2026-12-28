@@ -96,3 +96,48 @@ test('compact graph publishes only independent validated reads, retains relevant
  const out=await runAgentLoop(p);assert.equal(out.advice.status,'partial');assert.equal(out.toolCalls,1);assert.equal(out.issues?.[0]?.path,'calls[1].args.<unknown>');assert.ok(out.advice.blocks.some(b=>b.kind==='limitation'));
  const bad=setup([],async()=>assert.fail('mixed-authority batch executed')).p;bad.ask=async()=>({kind:'tools',calls:[{tool:'test.first',args:{}},{tool:'test.second',args:{ownerId:'other'}}]});await assert.rejects(runAgentLoop(bad),/AUTHORITY_INPUT_DENIED/);assert.equal(bad.records().length,0);
 });
+
+test('finish strings interpolate only typed scoped facts; invalid financial narrative names its precise field',async()=>{
+ const {modelAction,finishSchema}=await import('../src/agent/model-wire.ts'),{assertClosedSchema}=await import('../src/closed-schema.ts');
+ const {p}=setup([],async()=>{});const ref=p.facts.add(basis,{sourceKind:'user',unit:'money',value:'120000',label:'Сумма',coverage:'exact',dependencies:[],sourceRefs:[]});
+ const s={maxCalls:3,admitted:p.registry.admitted,checkArgs:p.registry.validate,fact:(v:string)=>p.facts.get(basis,v),source:()=>{throw Error('AGENT_UNKNOWN_SOURCE');},missingField:()=>false};
+ const obj={kind:'finish',answer:'По записям: {'+ref+'}.',advice:'Проверьте покрытие периода.'};assertClosedSchema(obj,finishSchema);
+ const out=modelAction(obj,s,p.registry.catalog(),()=>null);assert.equal(out.action.kind,'finish');if(out.action.kind==='finish')assert.deepEqual(out.action.blocks[0]!.segments,[{text:'По записям: '},{factRef:ref},{text:'.'}]);
+ for(const [key,bad]of [['answer','По записям: {f912}.'],['advice','Инвестируйте под 60%'],['limitation','Гарантированно получите миллион рублей.'],['next','Вложить 2500?']]){
+  assert.throws(()=>modelAction({...obj,[key!]:bad},s,p.registry.catalog(),()=>null),(e:any)=>e.issue?.path===key);}
+});
+test('server-selected semantic read is consumed once even on model repetition and replay',async()=>{
+ const records:AgentStep[]=[];let observed=0;const first=setup(records,async()=>{observed++;});const configure=(p:Parameters<typeof runAgentLoop>[0])=>{
+  p.prepared=[{tool:'test.first',args:{}}];p.consultation=false;p.ask=async i=>i===0?{kind:'tools',calls:[{tool:'test.first',args:{}}]}:{kind:'finish',answer:'По записям: {f1}.'};return p;};
+ const a=await runAgentLoop(configure(first.p));assert.equal(a.advice.status,'complete');assert.equal(observed,1);assert.equal(a.toolCalls,1);assert.equal(records.length,1);
+ const replay=setup(records,async()=>assert.fail('re-executed previously frozen read'));assert.deepEqual(await runAgentLoop(configure(replay.p)),a);
+});
+test('closed calendar windows keep the year boundary; a named or excluded private scope never authorizes household prefetch',async()=>{
+ const {closedWindow,mayPrepare,taskFor}=await import('../src/agent/advice-basis.ts');
+ assert.deepEqual(closedWindow('за три завершённых месяца','2027-02-01')?.period,{from:'2026-11-01',through:'2027-01-31'});
+ for(const q of ['Расскажи, что такое резерв','Как сократить расходы в моих операциях в категории Доход за октябрь 2026?','Как мне сократить расходы в моих операциях, кроме поездок?', 'Посмотри расходы только по счёту Иванова','Аренда или кредит в «Другом банке»?'])assert.equal(mayPrepare(q,taskFor(q)),false,q);
+ assert.equal(closedWindow('не за три закрытых месяца, а за октябрь 2026','2027-02-01'),undefined);
+});
+
+// Shapes actually observed on the second smoke: private natural-language
+// model output is not available. Exercise the recorded decisions, not guessed
+// verbatim model text. Functional correctness is asserted through HTTP too.
+test('second live campaign: eighteen redacted action projections use actual cashflow/credit metrics, feedback and the simpler finish',async()=>{
+ const {modelAction}=await import('../src/agent/model-wire.ts');const {p}=setup([],async()=>{});const before={maxCalls:12,admitted:()=>true,checkArgs:()=>{},fact:()=>{},source:()=>{},missingField:()=>false};
+ const t=(tool:string,args:Record<string,unknown>)=>({kind:'tools',calls:[{tool,args}]}),clar=(field:string)=>({kind:'clarify',field,question:'Вопрос?'}),finish={kind:'finish',answer:'Оборот не равен остатку.',advice:'Проверьте доступный остаток.'};
+ const schemas:any={'ledger.query':{properties:{scopeRef:{},metric:{},grouping:{}},required:['scopeRef']},'ledger.details':{properties:{scopeRef:{}},required:['scopeRef']},'catalog.describe':{properties:{id:{}},required:['id']},'analytics.cashflow':{properties:{window:{}},required:['window']},'obligations.read':{properties:{},required:[]}};
+ const catalog=Object.keys(schemas).map(id=>({id,effect:'read',version:'1'}));
+ const projections=[
+  t('catalog.describe',{id:'ledger.query'}),clar('horizon'),clar('period'),clar('horizon'),
+  t('ledger.query',{scopeRef:'r3',metric:'expenses',grouping:'category'}),{kind:'finish',blocks:[{kind:'conclusion',segments:'invalid'}]},clar('targetReduction'),
+  {kind:'tools',calls:[{tool:'ledger.query',args:{scopeRef:'r1',metric:'income',grouping:'time'}},{tool:'ledger.query',args:{scopeRef:'r3',metric:'expenses',grouping:'time'}}]},clar('net_income'),clar('period'),
+  finish,t('ledger.query',{scopeRef:'r3'}),t('ledger.details',{scopeRef:'r3'}),{kind:'finish',answer:'Доход 99999 рублей.'},
+  t('ledger.query',{scopeRef:'r6'}),t('ledger.query',{scopeRef:'r6'}),
+  {kind:'tools',calls:[{tool:'analytics.cashflow',args:{window:'three_closed_months'}},{tool:'obligations.read',args:{}}]},clar('earlyPayoffAmount')
+ ];
+ assert.equal(projections.length,18);
+ for(const [i,a] of projections.entries()){
+  const fn=()=>modelAction(a,before,catalog,id=>schemas[id]);if([1,2,3,5,6,8,9,13,17].includes(i))assert.throws(fn);else assert.ok(fn().action);
+ }
+ assert.equal(p.records().length,0);
+});

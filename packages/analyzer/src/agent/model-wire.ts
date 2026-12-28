@@ -7,10 +7,29 @@ const keys=(x:Obj,ks:string[])=>Object.keys(x).every(k=>ks.includes(k));
 type Issue={code:string;path:string;tool?:string;expected?:string[]};
 export class WireIssue extends Error{issue:Issue;constructor(i:Issue){super(i.code);this.issue=i;}}
 const issue=(code:string,path:string,tool?:string,expected?:string[]):never=>{throw new WireIssue({code,path,...(tool?{tool}:{}),...(expected?{expected}:{})});};
+const textField={type:'string',minLength:1,maxLength:420} as const;
+export const finishSchema={type:'object',additionalProperties:false,required:['kind','answer'],properties:{kind:{type:'string',enum:['finish']},answer:textField,advice:textField,limitation:textField,next:{...textField,maxLength:200},sourceRefs:{type:'array',maxItems:20,items:{type:'string',pattern:'^src[1-9][0-9]{0,3}$'}}}} as const;
+function proseFinish(v:Obj,scope:AgentActionScope){
+ const properties=finishSchema.properties;
+ if(!keys(v,Object.keys(properties)))issue('AGENT_FINISH_FIELDS','finish',undefined,Object.keys(properties));
+ const blocks:Extract<AgentAction,{kind:'finish'}>['blocks']=[];
+ for(const [key,kind] of [['answer','conclusion'],['advice','recommendation'],['limitation','limitation']] as const){
+  if(key!=='answer'&&!Object.hasOwn(v,key))continue;
+  const t=v[key];if(typeof t!=='string'||!t.trim()||t.length>properties[key].maxLength)throw new WireIssue({code:'AGENT_FINISH_TEXT',path:key});
+  const parts=t.split(/(\{f[1-9]\d{0,3}\})/u).filter(Boolean);
+  const b={kind,segments:parts.map(x=>/^\{f[1-9]\d{0,3}\}$/u.test(x)?{factRef:x.slice(1,-1)}:{text:x})};
+  try{parseAgentAction({version:agentVersion,kind:'finish',blocks:[b],sourceRefs:[],unresolved:[],nextSteps:[]},scope);}catch(e){throw new WireIssue({code:e instanceof Error&&/^[A-Z_0-9]+$/u.test(e.message)?e.message:'AGENT_INVALID_ACTION',path:key});}blocks.push(b);
+ }
+ if(Object.hasOwn(v,'next')&&(typeof v.next!=='string'||!v.next.trim()||v.next.length>properties.next.maxLength))issue('AGENT_FINISH_TEXT','next');
+ if(Object.hasOwn(v,'sourceRefs'))try{if(!Array.isArray(v.sourceRefs))throw Error();for(const r of v.sourceRefs){if(typeof r!=='string')throw Error();scope.source(r);}}catch{issue('AGENT_SOURCE_UNKNOWN','sourceRefs');}
+ try{return parseAgentAction({version:agentVersion,kind:'finish',blocks,sourceRefs:v.sourceRefs??[],unresolved:[],nextSteps:v.next===undefined?[]:[v.next]},scope);}
+ catch(e){throw new WireIssue({code:e instanceof Error&&/^[A-Z_0-9]+$/u.test(e.message)?e.message:'AGENT_INVALID_ACTION',path:v.next!==undefined?'next':'sourceRefs'});}
+}
 type Catalog={id:string;effect:string;version:string}[];
 export function modelAction(raw:unknown,scope:AgentActionScope,catalog:Catalog,schema:(id:string,kind?:string)=>unknown){
  const errors:Issue[]=[];
  if(!obj(raw)||Object.hasOwn(raw,'version'))return {action:parseAgentAction(raw,scope),errors}; // exact legacy contract
+ if(raw.kind==='finish'&&!Object.hasOwn(raw,'blocks'))return {action:proseFinish(raw,scope),errors};
  if(raw.kind!=='tools'){
   if(raw.kind==='clarify'&&(!keys(raw,['kind','question','field','options'])||typeof raw.field!=='string'||!scope.missingField(raw.field)))issue('AGENT_FIELD_NOT_MISSING','field');
   const defaults=raw.kind==='finish'?{sourceRefs:[],nextSteps:[],unresolved:[]}:raw.kind==='clarify'?{options:[]}: {};

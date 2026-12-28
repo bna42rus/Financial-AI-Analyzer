@@ -13,20 +13,43 @@ def assess(case,idx,t):
    if case=='payment-split':checks['principal_and_interest']=bool(re.search('процент',text) and re.search('основно.{0,3} долг|тел.{0,3} (кредит|долг)',text))
    if case in ('trim-expense','saving-plan','remove-one-expense','payment-split'):checks['actual_data_read']=any(v.get('state')=='done' and v.get('tool') in ('ledger.query','ledger.details','analytics.cashflow','obligations.read') for v in o.get('toolSteps',[]))
  return [k for k,v in checks.items() if not v]
+def assess3(case,idx,t):
+ # Additive developer-corpus predicates. A checked number must exist BOTH in
+ # the owned receipt and in the visible answer, not just somewhere in JSON.
+ failed=[x for x in assess(case,idx,t) if x!='next_step'];o=t['observed'];text=o['answer'].lower().replace('ё','е');compact=re.sub(r'\s','',text).replace(',','.')
+ facts=o.get('facts',[]);steps=o.get('toolSteps',[])
+ def number(label,minor,unit='money',kind='ledger'):
+  candidates=[f for f in facts if f.get('label')==label and f.get('value')==str(minor) and f.get('unit')==unit and f.get('sourceKind')==kind]
+  if not candidates:return False
+  n=str(minor) if unit!='money' else str(minor//100)+(('.%02d'%(minor%100)) if minor%100 else '')
+  return re.search(r'(?<![\d.])'+re.escape(n)+(r'(?:\.00)?' if unit=='money' and minor%100==0 else '')+r'(?![\d.])',compact) is not None
+ def check(key,b):
+  if not b:failed.append(key)
+ if case=='housing-advice' and idx==2:
+  check('relative_deadline_and_contribution',number('Новый срок',29,'months','calculation') and number('Нужное пополнение в месяц',11896552,'money','calculation'))
+ if case=='trim-expense' and idx==1:check('ranked_categories_in_answer',number('Продукты',400000) and 'продукт' in text and 'еда вне дома' in text and 'зарплата —' not in text)
+ if case=='remove-one-expense' and idx==1:check('verified_recurring_category',any(f.get('label','').startswith('Повторяющиеся расходы для разбора: Еда вне дома') and f.get('sourceKind')=='ledger' for f in facts) and 'еда вне дома' in text and 'зарплата —' not in text)
+ if case=='saving-plan':
+  check('observed_surplus_and_weak_month',number('Средний остаток после учтённых оттоков',17450000) and number('Наименьший остаток месяца',16950000))
+  check('coverage_not_available_capital',bool(re.search('непол|полнот|наблюд|по записям',text)) and 'резерв' in text)
+ if case=='saving-plan' and idx==2:check('liquid_buffer_scenario',number('Сценарный запас на 3 мес. наблюдаемого пикового оттока',9150000))
+ if case=='payment-split' and idx==1:check('cash_principal_costs_separate',all(number(label,n) for label,n in [('Платежи по кредиту',4000000),('Основной долг в платежах',3000000),('Проценты, комиссии и страховые расходы',1000000)]))
+ if case=='credit-reserve':check('prepayment_relevant',bool(re.search('погаш|досрочн',text)) and bool(re.search('обязател|платеж|график',text)) and bool(re.search('резерв|подушк',text)))
+ return failed
 def main():
  s,p,n=sys.argv[1:];assert re.fullmatch('[a-f0-9]{40}',s) and p in ('smoke-v1','advice-v1') and re.fullmatch('[a-z][a-z0-9-]{0,40}',n)
  f=Path('/var/lib/cashneuro-agent-native')/s/p/n/'campaign.json'
  for x in [*f.parents,f]:
   z=x.lstat();assert z.st_uid==0 and not z.st_mode&0o022 and (stat.S_ISREG(z.st_mode) and z.st_nlink==1 and not z.st_mode&0o077 if x==f else stat.S_ISDIR(z.st_mode))
  assert f.stat().st_size<16000000;st=json.loads(f.read_bytes());assert [st[k] for k in ('sha','package','trial')]==[s,p,n]
- ok=bad=skipped=0;reviews=0
+ ok=bad=skipped=0;reviews=0;old_bad=0
  for j in st['jobs']:
   for t in j['turns'].values():
    if 'observed' not in t:skipped+=1;continue
-   failed=assess(t['case'],t['turn'],t);bad+=bool(failed);ok+=not failed;reviews+=bool(t['observed'].get('advice'))
-   print(json.dumps(dict(case=t['case'],turn=t['turn'],v1=t['status'],v2='FAIL' if failed else 'MACHINE_PASS',failed=failed,actionIssues=t['observed'].get('actionIssues',[])),ensure_ascii=False))
+   prior=assess(t['case'],t['turn'],t);old_bad+=bool(prior);failed=assess3(t['case'],t['turn'],t);bad+=bool(failed);ok+=not failed;reviews+=bool(t['observed'].get('advice'))
+   print(json.dumps(dict(case=t['case'],turn=t['turn'],v1=t['status'],v2='FAIL' if prior else 'MACHINE_PASS',v2failed=prior,v3='FAIL' if failed else 'MACHINE_PASS',failed=failed,actionIssues=t['observed'].get('actionIssues',[])),ensure_ascii=False))
  expected=14 if p=='smoke-v1' else 28
  if len(st['datasets'])!=4:expected=None
- print(json.dumps(dict(rubric='financial-agent-usefulness/2',machinePassed=ok,failed=bad,notExecutedOrUnreconciled=None if expected is None else expected-ok-bad,skippedOrPendingMarkers=skipped,recommendationsForHumanReview=reviews,formalAcceptance=False,paidCallsAdded=0)))
+ print(json.dumps(dict(rubric='financial-agent-usefulness/3',v2Failed=old_bad,machinePassed=ok,failed=bad,notExecutedOrUnreconciled=None if expected is None else expected-ok-bad,skippedOrPendingMarkers=skipped,recommendationsForHumanReview=reviews,formalAcceptance=False,paidCallsAdded=0)))
  return 3 if bad else 4 if expected!=ok else 0
 if __name__=='__main__':sys.exit(main())

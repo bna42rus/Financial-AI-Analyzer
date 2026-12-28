@@ -57,6 +57,7 @@ export function cashflowAdapter({env,basis,calendar,within,keepLineage}:Input):T
    const add=(label:string,value:string,bindFields:string[]=[])=>facts.push({label,value,unit:'money',sourceKind:'ledger',coverage,period,dependencies:[],sourceRefs:[],bindFields:exact?bindFields:[]});
    add('Средний доход в месяц за три месяца',h.averageIncomeMinor,['monthlyIncomeRubles']);add('Средний обязательный и наблюдаемый отток в месяц',h.averageOutflowMinor,['monthlyExpensesRubles']);
    add('Средний остаток после учтённых оттоков',h.averageRemainingMinor);add('Наименьший остаток месяца',h.minimumRemainingMinor);
+   if(h.stress)for(const v of h.stress.reserveScenarios)if(v.months===1||v.months===3)add('Сценарный запас на '+v.months+' мес. наблюдаемого пикового оттока',v.targetMinor);
    for(const c of h.optimization?.recurring.slice(0,6)??[])add('Повторяющиеся расходы для разбора: '+c.label,c.minimumMinor);
    // No automatic binding of all remaining money as a monthly pledge.
    return {status:exact?'ok':'partial',facts,warnings:['AGENT_RESERVE_AND_OTHER_GOALS_NOT_DEDUCTED',...(!exact?['AGENT_LEDGER_COVERAGE_PARTIAL']:[])]};

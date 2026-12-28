@@ -6847,7 +6847,7 @@ for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledg
  const scenarios=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8')).datasets[ds] as {id:string;turns:{text:string}[]}[];
  if(ds==='standard_ledger'){await within(db=>seedAnalyzerStandardLedger(db,'first'));await within(db=>seedAnalyzerStandardLedger(db,'second',['2026-10-25','T','purchase',-99999,'Учебная изоляция','food']),'second');}
  if(ds==='credit_ledger')await within(db=>seedAnalyzerCreditLedger(db,'first'));
- if(ds==='goal_history')await within(db=>seedAnalyzerGoalHistory(db,'first',new Date(),account));
+ if(ds==='goal_history')await within(async db=>{await db.query('DELETE FROM finance.transaction WHERE user_id=$1',['first']);await seedAnalyzerGoalHistory(db,'first',new Date(),account);});
  const app=await createServer({...config,...featureForFixture});
  try{for(const sc of scenarios){const chat=await body();
   for(const [idx,v] of sc.turns.entries()){
@@ -6863,6 +6863,11 @@ for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledg
      if(tool)return {kind:'tools',calls:[{tool,args}]};
     }
     if(sc.id==='payment-split'&&!idx)return {kind:'clarify',field:'interest_rate',question:'Какая ставка?'};
+    if(sc.id==='housing-advice'&&idx){assert.equal(p.missing.length,0);return {kind:'clarify',field:'period',question:'К какой дате нужны деньги?'};}
+    if(sc.id==='saving-plan'&&idx===1)return {kind:'clarify',field:'period',question:'На какой срок резерв?'};
+    if(sc.id==='saving-plan'&&!idx)return {kind:'clarify',field:'net_income',question:'Какой доход?'};
+    if(sc.id==='remove-one-expense'&&!idx)return {kind:'finish',answer:'Можно сэкономить 99999 рублей.',advice:'Проверьте траты.'};
+    if(sc.id==='trim-expense'&&!idx)return {kind:'finish',answer:'Вот общая сумма.',advice:'Посмотрите расходы.'};
     const f=p.confirmed.find((x:any)=>x.sourceKind==='ledger')??p.confirmed[0];
     return {kind:'finish',blocks:[{kind:'conclusion',segments:[{text:'Сначала отделите обязательные траты и деньги, которые должны быть доступны.'},...(f?[{factRef:f.ref}]:[])]},{kind:'recommendation',segments:[{text:'Сравните возможное сокращение переменных расходов, не включая обязательные платежи в экономию.'}]}],nextSteps:['Посмотреть по категориям?']};
    };
@@ -6876,6 +6881,15 @@ for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledg
     if(sc.id==='cashflow-vs-assets'){assert.match(y.answer.text,/не деньги/);assert.equal(calls-before,1);}
     if(sc.id==='payment-split')assert.match(y.answer.text,/основного долга/);
    }
+   const tidy=y.answer.text.replace(/[\s\u00a0\u202f]/gu,'');
+   if(sc.id==='housing-advice'&&idx){assert.match(tidy,/29мес/);assert.match(tidy,/118965[,.]52/);}
+   if(sc.id==='trim-expense'&&!idx){assert.match(y.answer.text,/Продукты/);assert.doesNotMatch(y.answer.text,/Зарплата/);assert.match(tidy,/4000/);}
+   if(sc.id==='saving-plan'){assert.match(tidy,/174500/);assert.match(tidy,/169500/);}
+   if(sc.id==='remove-one-expense'&&!idx){assert.match(y.answer.text,/Еда вне дома/);assert.match(tidy,/20000/);}
+   if(sc.id==='payment-split'&&!idx){assert.match(tidy,/40000/);assert.match(tidy,/30000/);assert.match(tidy,/10000/);}
+   if(sc.id==='payment-split'&&idx)assert.match(y.answer.text,/процент/);
+   if(sc.id==='saving-plan'&&idx)assert.match(tidy,/91500/);
+   if(sc.id==='credit-reserve')assert.match(y.answer.text,/досрочн|погашен/iu);
    const settled=calls;const replay=await run(b,app);assert.equal(replay.statusCode,200);assert.equal(replay.json().answer.text,y.answer.text);assert.equal(calls,settled);
    console.log('AGENT_TARGETED_ROW '+JSON.stringify([ds,sc.id,idx+1,createHash('sha256').update(v.text).digest('hex')]));
   }

@@ -1,4 +1,4 @@
-import {qualifiedGuidance} from './guidance.ts';
+import {materialFacts,qualifiedGuidance} from './guidance.ts';
 import {modelAction,WireIssue} from './model-wire.ts';
 import {agentVersion,callFact,type AgentAction,type ToolCall} from './contracts.ts';
 import {agentSystemPrompt,actionShape} from './prompt.ts';
@@ -9,7 +9,7 @@ import {AgentRegistry,type ToolResult,type WebEvidence} from './registry.ts';
 import type {AgentLimits} from './limits.ts';
 import type {AgentStep} from './progress.ts';
 import {canonicalFinancial} from '../next/financial-equality.ts';
-type Port={limits:AgentLimits;basis:AgentBasis;facts:AgentFacts;sources:SourceBook;registry:AgentRegistry;question:string;date:string;timezone:string;previous:unknown;
+type Port={task?:import('./advice-basis.ts').AdvisoryTask;prepared?:readonly {tool:string;args:Record<string,unknown>}[];limits:AgentLimits;basis:AgentBasis;facts:AgentFacts;sources:SourceBook;registry:AgentRegistry;question:string;date:string;timezone:string;previous:unknown;
  scopes:{id:string;label:string}[];known:{field:string;ref:string}[];initialSchemas:{tool:string;schema:unknown}[];missingFields:string[];consultation?:boolean;webPolicy?:string;restoreWeb?:(w:WebEvidence)=>void;deadline:number;
  ask:(index:number,prompt:string,input:unknown)=>Promise<unknown>;guard:()=>Promise<void>;digest:(s:string)=>string;
  records:()=>readonly AgentStep[];record:(s:AgentStep)=>Promise<void>;now:()=>number};
@@ -19,7 +19,9 @@ function partial(p:Port,reason:string):AgentAdvice{
   AGENT_REPEATED_TOOL:'Повтор того же действия не добавил бы данных.',AGENT_EXTERNAL_LIMIT:'Достигнут предел обращений к внешним источникам.',AGENT_CONTEXT_LIMIT:'Вопрос и подтверждённые данные не поместились в один запрос.',
   AGENT_MODEL_UNAVAILABLE:'Сервис модели сейчас недоступен. Новая платная попытка не выполнялась.',AGENT_COST_LIMIT:'Доступного лимита не хватило на следующий шаг.',AGENT_TOOL_LIMIT:'Достигнут предел действий для этого запроса.',AGENT_UNKNOWN_TOOL_RESULT:'Предыдущую отправку не удалось подтвердить, поэтому я её не повторял.',
   AGENT_INVALID_ACTION:'Не удалось получить подтверждённый итог.'};
- const facts=p.facts.list(p.basis).filter(f=>f.sourceKind!=='assumption').slice(0,4);
+ const available=p.facts.list(p.basis).filter(f=>f.sourceKind!=='assumption'&&!['mean','median','minimum','maximum'].includes(f.label));
+ const score=(f:typeof available[number])=>f.label.startsWith('Повторяющиеся')||/^group[0-9]+$/u.test(f.outputKey??'')?3:f.outputKey==='total'||f.unit==='months'?2:1;
+ const facts=available.sort((a,b)=>score(b)-score(a)).filter((f,i,L)=>L.findIndex(x=>x.unit===f.unit&&x.value===f.value&&x.sourceKind===f.sourceKind&&(x.label===f.label||['sum','total'].includes(x.outputKey??'')&&['sum','total'].includes(f.outputKey??'')))===i).slice(0,5);
  return {version:agentVersion,status:facts.length?'partial':'unavailable',blocks:[
   {kind:'conclusion',text:facts.length?'Вот что удалось подтвердить.':'Пока недостаточно подтверждённых данных для ответа.'},
   ...facts.map(f=>({kind:'explanation' as const,text:f.label+': '+f.display+(f.coverage==='partial'?' (неполные данные)':f.coverage==='conditional'?' (условно)':'')})),
@@ -36,14 +38,15 @@ function restore(p:Port,step:AgentStep):ToolResult{
 }
 export type AgentLoopResult={advice:AgentAdvice;field?:string;options?:string[];modelCalls:number;toolCalls:number;issues?:{step:number;code:string;path:string;tool?:string}[]};
 export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
- const seen=new Set<string>(),observed:ToolResult[]=[];let calls=0,steps=0,external=0,repair:unknown=null,repaired=false;
+ const cache=new Map<string,ToolResult>(),seen=new Set<string>(),observed:ToolResult[]=[];let finishOnly=false;let calls=0,steps=0,external=0,repair:unknown=null,repaired=false;
  let partialBatch=false;
  const issues:{step:number;code:string;path:string;tool?:string}[]=[];
- const finish=(reason:string)=>({advice:qualifiedGuidance(p.question,p.facts.list(p.basis),reason)??partial(p,reason),modelCalls:calls,toolCalls:steps,issues});
+ const preparedRefs=new Set<string>();const relevant=()=>p.facts.list(p.basis).filter(f=>f.sourceKind!=='ledger'||(!p.prepared?.length||preparedRefs.has(f.ref)));
+ const finish=(reason:string)=>({advice:qualifiedGuidance(p.question,relevant(),reason,p.task)??partial(p,reason),modelCalls:calls,toolCalls:steps,issues});
  const effectOf=(c:ToolCall)=>p.registry.catalog().find(x=>x.id===c.tool)!.effect;
  const fatal=(code:string)=>/(?:AUTH|BASIS|ACCESS|STATE_CHANGED|DEPENDENCY_UNAVAILABLE|RECONCIL|CANCEL|DELIVERY_UNKNOWN|CHECKPOINT_INVALID)/u.test(code);
  const begin=async(c:ToolCall,i:number)=>{
-  const id='s'+i+'/'+c.id,body=p.digest(canonicalFinancial(c)),effect=effectOf(c),old=p.records().find(x=>x.key===id);
+  const id=(i<0?'s0/c'+(9000+Number(c.id.slice(1))):'s'+i+'/'+c.id),body=p.digest(canonicalFinancial(c)),effect=effectOf(c),old=p.records().find(x=>x.key===id);
   if(old&&old.fingerprint!==body)throw new Error('AGENT_CHECKPOINT_INVALID');steps++;if(effect==='public_read')external++;
   if(old&&old.state!=='started')return {c,old,marker:old};
   if(old&&['public_read','propose'].includes(effect))throw new Error('AGENT_UNKNOWN_TOOL_RESULT');
@@ -64,10 +67,18 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
   }
   return out;
  };
+ const keyOf=(c:ToolCall)=>{const v=p.registry.cacheIdentity(c);return v?p.digest(canonicalFinancial(v)):null;};
+ const prepared=(p.prepared??[]).map((v,i)=>({...v,id:'c'+(i+1),toolVersion:'1',bindings:[],after:[]}));
+ if(prepared.length&&prepared.length<=p.limits.maxToolActions){
+  for(const c of prepared){if(effectOf(c)!=='read')throw new Error('AGENT_PREFETCH_DENIED');p.registry.validate(c);if(p.now()>=p.deadline)return finish('AGENT_DEADLINE');
+   const key=keyOf(c)!;if(cache.has(key))continue;const [r]=await runReady([c],-1);cache.set(key,r!);for(const f of r!.facts)preparedRefs.add(f.ref);observed.push(r!);
+  }
+ }
  for(let i=0;i<p.limits.maxModelCalls;i++){
   if(p.now()>=p.deadline)return finish('AGENT_DEADLINE');await p.guard();
-  const context={protocol:agentVersion,step:i,question:p.question,calendar:{date:p.date,timezone:p.timezone},previous:p.previous,
-   webPolicy:p.webPolicy??null,confirmed:p.facts.list(p.basis),locked:p.known,missing:p.missingFields,capabilities:p.registry.catalog(),ledgerScopes:p.scopes,
+  const requiredFacts=materialFacts(relevant(),p.task);
+  const context={requiredFactRefs:requiredFacts.map(f=>f.ref),protocol:agentVersion,step:i,question:p.question,calendar:{date:p.date,timezone:p.timezone},previous:p.previous,
+   webPolicy:p.webPolicy??null,confirmed:p.facts.list(p.basis),answerNow:finishOnly||prepared.length>0,locked:p.known,missing:p.missingFields,capabilities:p.registry.catalog(),ledgerScopes:p.scopes,
    schemas:[...new Map([...p.initialSchemas,...observed.flatMap(o=>(o.descriptions??[]).map(d=>({tool:d.id,schema:d.schema,...(d.kind?{kind:d.kind}:{})})))].map(d=>[d.tool+('kind'in d?':'+d.kind:''),d])).values()],shape:actionShape,
    results:observed.map(r=>({tool:r.toolId,status:r.status,facts:r.facts.map(f=>f.ref),warnings:r.warnings,...(r.web?.candidates?{candidates:r.web.candidates.map(c=>({ref:c.ref,title:c.title,host:new URL(c.url).hostname,authority:c.authority}))}:{})})),...(repair?{wireCorrection:repair}:{})};
   if(new TextEncoder().encode(agentSystemPrompt+JSON.stringify(context)).length>p.limits.maxContextBytes)return finish('AGENT_CONTEXT_LIMIT');
@@ -85,18 +96,23 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
    if(action.kind==='finish'){
     if(p.consultation&&!action.blocks.some(b=>b.kind==='recommendation'))throw new TypeError('AGENT_RECOMMENDATION_MISSING');
     if(p.consultation&&p.facts.list(p.basis).length&&!action.blocks.some(b=>b.segments.some(seg=>'factRef'in seg)))throw new TypeError('AGENT_PERSONAL_BASIS_MISSING');
+    const refs=new Set(action.blocks.flatMap(b=>b.segments.flatMap(s=>'factRef'in s?[s.factRef]:[])));
+    if(requiredFacts.some(f=>!refs.has(f.ref))&&qualifiedGuidance(p.question,p.facts.list(p.basis),'AGENT_INVALID_ACTION',p.task)){issues.push({step:i,path:'answer',code:'AGENT_KEY_EVIDENCE_OMITTED'});return finish('AGENT_INVALID_ACTION');}
     const advice=renderAdvice(action,p.basis,p.facts,p.sources);
+    if(p.task==='debt-compare'&&!advice.blocks.some(b=>/процент/iu.test(b.text))||p.task==='debt-reserve'&&!advice.blocks.some(b=>/досрочн|погашен/iu.test(b.text))){issues.push({step:i,path:'advice',code:'AGENT_TOPIC_NOT_ADDRESSED'});return finish('AGENT_INVALID_ACTION');}
     if(partialBatch){advice.status='partial';advice.blocks.push({kind:'limitation',text:'Часть запрошенных действий не прошла проверку. Вывод относится только к полученным результатам.'});}
     return {advice,modelCalls:calls,toolCalls:steps,issues};
    }
-  }catch(e){const detail=e instanceof WireIssue?e.issue:{code:safeCode(e),path:'action'};issues.push({step:i,...detail});if(fatal(detail.code)&&detail.code!=='AGENT_PERSONAL_BASIS_MISSING'&&detail.code!=='AGENT_BINDING_BASIS_REQUIRED')throw e;if(detail.code==='AGENT_FIELD_NOT_MISSING'&&qualifiedGuidance(p.question,p.facts.list(p.basis),detail.code))return finish(detail.code);if(repaired||i+1>=p.limits.maxModelCalls)return finish('AGENT_INVALID_ACTION');repaired=true;repair=detail;continue;}
+  }catch(e){const detail=e instanceof WireIssue?e.issue:{code:safeCode(e),path:'action'};issues.push({step:i,...detail});if(fatal(detail.code)&&detail.code!=='AGENT_PERSONAL_BASIS_MISSING'&&detail.code!=='AGENT_BINDING_BASIS_REQUIRED')throw e;if(detail.code==='AGENT_FIELD_NOT_MISSING'&&qualifiedGuidance(p.question,p.facts.list(p.basis),detail.code,p.task))return finish(detail.code);if(repaired||i+1>=p.limits.maxModelCalls)return finish('AGENT_INVALID_ACTION');repaired=true;repair=detail;continue;}
+  if(action.kind==='clarify'&&(prepared.length||finishOnly)&&p.facts.list(p.basis).some(f=>f.sourceKind==='ledger'))return finish('AGENT_FIELD_NOT_MISSING');
   if(action.kind==='clarify')return {advice:{version:agentVersion,status:'clarify',blocks:[{kind:'conclusion',text:action.question}],sources:[],nextSteps:[],unresolved:[]},field:action.field,options:action.options,modelCalls:calls,toolCalls:steps,issues};
-  const callsInBatch=action.calls,completed=new Map<string,ToolResult>();
-  if(steps+callsInBatch.length>p.limits.maxToolActions)return finish('AGENT_TOOL_LIMIT');
+  const callsInBatch=action.calls;if(preparedRefs.size&&callsInBatch.some(c=>['ledger.query','ledger.details','analytics.cashflow','analytics.read','obligations.read'].includes(c.tool)&&!cache.has(keyOf(c)??''))&&qualifiedGuidance(p.question,relevant(),'AGENT_REPEATED_TOOL',p.task))return finish('AGENT_REPEATED_TOOL');if(i===0&&prepared.length&&callsInBatch.some(c=>Number(c.id.slice(1))>9000))return finish('AGENT_INVALID_ACTION');const completed=new Map<string,ToolResult>();
+  if(finishOnly)return finish('AGENT_REPEATED_TOOL');
+  let executed=0;
   if(external+callsInBatch.filter(c=>p.registry.catalog().some(e=>e.id===c.tool&&e.effect==='public_read')).length>p.limits.maxExternalRequests)return finish('AGENT_EXTERNAL_LIMIT');
   // Preflight rejects loops before doing any work in this batch.
   const keys=callsInBatch.map(c=>p.digest(canonicalFinancial({tool:c.tool,v:c.toolVersion,args:c.args,bindings:c.bindings})));
-  if(keys.some(k=>seen.has(k))||new Set(keys).size!==keys.length)return finish('AGENT_REPEATED_TOOL');for(const k of keys)seen.add(k);
+  for(const [ix,k] of keys.entries()){const c=callsInBatch[ix]!;if(!['read','calculate'].includes(effectOf(c))){if(seen.has(k))return finish('AGENT_REPEATED_TOOL');seen.add(k);}}
   while(completed.size<callsInBatch.length){
    const ready=callsInBatch.filter(c=>!completed.has(c.id)&&c.after.every(d=>completed.has(d)));
    if(!ready.length)throw new Error('AGENT_DEPENDENCY_INVALID');
@@ -111,13 +127,18 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
    const material:ToolCall[]=[];for(const c of batch){
     try{const bindings=c.bindings.map(b=>{const edge=callFact(b.factRef);if(!edge)return b;const parent=completed.get(edge[1]!),candidates=parent?.facts.filter(f=>f.outputKey===edge[2])??[];
       if(candidates.length!==1)throw new TypeError('AGENT_DEPENDENCY_RESULT_UNKNOWN');return {...b,factRef:candidates[0]!.ref};});
-     const resolved={...c,bindings};p.registry.validate(resolved);material.push(resolved);
+     const resolved={...c,bindings};p.registry.validate(resolved);const k=keyOf(resolved),cached=k&&cache.get(k);
+     if(cached){await p.guard();completed.set(c.id,{...cached,callId:c.id});continue;}
+     // Identical nodes in one ready layer consume the first result next round.
+     if(k&&material.some(m=>keyOf(m)===k))continue;material.push(resolved);
     }catch(e){if(fatal(safeCode(e)))throw e;const r:ToolResult={callId:c.id,toolId:c.tool,toolVersion:c.toolVersion,status:'failed',facts:[],warnings:[safeCode(e)]};completed.set(c.id,r);observed.push(r);}
    }
-   try{for(const r of await runReady(material,i)){completed.set(r.callId,r);observed.push(r);}}
+   if(steps+material.length>p.limits.maxToolActions)return finish('AGENT_TOOL_LIMIT');
+   try{const results=await runReady(material,i);for(const [ix,r] of results.entries()){const k=keyOf(material[ix]!);if(k)cache.set(k,r);completed.set(r.callId,r);observed.push(r);executed++;}}
    catch(e){if(safeCode(e)==='AGENT_UNKNOWN_TOOL_RESULT')return finish('AGENT_UNKNOWN_TOOL_RESULT');throw e;}
 
   }
+  if(!executed){if(qualifiedGuidance(p.question,p.facts.list(p.basis),'AGENT_REPEATED_TOOL',p.task))return finish('AGENT_REPEATED_TOOL');finishOnly=true;repair={code:'AGENT_ALREADY_READ',instruction:'Результат уже выдан. Верни finish по подтверждённым фактам, не повторяй вызов.'};}
  }
  return finish('AGENT_MODEL_LIMIT');
 }

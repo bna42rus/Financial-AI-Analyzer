@@ -1,3 +1,4 @@
+import {closedWindow} from './advice-basis.ts';
 import {goalEvidence,foreignGoalUnit} from '../next/goal-context.ts';
 import {foldSource} from '../next/source-literals.ts';
 import {periodFacts} from '../next/period.ts';
@@ -42,7 +43,7 @@ export function prepareAgentContext(env:Environment,memo?:AgentMemo,lockedQuery?
  const conflicts:string[]=[];for(const [role,rows] of byRole){if(rows.length!==1){known.delete(role);conflicts.push(role);}else known.set(role,rows[0]!);}
  const queryList:{label:string;query:Query;exploratory?:boolean}[]=[],add=(label:string,query:Query,exploratory=true)=>{const normalized=readCapability.parse(query);if(!queryList.some(x=>canonicalQuery(x.query)===canonicalQuery(normalized)))queryList.push({label,query:normalized,exploratory});};
  if(lockedQuery)add('По явно установленным условиям запроса',lockedQuery,false);
- const global=env.global.filter,periods=(()=>{try{return (()=>{const current=periodFacts(q,env.date,global);return current.length||!continuation||!memo?current:periodFacts(memo.rootQuestion??memo.question,env.date,global);})().filter(p=>p.period.from&&p.period.through).slice(0,4);}catch{return [];}})();
+ const global=env.global.filter,periods=(()=>{try{return (()=>{const current=periodFacts(q,env.date,global);const rel=closedWindow(q,env.date);if(rel&&!current.length)return [rel];if(current.length||!continuation||!memo)return current;const root=memo.rootQuestion??memo.question;const old=periodFacts(root,env.date,global),r=closedWindow(root,env.date);return old.length?old:r?[r]:[];})().filter(p=>p.period.from&&p.period.through).slice(0,4);}catch{return [];}})();
  // These are offered *labelled* evidence windows, not a guessed answer to an
  // unresolved date. Respect active account/category scope on every query.
  const windows=periods.length?periods.map(p=>({label:p.source,from:p.period.from!,through:p.period.through!})):

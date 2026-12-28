@@ -1,0 +1,36 @@
+"""Exercise the owner's one-command flow, without a server/model/deploy."""
+import os,subprocess,tempfile,unittest
+from pathlib import Path
+class Cycle(unittest.TestCase):
+ def test_entrypoint(self):
+  repo=Path(__file__).resolve().parents[2];script=repo/'tools/financial-agent-native/advice-cycle.sh'
+  sha,tree=subprocess.check_output(['git','rev-parse','HEAD','HEAD:'],cwd=repo,text=True).split()
+  with tempfile.TemporaryDirectory() as td:
+   tmp=Path(td);log=tmp/'log';(tmp/'systemctl').write_text('#!/bin/sh\necho /srv/cashneuro/staging/backend-releases/$S/apps/api\n');(tmp/'sudo').write_text('''#!/bin/sh
+case "$*" in
+*"-IB -c "*) echo "$EXISTS";;
+*"staging_owner.py targeted-prepare "*)echo prepare >>"$LOG";echo "$READY";exit "$PR";;
+*"staging_owner.py targeted-run "*)echo submit >>"$LOG";exit "$RC";;
+*"staging_owner.py targeted-status "*)echo report >>"$LOG";;
+*"quality-report.py "*)echo quality >>"$LOG";exit "$QC";;
+*)echo forbidden >>"$LOG";exit 77;;
+esac
+''')
+   for f in ['systemctl','sudo']:(tmp/f).chmod(0o700)
+   def call(*,exists='0',ready='{"targetedVerified":true,"allDatasetsReady":true,"fullOfflineNotRequested":true,"paidCalls":0,"formalAcceptance":false}',pr=0,rc=0,qc=0,cap='97.46'):
+    log.write_text('');env={**os.environ,'PATH':str(tmp)+':'+os.environ['PATH'],'S':sha,'EXISTS':exists,'LOG':str(log),'RC':str(rc),'PR':str(pr),'QC':str(qc),'READY':ready}
+    r=subprocess.run(['bash',str(script),str(repo),sha,tree,'--max-rub',cap,'--confirm','targeted-smoke-v1'],cwd=repo,env=env,capture_output=True);return r.returncode,log.read_text().splitlines()
+   self.assertEqual(call(),(0,['prepare','submit','quality']))
+   self.assertEqual(call(rc=3,qc=4),(3,['prepare','submit','quality']))
+   self.assertEqual(call(rc=2),(2,['prepare','submit']))
+   self.assertEqual(call(exists='1'),(0,['report','quality']))
+   self.assertNotEqual(call(ready='{}')[0],0);self.assertEqual(call(pr=2),(2,['prepare']))
+   self.assertNotEqual(call(cap='97.47')[0],0);self.assertNotIn('submit',call(ready='{}')[1])
+ def test_rubric_requires_grounded_figures_and_does_not_confuse_credit_with_liquidity(self):
+  import runpy
+  judge=runpy.run_path(str(Path(__file__).parent/'quality-report.py'))['assess3']
+  ob={'state':'reconciled','answer':'Взнос 118 965,52 ₽ для срока 29 месяцев.','advice':{'status':'partial','blocks':[{'kind':'recommendation','text':'Сравните график.'}]},'facts':[{'label':'Новый срок','value':'29','sourceKind':'calculation','unit':'months'},{'label':'Нужное пополнение в месяц','value':'11896552','sourceKind':'calculation','unit':'money'}]}
+  row={'observed':ob,'status':'PASS'}
+  self.assertEqual(judge('housing-advice',2,row),[]);ob['facts'].pop();self.assertIn('relative_deadline_and_contribution',judge('housing-advice',2,row))
+  ob['answer']='Выберите вклад с удобным снятием';self.assertIn('prepayment_relevant',judge('credit-reserve',1,row))
+if __name__=='__main__':unittest.main()

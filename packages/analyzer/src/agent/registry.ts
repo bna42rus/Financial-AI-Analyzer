@@ -68,6 +68,11 @@ export class AgentRegistry{
   const targets=c.bindings.map(b=>b.targetField);if(targets.some(t=>!Object.hasOwn(cap.schema.properties,t)||Object.hasOwn(c.args,t)))invalid('AGENT_BINDING_CONFLICT');
   assertClosedSchema(c.args,{...cap.schema,required:cap.schema.required.filter(t=>!targets.includes(t))});
  };
+ /** Request-local identity after all arguments and owner scope handles resolve. */
+ cacheIdentity(c:ToolCall){const e=this.#entry(c);if(e.descriptor.effect!=='read'&&e.descriptor.effect!=='calculate')return null;
+  if(c.tool==='ledger.query'||c.tool==='ledger.details'){const v=e.parse(c,this.#context()) as {query:unknown};return {ledgerQuery:v.query};}
+  return {tool:c.tool,version:c.toolVersion,args:c.args,bindings:c.bindings};
+ }
  async execute(call:ToolCall):Promise<ToolResult>{return (await this.defer(call))();}
  /** Read/calculate independently; publish facts in the scheduler's stable DAG
   * order. A deferred result cannot be published twice or after scope change. */
