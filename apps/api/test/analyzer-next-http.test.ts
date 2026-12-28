@@ -6679,3 +6679,165 @@ test('F: legacy unlimited staging project is not monetary authorization for an a
   const bounded=await ask();assert.equal(bounded.json().result.status,'completed',bounded.body);assert.equal(calls,1);
  }finally{await app.close();}
 });
+
+async function localNativeAgent(){
+ const {createNativeAgentLocalHarness,syntheticStrongWorkspace}=await import('../src/analyzer-assistant-provider.ts');
+ const {defaultNativeLimits}=await import('../src/analyzer-native-agent-inventory.ts');
+ const {parseNativeAgentPermit,nativeAgentQuote,nativeAgentVersion,nativeHash}=await import('../../../packages/analyzer/src/agent/native-permit.ts');
+ const {acceptanceQuestionHash}=await import('../../../packages/analyzer/src/staging-acceptance-authorization.ts');
+ const ro=async<T>(fn:(c:PoolClient)=>Promise<T>)=>{const db=await pg.finance.connect();try{await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await db.query("SELECT set_config('app.user_id','first',true)");return await fn(db);}finally{await db.query('ROLLBACK');db.release();}};
+ await pg.owner.query("TRUNCATE finance.workspace CASCADE");await within(async db=>{generation=(await financeView(db,'first')).generation;});
+ await request('/finance/assistant-profile',{timezone:'Europe/Moscow'});
+ const base=provider(),stable={releaseSha:'a'.repeat(40),sourceSha256:'b'.repeat(64),manifestSha256:'c'.repeat(64)},permits=new Map<string,any>();
+ let now=new Date(),stop=false,webHash:string|null=null;
+ const port={...stable,now:()=>now,freeWeb:async()=>({digest:webHash??'',config:{searchEndpoint:'https://search.provider.org/search',officialHosts:['cbr.ru']}}),read:async(id:string)=>{const a=permits.get(id);return a&&!stop?{permit:a,binding:nativeHash(JSON.stringify(a))}:undefined;},synthetic:async(db:PoolClient,u:string,a:{dataset:string})=>a.dataset==='empty_workspace'&&await syntheticStrongWorkspace(db,u)};
+ const harness=createNativeAgentLocalHarness(base,port);const app=await createServer({...config,assistantProvider:harness});
+ const send=async(b:Awaited<ReturnType<typeof body>>,run:string)=>await app.fastify.inject({method:'POST',url:'/finance/analyzer-task',payload:b,headers:{origin:config.origin,cookie,'content-type':'application/json','x-cashneuro-acceptance-run':run}});
+ const near=new Date(now.getTime()-2000).toISOString(),far=new Date(now.getTime()+3600000).toISOString();
+ const make=async(b:Awaited<ReturnType<typeof body>>,slots=8,shared?:{campaignId:string;cap:string})=>{
+  const w=(await pg.owner.query("SELECT revision::text rev FROM finance.workspace WHERE user_id='first'")).rows[0];const policy=defaultNativeLimits(slots),bound=base.forNextRequest().bound;
+  return parseNativeAgentPermit({version:nativeAgentVersion,...stable,webPolicySha256:null,budgetCohort:(await import('../src/analyzer-native-agent-budget.ts')).nativeBudgetCohort(base.policy),parentScope:(await import('../src/analyzer-native-agent-budget.ts')).nativeParentScope(base.policy),campaignId:shared?.campaignId??randomUUID(),runId:randomUUID(),campaignCapRub:shared?.cap??'100',capRub:shared?.cap??'100',campaignStartsAt:near,campaignExpiresAt:far,startsAt:near,expiresAt:far,
+   userId:'first',dataset:'empty_workspace',generation:b.generation,dataRevision:w.rev,globalRevision:b.globalRevision,sealSha256:null,policy,bound,price:base.policy.price,offlineSha256:'e'.repeat(64),
+   quoteAtoms:String(nativeAgentQuote(1,slots,bound,base.policy.price)),requests:[{id:b.id,chatId:b.chatId,chatEpoch:b.chatEpoch,questionSha256:acceptanceQuestionHash(b.text),publicResearch:false}]});
+ };
+ return {make,app,send,ro,permits,setNow:(v:Date)=>now=v,setWeb:(v:string|null)=>webHash=v,setPause:(v:boolean)=>stop=v};
+}
+test('N: native agent approved for eight exact slots, real HTTP + PG accounting; unauthorised and replay send nothing',async()=>{
+ const x=await localNativeAgent();try{
+  const {reconcileAgentJob}=await import('../src/analyzer-native-agent-reconcile.ts');
+  const b={...await body(),text:'Помоги выбрать стратегию накопления, цель 6000000 рублей.'},p=await x.make(b);
+  assert.equal((await x.send(b,p.runId)).statusCode,403);assert.equal(calls,0);
+  for(const [key,value] of [['releaseSha','d'.repeat(40)],['sourceSha256','d'.repeat(64)],['manifestSha256','d'.repeat(64)],['version','cashneuro-staging-acceptance-authorization/1'],['quoteAtoms','1'],['userId','second'],['dataset','goal_history'],['price',{...p.price,version:'other'}]]){
+   x.permits.set(p.runId,{...p,[key as string]:value});assert.equal((await x.send(b,p.runId)).statusCode,403,String(key));assert.equal(calls,0);
+  }
+  x.permits.set(p.runId,p);assert.equal((await x.send({...b,text:'Другой вопрос?'},p.runId)).statusCode,403);
+  const virgin=await x.ro(db=>reconcileAgentJob(db,p));assert.equal(virgin.results[0]!.state,'unseen');assert.equal(virgin.spentAtoms,'0');assert.equal(virgin.heldAtoms,'0');
+  agentResponder=q=>q.step<7?{version:'cashneuro-agent/1',kind:'tools',calls:[agentAction('scenario.assume',{field:'months',value:String(q.step+2)})]}:agentFinish('Заданная цель: ',q.confirmed.find((f:any)=>f.sourceKind==='user'&&f.unit==='money').ref);
+  const out=await x.send(b,p.runId);assert.equal(out.statusCode,200,out.body);assert.equal(out.json().result.status,'completed',out.body);assert.equal(calls,8);
+  const state=await x.ro(db=>reconcileAgentJob(db,p));assert.equal(state.results[0]!.state,'reconciled');assert.equal(state.modelCalls,8);assert.equal(state.inputTokens,4000);assert.equal(state.outputTokens,400);assert.equal(state.heldAtoms,'0');assert.equal(state.projectSpentAtoms,state.spentAtoms);assert.ok(BigInt(state.spentAtoms)>0n);
+  assert.equal((await x.send(b,p.runId)).statusCode,200);assert.equal(calls,8);
+  x.setPause(true);assert.equal((await x.send(b,p.runId)).statusCode,403);assert.equal(calls,8);
+ }finally{await x.app.close();}
+});
+test('N: paused native permit cannot send a later slot; unknown transport keeps money held across replay',async()=>{
+ const x=await localNativeAgent();try{
+  const {reconcileAgentJob}=await import('../src/analyzer-native-agent-reconcile.ts');let b={...await body(),text:'Помоги спланировать резерв: сравни два способа накопления.'};const p=await x.make(b);x.permits.set(p.runId,p);
+  behavior='timeout';const first=await x.send(b,p.runId);assert.notEqual(first.json().result?.status,'completed');assert.equal(calls,1);
+  const held=await x.ro(db=>reconcileAgentJob(db,p));assert.equal(held.results[0]!.state,'uncertain');assert.equal(held.spentAtoms,'0');assert.ok(BigInt(held.heldAtoms)>0n);assert.equal(held.projectHeldAtoms,held.heldAtoms);
+  behavior='normal';await x.send(b,p.runId);assert.equal(calls,1);x.setPause(true);assert.equal((await x.send(b,p.runId)).statusCode,403);assert.equal(calls,1);
+ }finally{await x.app.close();}
+});
+test('N: read-only native preflight validates all four separately provisioned fixtures, rejects changed seals and never creates a chat or cost',async()=>{
+ const {seedAnalyzerStandardLedger,seedAnalyzerStandardBudgets,seedAnalyzerCreditLedger,seedAnalyzerGoalHistory}=await import('../src/analyzer-standard-ledger.ts');
+ const {makeAcceptanceSeal,makeCreditAcceptanceSeal,makeGoalHistoryAcceptanceSeal}=await import('../src/analyzer-acceptance-seal.ts');
+ const {inspectAgentDataset,proveExistingFixture}=await import('../src/analyzer-native-agent-inventory.ts');
+ const {financeProfile}=await import('../src/finance-profile.ts');const src='6'.repeat(64),next='8'.repeat(64);
+ for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledger'] as const){
+  const u='qa-'+ds;await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'synthetic',$1||'@example.test',true,now(),now())",[u]);await pg.owner.query("INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)",[u]);
+  await pg.owner.query("INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy) VALUES($1,clock_timestamp()-interval '1 day','Europe/Moscow',0,0,true,'{\"source\":\"override\",\"limit\":10000}')",[u]);
+  await pg.owner.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',10000,anchor_at FROM commerce.access_cycle WHERE user_id=$1",[u]);
+  await pg.owner.query(`INSERT INTO commerce.manual_grant(id,email,term,access_type,quota_policy,reason,creator,state,user_id,activated_at) VALUES($1,$2,'{}','Paid','{"source":"override","limit":10000}','Synthetic native-agent fixture','synthetic-test','active',$3,clock_timestamp())`,[u+'-grant',u+'@example.test',u]);
+  const seal=await within(async db=>{await financeProfile(db,u,{timezone:'Europe/Moscow',followsDevice:false});
+   if(ds==='standard_ledger'){const map=await seedAnalyzerStandardLedger(db,u);await seedAnalyzerStandardBudgets(db,u);return makeAcceptanceSeal(db,u,src,[...map.values()]);}
+   if(ds==='goal_history')return makeGoalHistoryAcceptanceSeal(db,u,src,await seedAnalyzerGoalHistory(db,u));
+   if(ds==='credit_ledger')return makeCreditAcceptanceSeal(db,u,src,[...(await seedAnalyzerCreditLedger(db,u)).values()]);
+  },u);
+  const c=await pg.finance.connect();try{await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+   const load=async(d:string,owner:string)=>d===ds&&owner===u?seal:undefined;
+   const healthy=await inspectAgentDataset(c,u,ds,src,3,4,1000000000n,load);assert.equal(healthy.fixtureVerified,true);assert.equal(healthy.freeChats,100);assert.equal(healthy.timezone,'Europe/Moscow');assert.ok(BigInt(healthy.availableAtoms)>=1000000000n);
+   if(seal&&ds!=='empty_workspace'){
+    await assert.rejects(inspectAgentDataset(c,u,ds,next,3,4,1000n,load),/SEAL_NOT_READY/);
+    const fresh=await proveExistingFixture(c,u,ds,next,seal);assert.equal(fresh.snapshotSha256,seal.snapshotSha256);assert.equal(fresh.sourceSha256,next);
+    await assert.rejects(proveExistingFixture(c,u,ds,next,{...seal,snapshotSha256:'0'.repeat(64)}),/FROZEN_DATASET_CHANGED/);
+   }
+   await assert.rejects(inspectAgentDataset(c,u,ds,src,3,4,10n**18n,load),/QUOTA_REQUIRED|MONEY_LIMIT/);
+   await c.query('ROLLBACK');
+  }finally{c.release();}
+  assert.equal((await pg.owner.query('SELECT 1 FROM finance.analyzer_chat WHERE user_id=$1',[u])).rowCount,0);assert.equal((await pg.owner.query('SELECT 1 FROM commerce.ai_cost_reservation WHERE user_id=$1',[u])).rowCount,0);
+ }
+});
+test('N: native operator actually drives real loopback requests, private campaign state, PG receipts and a stable finished rerun',async()=>{
+ const x=await localNativeAgent(),{spawn}=await import('node:child_process'),{createInterface}=await import('node:readline');
+ const {acceptanceQuestionHash}=await import('../../../packages/analyzer/src/staging-acceptance-authorization.ts');
+ const {parseNativeAgentPermit,nativeAgentQuote}=await import('../../../packages/analyzer/src/agent/native-permit.ts');
+ const {reconcileAgentJob}=await import('../src/analyzer-native-agent-reconcile.ts');
+ const address=await x.app.fastify.listen({port:0,host:'127.0.0.1'});const results:any[]=[];let finished:any;
+ const unit=String(nativeAgentQuote(1,1,provider().forNextRequest().bound,provider().policy.price));
+ const proc=spawn('python3',['-IB',fileURLToPath(new URL('../../../tools/financial-agent-native/local-cycle.py',import.meta.url))],{stdio:['pipe','pipe','pipe']});
+ let err='';proc.stderr.on('data',e=>err+=e);const end=new Promise<[number|null,NodeJS.Signals|null]>(resolve=>proc.once('exit',(c,s)=>resolve([c,s])));
+ try{
+  agentResponder=p=>agentFinish('Сравните доступность денег при досрочном снятии. ',p.confirmed.find((f:any)=>f.sourceKind==='user')?.ref,['Сравнить условия пополнения?']);
+  for await(const line of createInterface({input:proc.stdout})){
+   const {op,args}=JSON.parse(line),j=args[0],chat=args[1];let value:unknown;
+   try{
+    if(op==='init')value={unit,manifest:'c'.repeat(64)};
+    else if(op==='prepare'){
+     const bodies=[],chats=[];for(const [i,s] of chat.entries()){const c=j.chats[i];const rv=await request('/finance/analyzer-chat',{create:true,id:c.id},x.app);assert.equal(rv.statusCode,200);chats.push({...c,epoch:rv.json().chatEpoch});
+      for(const [k,t] of s.turns.entries())bodies.push({id:c.ids[k],chatId:c.id,chatEpoch:rv.json().chatEpoch,generation,globalRevision:0,text:t.text});}
+     const base=await x.make(bodies[0]!);const permit=parseNativeAgentPermit({...base,runId:j.run,quoteAtoms:String(nativeAgentQuote(bodies.length,8,base.bound,base.price)),requests:bodies.map(b=>({id:b.id,chatId:b.chatId,chatEpoch:b.chatEpoch,questionSha256:acceptanceQuestionHash(b.text),publicResearch:false}))});value={permit,chats};
+    }else if(op==='publish'){assert.equal(calls,0);x.permits.set(j.run,j.permit);}
+    else if(op==='report')value=await x.ro(db=>reconcileAgentJob(db,j.permit));
+    else if(op==='send'){const b={id:args[2],chatId:chat.id,chatEpoch:chat.epoch,generation,globalRevision:0,text:args[3].text};
+     const r=await fetch(address+'/finance/analyzer-task',{method:'POST',headers:{origin:config.origin,cookie,'content-type':'application/json','x-cashneuro-acceptance-run':j.run},body:JSON.stringify(b)});assert.equal(r.status,200,await r.text());}
+    else if(op==='result')results.push(j);else if(op==='retire')x.setPause(true);else if(op==='finished')finished=j;else assert.fail('Unexpected simulation RPC');
+    proc.stdin.write(JSON.stringify({value})+'\n');
+   }catch(e){proc.stdin.write(JSON.stringify({error:'local assertion failed'})+'\n');throw e;}
+  }
+  assert.equal((await end)[0],0,err);assert.equal(finished.status,'FINISHED');assert.deepEqual(finished.scenarios,{'local-deposit':'PASS',liquidity:'PASS'});assert.equal(calls,1);assert.deepEqual(results.map(r=>r.observed.calls),[0,1]);assert.ok(BigInt(finished.spentAtoms)>0n);
+ }finally{proc.kill();await x.app.close();}
+});
+test('N: concurrent native child permits cannot oversubscribe ONE campaign cap; expiry and owner pause stop later slots',async()=>{
+ const x=await localNativeAgent();let go!:()=>void,opened!:()=>void;const hold=new Promise<void>(r=>go=r),start=new Promise<void>(r=>opened=r);
+ let pending:ReturnType<typeof x.send>|undefined;
+ try{
+  const {reconcileAgentJob}=await import('../src/analyzer-native-agent-reconcile.ts');
+  const scope={campaignId:randomUUID(),cap:'2.23'},one={...await body(),text:'Помоги спланировать резерв.'},two={...await body(),text:'Помоги выбрать стратегию накопления, цель 6000000 рублей.'};
+  const p=await x.make(one,1,scope),p2=await x.make(two,1,scope);x.permits.set(p.runId,p);x.permits.set(p2.runId,p2);
+  onDispatch=async()=>{opened();await hold;};agentResponder=()=>agentFinish('Сначала проверьте доступность денег для неотложных расходов.');
+  pending=x.send(one,p.runId);await Promise.race([start,delayLoad(5000).then(()=>{throw Error('missing dispatch');})]);const denied=await x.send(two,p2.runId);assert.equal(denied.statusCode,200,denied.body);assert.match(denied.json().answer.text,/лимита/);assert.equal(calls,1);
+  go();await pending;onDispatch=undefined;const b1=await x.ro(db=>reconcileAgentJob(db,p)),b2=await x.ro(db=>reconcileAgentJob(db,p2));assert.equal(b1.modelCalls,1);assert.equal(b2.modelCalls,0);assert.equal(b2.projectSpentAtoms,b1.spentAtoms);
+  x.setNow(new Date(p.expiresAt));assert.equal((await x.send(two,p2.runId)).statusCode,403);assert.equal(calls,1);x.setNow(new Date());
+  const third={...await body(),text:'Помоги выбрать стратегию накопления, цель 6000000 рублей.'},p3=await x.make(third,3);x.permits.set(p3.runId,p3);
+  onDispatch=async()=>{x.setPause(true);};agentResponder=()=>({version:'cashneuro-agent/1',kind:'tools',calls:[agentAction('scenario.assume',{field:'months',value:'10'})]});
+  await x.send(third,p3.runId);assert.equal(calls,2);assert.equal((await pg.owner.query('SELECT count(*)::int n FROM commerce.ai_cost_reservation WHERE request_id=$1',[third.id])).rows[0].n,1);
+ }finally{go();onDispatch=undefined;await pending;await x.app.close();}
+});
+test('N: a separately reviewed free public-search policy binds only the registered research turn; inspection needs no network',async()=>{
+ const x=await localNativeAgent();try{
+  const {parseNativeAgentPermit,nativeAgentQuote}=await import('../../../packages/analyzer/src/agent/native-permit.ts');
+  const first={...await body(),text:'Помоги выбрать способ накопления, цель 6000000 рублей.'},p=await x.make(first,3);
+  assert.throws(()=>parseNativeAgentPermit({...p,webPolicySha256:'7'.repeat(64),policy:{...p.policy,maxExternalRequests:2}}));
+  const two={...await body(),text:'Проверь, есть ли официальный ориентир по ипотеке и чем он отличается от ставки банка. Посоветуй, как сравнивать.'};
+  const {acceptanceQuestionHash}=await import('../../../packages/analyzer/src/staging-acceptance-authorization.ts');
+  const permit=parseNativeAgentPermit({...p,webPolicySha256:'7'.repeat(64),policy:{...p.policy,maxExternalRequests:2},requests:[p.requests[0],{id:two.id,chatId:two.chatId,chatEpoch:two.chatEpoch,questionSha256:acceptanceQuestionHash(two.text),publicResearch:true}],quoteAtoms:String(nativeAgentQuote(2,3,p.bound,p.price))});
+  x.permits.set(p.runId,permit);
+  assert.equal((await x.send(two,p.runId)).statusCode,403);assert.equal(calls,0);
+  x.setWeb('7'.repeat(64));agentResponder=q=>{const has=q.capabilities.some((c:any)=>c.id==='sources.search');assert.equal(has,q.question===two.text);return agentFinish('Сверяйте опубликованные условия, прежде чем сравнивать варианты. ',q.confirmed.find((f:any)=>f.sourceKind==='user')?.ref);};
+  const a=await x.send(first,p.runId),b=await x.send(two,p.runId);assert.equal(a.json().result.status,'completed',a.body);assert.equal(b.json().result.status,'completed',b.body);assert.equal(calls,2);
+  const rec=await x.ro(db=>import('../src/analyzer-native-agent-reconcile.ts').then(m=>m.reconcileAgentJob(db,permit)));assert.equal(rec.modelCalls,2);assert.ok(rec.results.every(r=>r.state==='reconciled'));
+  x.setWeb('6'.repeat(64));assert.equal((await x.send(two,p.runId)).statusCode,403);assert.equal(calls,2);
+ }finally{await x.app.close();}
+});
+test('N: isolated synthetic full-year statements establish monthly income and expenses, never total assets',async()=>{
+ // Deliberately only in a freshly provisioned local PG fixture. The four live
+ // accounts are not rewritten to manufacture 12 months of evidence.
+ const app=await createServer({...config,...featureForFixture});try{
+  await within(async db=>{
+   await db.query("DELETE FROM finance.transaction WHERE user_id='first'");const w=await financeView(db,'first'),food=w.categories.find(c=>c.name==='Продукты'&&c.parentId===null)!,pay=w.categories.find(c=>c.name==='Зарплата'&&c.parentId===null)!;
+   const today=calendarDay(new Date(),'Europe/Moscow');const [y,m]=today.slice(0,7).split('-').map(Number),digest=(v:string)=>createHash('sha256').update(v).digest('hex');
+   for(let i=12;i>0;i--){
+    const from=new Date(Date.UTC(y!,m!-1-i,1)).toISOString().slice(0,10),through=new Date(Date.UTC(y!,m!-i,0)).toISOString().slice(0,10);
+    const batch=randomUUID(),file=randomUUID();await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES('first',$1,$2,$3,$4,'{}','completed')",[batch,w.generation,w.keyVersion,digest(batch)]);
+    await db.query("INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked,statement_from,statement_through,statement_basis,statement_declared_rows,statement_rows_reconciled) VALUES('first',$1,$2,1,'tbank',$3,2,false,$4,$5,'operation',2,true)",[file,batch,digest(file),from,through]);
+    const [credit]=await syntheticOperations(db,'first',1,account,pay.id,'Синтетическое поступление',{date:from,amountMinor:'10000000',kind:'transfer_in'});
+    const s=await financeView(db,'first');await editFinance(db,'first',{actionId:randomUUID(),generation:s.generation,revision:s.revision,intent:{kind:'operation',id:credit!,patch:{role:'income',categoryId:pay.id,subcategoryId:null}}});
+    const [debit]=await syntheticOperations(db,'first',1,account,food.id,'Синтетическая покупка',{date:through,amountMinor:'-4000000'});
+    for(const [k,id] of [credit,debit].entries())await db.query("INSERT INTO finance.ingestion_row(user_id,id,file_id,ordinal,status,outcome,observation_id,alias_kind,alias_hmac,direction) SELECT 'first',$1,$2,$3,'imported','created',source_observation_id,'bank_account',$4,$5 FROM finance.transaction WHERE user_id='first' AND id=$6",[randomUUID(),file,k+1,digest(account),k?'debit':'credit',id]);
+   }
+  });
+  const b={...await body(),text:'Помоги спланировать резерв по среднемесячным доходам и расходам за двенадцать завершённых месяцев.'};
+  agentResponder=q=>{if(q.step===0)return {version:'cashneuro-agent/1',kind:'tools',calls:[agentAction('analytics.cashflow',{window:'twelve_closed_months'})]};
+   const inc=q.confirmed.find((f:any)=>f.label.startsWith('Средний доход в месяц за год')),exp=q.confirmed.find((f:any)=>f.label.startsWith('Средние расходы в месяц за год'));assert.ok(inc&&exp);assert.equal(inc.value,'10000000');assert.equal(exp.value,'4000000');assert.equal(inc.coverage,'exact');assert.equal(exp.coverage,'exact');assert.ok(q.confirmed.every((f:any)=>!f.bindFields?.includes('initialRubles')));return agentFinish('Среднемесячный доход по сверенным записям: ',inc.ref);};
+  const r=await run(b,app);assert.equal(r.statusCode,200,r.body);assert.equal(r.json().answer.advice?.status,'complete',r.body);assert.equal(calls,2);
+ }finally{await app.close();}
+});

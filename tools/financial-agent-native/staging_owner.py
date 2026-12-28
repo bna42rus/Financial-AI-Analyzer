@@ -1,0 +1,265 @@
+"""Local root operator for an exact, public, synthetic STAGING campaign only.
+No SSH, external model client, production path, secret echo or automatic retry.
+The actual model transport stays behind the application's native transaction."""
+import argparse, datetime as dt, fcntl, hashlib, importlib.util, json, os, pwd, re, stat, subprocess, sys, tempfile, time
+from pathlib import Path
+from urllib.parse import urlsplit
+# Verify the sibling before importing it under root, even before CLI parsing.
+sys.dont_write_bytecode=True
+if os.geteuid()==0:
+    q=Path(__file__).resolve()
+    if not re.fullmatch(r'/srv/cashneuro/staging/backend-releases/[0-9a-f]{40}/tools/financial-agent-native/staging_owner\.py',str(q)):raise SystemExit('AGENT_TRUSTED_OPERATOR_REQUIRED')
+    for f in [*q.parents,q,q.with_name('campaign.py')]:
+        info=f.lstat()
+        if info.st_uid or info.st_mode&0o022 or not(stat.S_ISDIR(info.st_mode) if f in q.parents else stat.S_ISREG(info.st_mode) and info.st_nlink==1):raise SystemExit('AGENT_UNTRUSTED_OPERATOR_PATH')
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import campaign as core
+OPS=Path('/usr/local/lib/cashneuro-staging-operations-v1'); RELEASES=Path('/srv/cashneuro/staging/backend-releases')
+PERMITS=Path('/etc/cashneuro-analyzer-acceptance'); STATE=Path('/var/lib/cashneuro-agent-native'); ALLOWED=['empty_workspace','standard_ledger','goal_history','credit_ledger']
+ENV={'PATH':'/usr/bin:/bin:/usr/sbin:/sbin','LANG':'C.UTF-8','PYTHONDONTWRITEBYTECODE':'1'}
+need=core.need
+def safe(path,directory=False):
+    for p in (*reversed(path.parents),path):
+        s=p.lstat();need(s.st_uid==0 and not s.st_mode&0o022 and (stat.S_ISDIR(s.st_mode) if directory or p!=path else stat.S_ISREG(s.st_mode) and s.st_nlink==1),'AGENT_UNTRUSTED_OPERATOR_PATH')
+    return path
+def read(p,size=3000000):
+    safe(p);need(p.stat().st_size<=size,'AGENT_OPERATOR_FILE_LIMIT');return p.read_bytes()
+def load(p):
+    safe(p);sp=importlib.util.spec_from_file_location(p.stem.replace('-','_'),p);m=importlib.util.module_from_spec(sp);sp.loader.exec_module(m);return m
+def private(p):
+    if not p.exists():p.mkdir(mode=0o700)
+    safe(p,True);need(not p.stat().st_mode&0o077,'AGENT_PRIVATE_STATE_REQUIRED');return p
+def sync(p):
+    fd=os.open(p,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:os.fsync(fd)
+    finally:os.close(fd)
+def write(p,data,exclusive=False,public=False):
+    safe(p.parent,True);raw=(json.dumps(data,ensure_ascii=False,sort_keys=True,separators=(',',':'))+'\n').encode()
+    if exclusive and os.path.lexists(p):
+        need(read(p)==raw,'AGENT_IMMUTABLE_FILE_CHANGED');return
+    if not exclusive and os.path.lexists(p):safe(p)
+    with tempfile.NamedTemporaryFile(dir=p.parent,delete=False) as t:
+        temp=Path(t.name);os.fchmod(t.fileno(),0o644 if public else 0o600);t.write(raw);t.flush();os.fsync(t.fileno())
+    try:
+        if exclusive:os.link(temp,p,follow_symlinks=False)
+        else:os.replace(temp,p)
+    finally:temp.unlink(missing_ok=True)
+    sync(p.parent)
+def show(v):print(json.dumps(v,ensure_ascii=False,separators=(',',':')),flush=True)
+def stamp(d):return d.isoformat(timespec='milliseconds').replace('+00:00','Z')
+def sha(b):return hashlib.sha256(b).hexdigest()
+def getcode(s):
+    v=str(s);return v if re.fullmatch('[A-Z][A-Z_0-9]{2,89}',v) else 'AGENT_OPERATOR_FAILURE'
+class Native:
+    def __init__(self,a):
+        self.a=a;self.home=RELEASES/a.sha;need(os.geteuid()==0,'AGENT_STAGING_OPERATOR_REQUIRED')
+        need(Path(__file__).resolve()==self.home/'tools/financial-agent-native/staging_owner.py','AGENT_ACTIVE_OPERATOR_PATH_REQUIRED')
+        safe(Path(__file__).resolve());safe(self.home/'tools/financial-agent-native/campaign.py');safe(self.home/'apps/api/src/analyzer-native-agent-cli.ts')
+        self.pf=load(OPS/'scripts/staging-ssh-preflight.py');self.ctl=load(OPS/'scripts/staging-operations/ssh.py')
+        self.diag=load(OPS/'scripts/diagnose-analyzer-account-staging.py');self.bridge=load(OPS/'scripts/staging-operations/paid.py')
+        if a.mode!='status':
+            self.active()
+            health=self.bridge.bridge_http({'op':'http','method':'GET','path':'/health'},'00000000-0000-4000-8000-000000000001',set(),{}, {},lambda _:need(False,'AGENT_HEALTH_CANNOT_SEND'))
+            h=json.loads(health['body']);need(health['status']==200 and h.get('status')=='ok' and h.get('profile')=='finance' and h.get('analyzerNext')=='all-staging' and (h.get('models') or {}).get('weak')=='ready','AGENT_STAGING_FINANCE_PROFILE_NOT_READY')
+        self.cases=json.loads(read(self.home/'tools/financial-agent-native/suites.json'))['datasets' if a.package=='smoke-v1' else 'broad']
+        self.accounts={};self.owners={};self.cookies={};self.snap={};self.state=None;self.file=STATE/a.sha/a.package/a.trial/'campaign.json'
+        # Resolve only the normal finance profile. Never pass the complete
+        # environment or model/mail keys to a subprocess or to logs.
+        values={}
+        for line in read(Path('/etc/cashneuro/staging/finance-api.env'),65536).decode().splitlines():
+            m=re.fullmatch(r'\s*(APP_ENV|API_PROFILE|DATABASE_URL|CASHNEURO_ANALYZER_NEXT_ALL|CASHNEURO_ANALYZER_NEXT_EMAILS)\s*=\s*(.*?)\s*',line)
+            if m:values[m[1]]=m[2].strip('"\'')
+        u=urlsplit(values.get('DATABASE_URL',''));need(values.get('APP_ENV')=='staging' and values.get('API_PROFILE')=='finance' and u.hostname in ('localhost','127.0.0.1') and u.username=='finance_api' and u.port==5411 and u.path=='/finance_staging' and not u.query and not u.fragment,'AGENT_LOCAL_STAGING_DATABASE_REQUIRED')
+        self.env=values
+        settings=json.loads(read(Path('/etc/cashneuro/ai/assistant-staging.json'),65536))
+        need(settings.get('realm')=='staging/finance' and settings.get('monthly') and isinstance(settings.get('cost'),dict),'AGENT_NATIVE_MONTHLY_AUTHORITY_REQUIRED')
+        self.webDigest=None
+        if a.reviewed_free_public_search:
+            need((PERMITS/'agent-public-web.json').is_file(),'AGENT_REVIEWED_FREE_WEB_REQUIRED');raw=read(PERMITS/'agent-public-web.json',16384);w=json.loads(raw);now=dt.datetime.now(dt.timezone.utc)
+            need(set(w)=={'version','fee','config','expiresAt'} and w['version']=='cashneuro-native-free-web/1' and w['fee']=='operator_verified_zero_external_charge' and now<dt.datetime.fromisoformat(w['expiresAt'])<=now+dt.timedelta(days=31),'AGENT_REVIEWED_FREE_WEB_REQUIRED')
+            self.webDigest=sha(raw)
+        self.source=settings['sourceSha256'];self.cost=settings['cost'];self.price=self.cost['price'];self.monthly=settings['monthly']
+        user=subprocess.check_output(['/usr/bin/systemctl','show','--no-pager','--value','-p','User','cashneuro-staging-api@finance.service'],env=ENV,timeout=10).decode().strip()
+        need(re.fullmatch(r'[a-z_][a-z0-9_-]{1,39}',user) and pwd.getpwnam(user).pw_uid>0,'AGENT_FINANCE_SERVICE_USER_REQUIRED');self.service_user=user
+        self.meta=self.node('manifest',{'runtime':True});need((a.mode=='status' or self.meta['sourceSha256']==self.source) and self.meta['manifestSha256']==sha(read(self.home/'tools/financial-agent-native/suites.json')),'AGENT_RUNTIME_SOURCE_CHANGED')
+        if self.webDigest:need(self.node('web-policy',{})=={'digest':self.webDigest,'networkRequests':0},'AGENT_REVIEWED_FREE_WEB_REQUIRED')
+        self.unit=self.meta['bound'];self.checks={}
+    def active(self):need(self.pf.active_sha()==self.a.sha,'AGENT_CURRENT_STAGING_SHA_REQUIRED')
+    def node(self,mode,obj):
+        obj={**obj,'package':self.a.package};cmd=['/usr/sbin/runuser','-u',self.service_user,'--','/usr/bin/node','--import','tsx','src/analyzer-native-agent-cli.ts',mode]
+        r=subprocess.run(cmd,cwd=self.home/'apps/api',env=ENV,input=json.dumps(obj).encode(),capture_output=True,timeout=125)
+        if r.returncode:
+            lines=r.stderr.decode(errors='replace').splitlines();raise ValueError(getcode(lines[-1]) if lines else 'AGENT_OPERATOR_HELPER_FAILED')
+        need(len(r.stdout)<2000000,'AGENT_REPORT_SIZE_LIMIT');return json.loads(r.stdout)
+    def owner(self,account):
+        e=account['email'].lower().encode().hex();q="BEGIN READ ONLY; SET LOCAL statement_timeout='5s'; SELECT user_id FROM commerce.account_directory WHERE status='active' AND lower(email)=convert_from(decode('"+e+"','hex'),'UTF8'); ROLLBACK;"
+        u=self.diag.run(['/usr/bin/docker','exec','-i',self.diag.database(),'sh','-c','exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d finance_staging -Atq'],q).strip()
+        need(re.fullmatch(r'[A-Za-z0-9_-]{1,256}',u),'AGENT_SYNTHETIC_OWNER_UNPROVED');return u
+    def resolve(self,ds):
+        acc=self.pf.dataset_account(ds);need(acc['dataSet']==ds,'AGENT_DATASET_CHANGED')
+        if self.env.get('CASHNEURO_ANALYZER_NEXT_ALL')!='1':need(acc['email'].lower() in self.env.get('CASHNEURO_ANALYZER_NEXT_EMAILS','').lower().split(','),'AGENT_NEXT_PROFILE_REQUIRED')
+        self.accounts[ds]=acc;self.owners[ds]=self.owner(acc);return self.owners[ds]
+    def inventory(self,ds,**scope):
+        u=self.resolve(ds);v=self.node('preflight',dict(userId=u,dataset=ds,dsn=self.env['DATABASE_URL'],source=self.source,price=self.price,cost=self.cost,monthly=self.monthly,slots=self.a.slots,capRub=self.a.max_rub,**scope))
+        self.snap[ds]=v;return {k:v.get(k) for k in ('fixtureVerified','freeChats','remaining','availableAtoms','customerCapMinor','quoteAtoms','timezone','hasFiniteProjectCap','hasFiniteOwnerCommandCap','tariff','capFits')}
+    def capacity(self,ds,remaining):
+        self.inventory(ds,remainingIds=remaining);return int(self.snap[ds]['availableAtoms'])
+    def evidence(self,preferred=None):
+        gate=self.ctl.root_request('offline status '+self.a.sha)
+        need(gate.get('phase')=='passed' and gate.get('sha')==self.a.sha and gate.get('completedBatches')==gate.get('batches')==7 and gate.get('checks')==2220,'AGENT_EXACT_OFFLINE_GATE_REQUIRED')
+        d=Path('/var/lib')/('cashneuro-staging-tests-'+self.a.sha);base=d.resolve();need(base in (d,Path('/var/lib/private')/d.name),'AGENT_OFFLINE_PATH_INVALID')
+        outer=os.open(base,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:
+            for name in sorted(os.listdir(outer)):
+                if not re.fullmatch('[a-f0-9]{64}',name):continue
+                try:child=os.open(name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=outer)
+                except OSError:continue
+                try:
+                    try:fd=os.open('http.evidence.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=child)
+                    except OSError:continue
+                    with os.fdopen(fd,'rb') as f:
+                        st=os.fstat(f.fileno())
+                        if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or not 1<=st.st_size<=16000000:continue
+                        raw=f.read(st.st_size+1)
+                        if len(raw)!=st.st_size:continue
+                finally:os.close(child)
+                digest=sha(raw)
+                if preferred and preferred!=digest:continue
+                try:v=json.loads(raw)
+                except ValueError:continue
+                if v.get('commit')!=self.a.sha or v.get('planned')!=2220 or v.get('status')!='PASS':continue
+                need(self.node('evidence',{'sha':self.a.sha,'evidence':v})=={'verified':True,'planned':2220},'AGENT_OFFLINE_RECEIPT_INVALID')
+                return digest
+        finally:os.close(outer)
+        raise ValueError('AGENT_EXACT_OFFLINE_EVIDENCE_REQUIRED')
+    def acquire(self):
+        private(STATE);private(STATE/self.a.sha);private(self.file.parent.parent);private(self.file.parent)
+        # One operator may issue unretired permits on this native lane. The
+        # trial's immutable state prevents a repeated shell command paying twice.
+        f=os.open(STATE/'campaign.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+        try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:os.close(f);raise ValueError('AGENT_OTHER_OPERATOR_ACTIVE')
+        self.lock=f
+    def save(self,v):write(self.file,v);self.state=v
+    def cancelled(self):return os.path.lexists(self.file.parent/'cancelled.json')
+    def http(self,j,path,body=None):
+        ds=j['ds'];acc=self.accounts.get(ds)
+        if not acc:self.resolve(ds);acc=self.accounts[ds]
+        jar=self.cookies.setdefault(ds,{})
+        def req(p,b=None,method='POST',ids=()):
+            return self.bridge.bridge_http({'op':'http','method':method,'path':p,'body':b},j['run'],set(ids),acc,jar,lambda i:need(i in ids,'AGENT_REQUEST_UNAUTHORIZED'))
+        if not jar:
+            reply=req('/auth/sign-in/email');need(reply['status']==200,'AGENT_SYNTHETIC_LOGIN_REQUIRED')
+            sess=req('/session',method='GET');need(sess['status']==200 and json.loads(sess['body']).get('email','').lower()==acc['email'].lower(),'AGENT_SYNTHETIC_SESSION_CHANGED')
+        reply=req(path,body,ids=[body['id']] if path=='/finance/analyzer-task' else ())
+        need(reply['status']==200,'AGENT_HTTP_NOT_CONFIRMED_NO_RESEND')
+        return json.loads(reply['body'])
+    def renew(self,ds):
+        try:self.inventory(ds);return
+        except ValueError as e:
+            if str(e)!='AGENT_SYNTHETIC_SEAL_NOT_READY':raise
+        from hashlib import sha256
+        u=self.resolve(ds);name={'standard_ledger':'standard-ledger','goal_history':'goal-history','credit_ledger':'credit-ledger'}.get(ds)
+        need(name,'AGENT_EXISTING_SEAL_REQUIRED');dest=PERMITS/(name+'-'+sha256(u.encode()).hexdigest()+'.json');old=dest if dest.exists() else PERMITS/(name+'.json')
+        controller=load(OPS/'scripts/staging-operations/release.py')
+        with controller.lock():
+            self.active();raw=read(old,16384);reference=json.loads(raw);need(reference.get('userId')==u,'AGENT_EXISTING_SEAL_REQUIRED')
+            proof=self.node('renew',dict(userId=u,dsn=self.env['DATABASE_URL'],source=self.source,dataset=ds))
+            need(proof['oldHash']==reference.get('snapshotSha256') and proof['fresh'].get('userId')==u and read(old,16384)==raw,'AGENT_FROZEN_DATASET_CHANGED')
+            write(dest,proof['fresh'],exclusive=not dest.exists(),public=True)
+        self.inventory(ds);show({'dataset':ds,'renewal':'SAME_SYNTHETIC_DATA_CONFIRMED','databaseWrites':0,'paidCalls':0})
+    def prepare(self,j,picks):
+        self.active();snap=self.inventory(j['ds'],ids=j['cases'],chatIds=[c['id'] for c in j['chats']]);ds=j['ds'];v=self.snap[ds];need(self.state['fixtures'][ds]==[self.owners[ds],v['generation'],v['dataRevision'],v['globalRevision'],v['sealSha256'],v['parentScope'],v['budgetCohort']],'AGENT_FROZEN_DATASET_CHANGED')
+        for c in j['chats']:
+            v=self.http(j,'/finance/analyzer-chat',{'create':True,'id':c['id']});need(v.get('id')==c['id'] and re.fullmatch(r'[a-f0-9-]{36}',v.get('chatEpoch','')),'AGENT_TEST_CHAT_NOT_READY');c['epoch']=v['chatEpoch']
+        now=dt.datetime.now(dt.timezone.utc);j['permit']=self.node('draft',dict(webPolicySha256=self.webDigest,campaignId=self.state['campaignId'],campaignStartsAt=self.state['campaignStartsAt'],campaignExpiresAt=self.state['campaignExpiresAt'],campaignCapRub=self.a.max_rub,ids=j['cases'],slots=self.a.slots,dataset=j['ds'],chats=j['chats'],userId=self.owners[j['ds']],runId=j['run'],sha=self.a.sha,source=self.source,price=self.price,capRub=j['remainingCapRub'],evidenceHash=self.state['evidence'],fixture=self.snap[j['ds']],startsAt=stamp(now),expiresAt=stamp(min(now+dt.timedelta(minutes=110),dt.datetime.fromisoformat(self.state['campaignExpiresAt'])))))
+    def publish(self,j):
+        self.active();need(not self.cancelled(),'AGENT_PAUSED');p=j['permit'];ds=j['ds']
+        owner=self.owners.get(ds) or self.resolve(ds);picks=[next(s for s in self.cases[ds] if s['id']==name) for name in j['cases']]
+        core.validate_root_plan(p,j,self.state,self.price,self.meta['bound'],picks,self.state['fixtures'][ds],owner,dt.datetime.now(dt.timezone.utc))
+        need(not os.path.lexists(PERMITS/('authorization-'+p['runId']+'.json')) and not os.path.lexists(PERMITS/('paused-'+p['runId'])),'AGENT_PERMIT_COLLISION_OR_CANCEL')
+        write(PERMITS/('agent-authorization-'+p['runId']+'.json'),p,True,True)
+    def send(self,j,c,id,t):
+        self.active();p=j['permit'];need(not self.cancelled() and dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(p['expiresAt']),'AGENT_PAUSED_OR_EXPIRED')
+        return self.http(j,'/finance/analyzer-task',dict(id=id,chatId=c['id'],chatEpoch=c['epoch'],generation=p['generation'],globalRevision=p['globalRevision'],text=t['text']))
+    def report(self,j):
+        if self.a.mode!='status':self.active()
+        p=j['permit'];return self.node('report',dict(userId=p['userId'],dsn=self.env['DATABASE_URL'],permit=p))
+    def emit(self,r):show({'case':r['case'],'turn':r['turn'],'status':r['status'],'question':r['observed']['question'],'answer':r['observed']['answer'],'checks':r['checks'],'calls':r['observed']['calls'],'spentRub':str(core.D(r['observed']['spentAtoms'])/core.ATOM),'inputTokens':r['observed']['inputTokens'],'outputTokens':r['observed']['outputTokens'],'runtimeMs':r['observed']['runtimeMs'],'quality':r['quality'],'publicWebTransfers':r['webTransfers']})
+    def retire(self,j):write(PERMITS/('paused-'+j['run']),1,True,True)
+    def stop(self):
+        for ds,jar in list(self.cookies.items()):
+            if jar:
+                try:self.bridge.bridge_http({'op':'http','method':'POST','path':'/auth/sign-out','body':{}},'00000000-0000-4000-8000-000000000001',set(),self.accounts[ds],jar,lambda _:None)
+                except Exception:pass
+def main():
+    parser=argparse.ArgumentParser();parser.add_argument('mode',choices=['preflight','prepare-fixtures','run','status','cancel']);parser.add_argument('sha');parser.add_argument('--package',choices=['smoke-v1','advice-v1'],default='smoke-v1');parser.add_argument('--trial',default='first');parser.add_argument('--max-rub',required=True);parser.add_argument('--slots',type=int,default=3);parser.add_argument('--dataset',choices=['all',*ALLOWED],default='all');parser.add_argument('--confirm');parser.add_argument('--renew-existing-test-seals',action='store_true');parser.add_argument('--reviewed-free-public-search',action='store_true')
+    a=parser.parse_args();need(re.fullmatch('[a-f0-9]{40}',a.sha) and re.fullmatch('[a-z][a-z0-9-]{0,40}',a.trial) and 1<=a.slots<=8,'AGENT_ARGUMENT_INVALID');core.atoms(a.max_rub)
+    if a.mode in ('run','cancel','prepare-fixtures'):need(a.confirm==a.package,'AGENT_EXPLICIT_COMMAND_CONFIRM_REQUIRED')
+    if a.mode=='cancel':
+        need(os.geteuid()==0 and Path(__file__).resolve()==RELEASES/a.sha/'tools/financial-agent-native/staging_owner.py','AGENT_TRUSTED_OPERATOR_REQUIRED')
+        f=STATE/a.sha/a.package/a.trial/'campaign.json';st=json.loads(read(f));need((st['sha'],st['trial'],st['package'])==(a.sha,a.trial,a.package),'AGENT_CAMPAIGN_CHANGED')
+        write(f.parent/'cancelled.json',{'cancelled':True},True)
+        for j in st['jobs']:
+            need(str(uuid.UUID(j['run']))==j['run'],'AGENT_FROZEN_CAMPAIGN_CHANGED');write(PERMITS/('paused-'+j['run']),1,True,True)
+        show({'status':'CANCELLED_NO_NEW_DISPATCH','inFlightMustReconcile':True,'paidCallsAdded':0});return
+    io=Native(a);datasets=ALLOWED if a.dataset=='all' else [a.dataset]
+    try:
+        if a.mode=='status':
+            st=json.loads(read(io.file));need((st['sha'],st['trial'],st['package'])==(a.sha,a.trial,a.package),'AGENT_CAMPAIGN_CHANGED')
+            result=[];allknown=True;project=[]
+            for j in st['jobs']:
+                r=io.report(j) if 'permit' in j else {'results':[],'modelCalls':0,'spentAtoms':'0','heldAtoms':'0'}
+                unknown=any(x['state']=='uncertain' or x['state']=='unseen' and j['turns'].get(x['id'],{}).get('status')=='send_requested' for x in r['results']);allknown &= not unknown
+                if 'projectSpentAtoms'in r:project.append((int(r['projectSpentAtoms']),int(r['projectHeldAtoms'])))
+                result.append({k:r[k] for k in ('modelCalls','spentAtoms','heldAtoms')}|{'run':j['run'],'uncertain':unknown})
+            totals=(sum(int(v['spentAtoms']) for v in result),sum(int(v['heldAtoms']) for v in result))
+            allknown &= bool(not project or all(tuple(p)==totals for p in project))
+            if os.path.lexists(io.file.parent/'cancelled.json') and allknown and all(int(v['heldAtoms'])==0 for v in result):
+                io.acquire();marker=STATE/'active-trial.json'
+                if marker.exists() and json.loads(read(marker)).get('trialPath')==str(io.file):write(marker,{'trialPath':str(io.file),'closed':True})
+            show({'phase':'report','closed':st['closed'],'jobs':result,'modelCalls':sum(v['modelCalls'] for v in result),'spentRub':str(core.D(totals[0])/core.ATOM),'heldRub':str(core.D(totals[1])/core.ATOM),'reconciled':allknown,'privateReport':str(io.file),'formalAcceptance':False});return
+        evidence=None
+        try:evidence=io.evidence(json.loads(read(io.file)).get('evidence') if a.mode=='run' and io.file.exists() else None)
+        except Exception as e:show({'offline':'blocked','code':getcode(e)})
+        if a.mode in ('preflight','prepare-fixtures'):
+            good=True
+            if a.mode=='prepare-fixtures':
+                need(a.renew_existing_test_seals,'AGENT_EXPLICIT_METADATA_RENEWAL_REQUIRED');io.acquire()
+                marker=STATE/'active-trial.json'
+                need(not marker.exists() or json.loads(read(marker)).get('closed') is True,'AGENT_OTHER_TRIAL_REQUIRES_RECONCILIATION')
+                for dataset in datasets:
+                    if dataset=='empty_workspace':continue
+                    try:io.renew(dataset)
+                    except Exception as e:show({'dataset':dataset,'renewal':'blocked','code':getcode(e)});good=False
+            for ds in ALLOWED:
+                try:
+                    v=io.inventory(ds);good &= bool(v['capFits']);show({'dataset':ds,'state':'ready' if v['capFits'] else 'limit_below_largest_scenario',**v})
+                except Exception as e:show({'dataset':ds,'state':'blocked','code':getcode(e)});good=False
+            good=bool(good and len(set(io.owners.values()))==4);show({'sha':a.sha,'package':a.package,'groups':io.meta['rows'],'offlineVerified':bool(evidence),'allDatasetsReady':good,'publicResearch':'reviewed_free_source_no_fetch' if io.webDigest else 'disabled','paidCalls':0,'changedData':False})
+            if not good or not evidence:sys.exit(2)
+            return
+        need(evidence,'AGENT_EXACT_OFFLINE_GATE_REQUIRED');io.acquire()
+        if io.cancelled():raise ValueError('AGENT_CAMPAIGN_CANCELLED')
+        marker=STATE/'active-trial.json'
+        if marker.exists():
+            old=json.loads(read(marker));need(set(old)=={'trialPath','closed'} and (old['closed'] is True or old['trialPath']==str(io.file)),'AGENT_OTHER_TRIAL_REQUIRES_RECONCILIATION')
+        if a.renew_existing_test_seals and not io.file.exists():
+            for ds in datasets:
+                if ds!='empty_workspace':io.renew(ds)
+        if io.file.exists():
+            st=json.loads(read(io.file));need(st['sha']==a.sha and st['capRub']==a.max_rub and st['slots']==a.slots and st['datasets']==datasets and st['manifest']==io.meta['manifestSha256'] and st['evidence']==evidence and st['package']==a.package and st['price']==io.price and st['source']==io.source and st['bound']==io.unit and st.get('webDigest')==io.webDigest,'AGENT_FROZEN_CAMPAIGN_CHANGED');io.state=st
+        else:
+            for ds in datasets:io.inventory(ds)
+            st=core.new_state(a.sha,a.package,a.trial,a.max_rub,a.slots,datasets,io.meta['manifestSha256'],evidence);now=dt.datetime.now(dt.timezone.utc);st.update(webDigest=io.webDigest,campaignId=str(uuid.uuid4()),price=io.price,source=io.source,bound=io.unit,campaignStartsAt=stamp(now),campaignExpiresAt=stamp(now+dt.timedelta(hours=24)),fixtures={ds:[io.owners[ds],io.snap[ds]['generation'],io.snap[ds]['dataRevision'],io.snap[ds]['globalRevision'],io.snap[ds]['sealSha256'],io.snap[ds]['parentScope'],io.snap[ds]['budgetCohort']] for ds in datasets});io.save(st)
+        write(marker,{'trialPath':str(io.file),'closed':False})
+        unit=io.node('unit',dict(price=io.price))['quoteAtoms'];r=core.execute(st,io.cases,int(unit),io)
+        turns=[t for j in st['jobs'] for t in j['turns'].values()];obs=[t['observed'] for t in turns if 'observed'in t]
+        show({**r,'completedTurns':len(obs),'passedTurns':sum(t['status']=='PASS' for t in turns),'failedTurns':sum(t['status']=='FAIL' for t in turns),'dependentNotSent':sum(t['status']=='BLOCKED_DEPENDENCY' for t in turns),'serverOnlyTurns':sum(v['calls']==0 for v in obs),'modelTurns':sum(v['calls']>0 for v in obs),'modelCallsReconciled':sum(v['calls'] for v in obs),'inputTokens':sum(v['inputTokens'] for v in obs),'outputTokens':sum(v['outputTokens'] for v in obs),'spentRubReconciled':str(core.D(sum(int(v['spentAtoms']) for v in obs))/core.ATOM),'publicWebTransfers':sum(t.get('webTransfers',0) for t in turns),'capRub':a.max_rub,'privateReport':str(io.file)})
+        if r['status'] in ('FINISHED','OWNER_CAP_REACHED_NO_NEW_DISPATCH','ACCOUNT_CAPACITY_BLOCKED_NO_SEND'):write(marker,{'trialPath':str(io.file),'closed':True})
+        if r['status']!='FINISHED':sys.exit(4)
+        if any(v=='FAIL' for v in st['closed'].values()):sys.exit(3)
+    finally:io.stop()
+if __name__=='__main__':
+    try:main()
+    except Exception as e:show({'status':'STOP_NO_BLIND_RETRY','code':getcode(e),'formalAcceptance':False});sys.exit(2)

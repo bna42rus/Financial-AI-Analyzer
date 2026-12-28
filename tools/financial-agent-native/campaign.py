@@ -1,0 +1,109 @@
+"""Campaign state machine. Only registered whole scenarios; no live I/O here."""
+import datetime as dt, json, decimal, re, uuid
+D=decimal.Decimal; ATOM=10**9
+def need(test,code):
+    if not test: raise ValueError(code)
+def atoms(cap):
+    need(type(cap)is str and re.fullmatch(r'(?:0|[1-9]\d{0,3})(?:\.\d{1,2})?',cap) and 0<D(cap)<=1000,'AGENT_FINITE_OWNER_CAP_REQUIRED')
+    return int(D(cap)*ATOM)
+def grade(turn,ans):
+    code=turn['expect'];a=ans.get('advice') or {};blocks=a.get('blocks',[]);text=ans.get('answer','').lower().replace('\xa0',' ').replace('\u202f',' ')
+    checks={'published':ans.get('state')=='reconciled','question':ans.get('question')==turn['text'],'no_implicit_write':not ans.get('hasProposal',False)}
+    if code=='deposit_1326_zero_calls':checks.update(ending=(ans.get('calculation') or {}).get('endingMinor')=='132600',serverOnly=ans.get('calls')==0)
+    elif code=='food_threshold':
+        q=ans.get('query') or {};checks.update(expenses=q.get('metric')=='expenses',bank=q.get('filter',{}).get('bankId')=='tbank',threshold=q.get('filter',{}).get('amountFrom')=='100001',amount=(ans.get('analysis') or {}).get('value')=='240000')
+    elif code in ('six_million_95_months','mortgage_6500000'):
+        exact=95 if code.startswith('six_') else 6500000
+        # A wrong number elsewhere in prose does not satisfy this predicate.
+        key='months' if exact==95 else 'money';cv=ans.get('calculation') or {};nf=ans.get('facts') or []
+        seen=any(f.get('unit')==key and str(f.get('value'))==str(exact if exact==95 else exact*100) for f in nf)
+        if exact==95:seen|=any(str(v.get('value'))=='95' and ('месяц' in v.get('label','').lower() or v.get('id')=='months') for v in cv.get('metrics',[]))
+        else:seen|=str((cv.get('input') or {}).get('principalRubles','')).split('.')[0]==str(exact)
+        checks['native_value_and_unit']=seen
+    else:
+        status=a.get('status');checks.update(agent=a.get('version')=='cashneuro-agent/1',result=status in ('complete','partial','clarify'),conclusion=any(b.get('kind')=='conclusion' and b.get('text') for b in blocks))
+        if status=='clarify':checks['specific_question']='?' in text and code in ('unknown_income_or_plan','history_or_qualified_advice','useful_advice')
+        else:
+            checks['recommendation']=any(b.get('kind')=='recommendation' for b in blocks)
+            if code=='housing_roles_advice':
+                facts=ans.get('facts') or [];roles={f.get('field'):f.get('value') for f in facts if f.get('sourceKind')=='user' and f.get('unit')=='money'}
+                checks['roles_exact']=all(roles.get(k)==v for k,v in {'targetRubles':'350000000','priceRubles':'1000000000','initialRubles':'5000000','monthlyIncomeRubles':'20000000','monthlyLivingRubles':'10000000'}.items())
+                checks['baseline_months']='35 мес' in text and any(f.get('unit')=='months' and f.get('value')=='35' and f.get('sourceKind')=='calculation' for f in facts)
+                checks['has_distinct_strategies']=sum(bool(re.search(p,text)) for p in (r'вклад|депозит',r'инвестиц|акци|облигац',r'сокра[тщ]|эконом',r'рост доход|заработ',r'накопительный сч[её]т'))>=2
+            if code=='history_or_qualified_advice':
+                checks['history_or_disclosed_gap']=any(t.get('tool') in ('analytics.cashflow','ledger.query','ledger.details','obligations.read','history.read') and t.get('state')=='done' for t in ans.get('toolSteps',[])) or status=='partial' or bool(a.get('unresolved')) or any(f.get('sourceKind')=='ledger' for f in ans.get('facts',[]))
+            if code=='source_or_explicit_limitation':
+                checks['verified_citation_or_explicit_gap']=any(s.get('url','').startswith('https://') and s.get('retrievedAt') for s in a.get('sources',[])) or ((status=='partial' or a.get('unresolved')) and bool(re.search(r'источник|ставк|услови',text)))
+    return {'status':'PASS' if all(checks.values()) else 'FAIL','checks':checks,'quality':'HUMAN_REVIEW_REQUIRED' if a else 'NOT_APPLICABLE','webTransfers':sum(t.get('publicTransfers',0) for t in ans.get('toolSteps',[])),'formalAcceptance':False}
+def new_state(sha,pkg,trial,cap,slots,ds,manifest,evidence):
+    return {'version':'cashneuro-native-agent-campaign/1','sha':sha,'package':pkg,'trial':trial,'capRub':cap,'slots':slots,'datasets':ds,'manifest':manifest,'evidence':evidence,'jobs':[],'closed':{},'blocked':False}
+def execute(st,suites,unit,io):
+    cap=atoms(st['capRub']);maximum=unit*st['slots'];need(maximum>0,'AGENT_ZERO_QUOTE')
+    while True:
+        if io.cancelled():return {'status':'CANCELLED_NO_NEW_DISPATCH','formalAcceptance':False}
+        j=next((x for x in st['jobs'] if x['state']!='closed'),None)
+        spent=sum(int(x['spent']) for x in st['jobs'] if x['state']=='closed')
+        if j is None:
+            ds=next((d for d in st['datasets'] if any(s['id'] not in st['closed'] for s in suites[d])),None)
+            if ds is None:return {'status':'FINISHED','scenarios':dict(st['closed']),'spentAtoms':str(spent),'formalAcceptance':False}
+            capacity=io.capacity(ds,[s['id'] for s in suites[ds] if s['id'] not in st['closed']]);picks=[];n=0
+            for s in suites[ds]:
+                if s['id'] in st['closed']:continue
+                k=len(s['turns'])
+                if n+k<=25 and (n+k)*maximum<=capacity and spent+(n+k)*maximum<=cap:picks.append(s);n+=k
+            if not picks:return {'status':('ACCOUNT_CAPACITY_BLOCKED_NO_SEND' if capacity<cap-spent else 'OWNER_CAP_REACHED_NO_NEW_DISPATCH'),'spentAtoms':str(spent),'notRun':[s['id'] for d in st['datasets'] for s in suites[d] if s['id'] not in st['closed']],'formalAcceptance':False}
+            j={'run':str(uuid.uuid4()),'ds':ds,'state':'planned','cases':[s['id'] for s in picks],'chats':[{'id':str(uuid.uuid4()),'ids':[str(uuid.uuid4()) for _ in s['turns']]} for s in picks],'turns':{},'remainingCapRub':str(D((cap-spent)//10000000)/100)}
+            st['jobs'].append(j);io.save(st)
+        picks=[next(s for s in suites[j['ds']] if s['id']==name) for name in j['cases']]
+        if j['state']=='planned':
+            io.prepare(j,picks);j['state']='frozen';io.save(st)
+        if j['state']=='frozen':
+            need(not io.cancelled(),'AGENT_PAUSED');io.publish(j);j['state']='approved';io.save(st)
+        rec=io.report(j);need(int(rec['heldAtoms'])==int(rec['projectHeldAtoms'])==0 and int(rec['projectSpentAtoms'])==spent+int(rec['spentAtoms'])<=cap,'AGENT_ACCOUNTING_RECONCILIATION_REQUIRED')
+        for s,chat in zip(picks,j['chats'],strict=True):
+            failed=False
+            for ix,t in enumerate(s['turns']):
+                ident=chat['ids'][ix];entry=j['turns'].get(ident)
+                if entry and entry.get('status') in ('PASS','FAIL','BLOCKED_DEPENDENCY'):
+                    failed|=entry['status']!='PASS';continue
+                if failed:j['turns'][ident]={'status':'BLOCKED_DEPENDENCY'};io.save(st);continue
+                if io.cancelled():return {'status':'CANCELLED_NO_NEW_DISPATCH','formalAcceptance':False}
+                obs=next(r for r in rec['results'] if r['id']==ident)
+                if obs['state']=='unseen':
+                    need(not entry,'AGENT_SENT_WITHOUT_RECEIPT_NO_RESEND')
+                    # Fsync a marker BEFORE any network. An exception/crash can
+                    # only lead to reconciliation, never resubmission.
+                    j['turns'][ident]={'status':'send_requested'};io.save(st);io.send(j,chat,ident,t)
+                    rec=io.report(j);obs=next(r for r in rec['results'] if r['id']==ident)
+                need(obs['state']=='reconciled' and int(rec['heldAtoms'])==0 and spent+int(rec['spentAtoms'])<=cap,'AGENT_ACCOUNTING_RECONCILIATION_REQUIRED')
+                result={**grade(t,obs),'case':s['id'],'turn':ix+1,'observed':obs};j['turns'][ident]=result;io.save(st);io.emit(result);failed=result['status']!='PASS'
+        rec=io.report(j);need(int(rec['projectSpentAtoms'])==spent+int(rec['spentAtoms']) and int(rec['projectHeldAtoms'])==int(rec['heldAtoms'])==0 and all(r['state'] in ('reconciled','unseen') for r in rec['results']) and spent+int(rec['spentAtoms'])<=cap,'AGENT_ACCOUNTING_RECONCILIATION_REQUIRED')
+        # Retire authorization and absent/skipped requests before the unused
+        # headroom can be made available to another group.
+        io.retire(j);j['state']='closed';j['spent']=rec['spentAtoms'];j['calls']=rec['modelCalls']
+        for s,chat in zip(picks,j['chats'],strict=True):st['closed'][s['id']]='PASS' if all(j['turns'][r]['status']=='PASS' for r in chat['ids']) else 'FAIL'
+        io.save(st)
+
+def validate_root_plan(p,j,st,tariff,bound,picks,fixture,owner,now):
+    """Authoritative independent validation BEFORE root publishes any bytes.
+    A sidecar's JSON is not itself an authorization or path component."""
+    import hashlib
+    need(isinstance(tariff,dict) and set(tariff)=={'inputRubPerMillion','outputRubPerMillion','version','currency'} and tariff['currency']=='RUB' and re.fullmatch(r'[A-Za-z0-9._-]{1,64}',tariff['version']),'AGENT_TARIFF_CHANGED')
+    rates=[]
+    for k in ('inputRubPerMillion','outputRubPerMillion'):
+        v=tariff[k];need(type(v)is str and re.fullmatch(r'(?:0|[1-9]\d{0,6})(?:\.\d{1,9})?',v) and 0<D(v)<=10000,'AGENT_TARIFF_CHANGED')
+        rates.append(int(D(v)*ATOM))
+    need(bound=={'modelVersion':'openai/gpt-oss-120b','inputTokens':131072,'outputTokens':2400},'AGENT_PROVIDER_QUOTE_CHANGED')
+    unit=(rates[0]*bound['inputTokens']+rates[1]*bound['outputTokens']+999999)//1000000
+    req=[];need(len(j['chats'])==len(picks) and [s['id'] for s in picks]==j['cases'],'AGENT_FROZEN_SUITE_CHANGED')
+    for s,ch in zip(picks,j['chats'],strict=True):
+        need(len(ch['ids'])==len(s['turns']) and all(str(uuid.UUID(i))==i for i in [ch['id'],ch['epoch'],*ch['ids']]),'AGENT_FROZEN_CHAT_CHANGED')
+        req.extend({'publicResearch':bool(st.get('webDigest')) and t['expect']=='source_or_explicit_limitation','id':ident,'chatId':ch['id'],'chatEpoch':ch['epoch'],'questionSha256':hashlib.sha256(t['text'].encode()).hexdigest()} for ident,t in zip(ch['ids'],s['turns'],strict=True))
+    quote=unit*len(req)*st['slots'];need(0<quote<=atoms(j['remainingCapRub'])<=atoms(st['capRub']) and len(set(q['id'] for q in req))==len(req)<=25,'AGENT_FROZEN_QUOTE_CHANGED')
+    uid,gen,rev,gr,seal,parent,cohort=fixture;need(uid==owner and str(uuid.UUID(gen))==gen and str(uuid.UUID(st['campaignId']))==st['campaignId'] and str(uuid.UUID(j['run']))==j['run'] and j['run']!=st['campaignId'],'AGENT_FROZEN_DATASET_CHANGED')
+    a=dt.datetime.fromisoformat(p['startsAt']);b=dt.datetime.fromisoformat(p['expiresAt'])
+    need(dt.datetime.fromisoformat(st['campaignStartsAt'])<=a<=now<b<=dt.datetime.fromisoformat(st['campaignExpiresAt']) and b-a<=dt.timedelta(minutes=110,seconds=1),'AGENT_DRAFT_EXPIRED_NO_SEND')
+    exact={'version':'cashneuro-native-agent-permit/1','runId':j['run'],'campaignId':st['campaignId'],'campaignStartsAt':st['campaignStartsAt'],'campaignExpiresAt':st['campaignExpiresAt'],'campaignCapRub':st['capRub'],'userId':owner,'dataset':j['ds'],'releaseSha':st['sha'],'sourceSha256':st['source'],'manifestSha256':st['manifest'],'offlineSha256':st['evidence'],'parentScope':parent,'budgetCohort':cohort,'webPolicySha256':st.get('webDigest') if any(r['publicResearch'] for r in req) else None,'generation':gen,'dataRevision':rev,'globalRevision':gr,'sealSha256':seal,
+       'policy':{'version':'cashneuro-agent/1','maxModelCalls':st['slots'],'maxToolActions':12,'maxConcurrentTools':2,'maxExternalRequests':2 if any(r['publicResearch'] for r in req) else 0,'turnDeadlineMs':110000,'maxContextBytes':98304,'maxReceiptBytes':2097152},
+       'bound':bound,'price':tariff,'quoteAtoms':str(quote),'capRub':j['remainingCapRub'],'startsAt':p['startsAt'],'expiresAt':p['expiresAt'],'requests':req}
+    need(json.dumps(exact,sort_keys=True)==json.dumps(p,sort_keys=True),'AGENT_FROZEN_GRANT_CHANGED');return quote

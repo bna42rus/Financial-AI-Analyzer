@@ -13,7 +13,7 @@
     {"id":"R8","case":"desktop and mobile","oracle":["real login and stock analyzer","real progress request","choose next step in same chat","reload without dispatch","no horizontal overflow","button at least 44 px"]},
     {"id":"R9","case":"recovery and user answer","oracle":["source failure or budget exhaustion gives useful partial when possible","model uncertainty not certified as true","cancellation never resends","no ungrounded amount or guarantee in narrative"]}
   ],
-  "integrationTestPattern": "^([A-F]: |ordinary analyzer uses a genuinely owned unlisted bank|source conditions: local editing|only the server allowlist selects)",
+  "integrationTestPattern": "^([A-FN]: |ordinary analyzer uses a genuinely owned unlisted bank|source conditions: local editing|only the server allowlist selects)",
   "humanAdviceRubric": {"scale":[0,1,2],"axes":["goal","personal_context","meaningfully_distinct_strategies","comparability_and_risk","actionable_next_step","clarity_and_minimal_questions"],"mandatoryTwo":["goal","personal_context_when_applicable","grounding","material_risks"],"zeroApplicableAxis":"FAIL","disputed":"HUMAN_REVIEW","hardFailure":"FAIL"},
   "formalAcceptance": false
 }

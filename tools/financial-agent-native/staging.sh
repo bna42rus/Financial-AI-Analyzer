@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# No secrets or sudo until the immutable local candidate and arguments are
+# checked. This script NEVER targets production or manufactures free evidence.
+set -Eeuo pipefail; umask 077
+mode=${1:?plan|preflight|prepare-fixtures|update-and-prepare|update-and-preflight|update-and-run|run|status|cancel}; repo=${2:?checkout}; sha=${3:?exact_candidate_commit}; tree=${4:?exact_candidate_tree}; shift 4
+[[ "$sha" =~ ^[0-9a-f]{40}$ && "$tree" =~ ^[0-9a-f]{40}$ ]]
+test "$(git -C "$repo" rev-parse "$sha^{commit}")" = "$sha"
+test "$(git -C "$repo" rev-parse "$sha^{tree}")" = "$tree"
+git -C "$repo" merge-base --is-ancestor d66afaa9c3563f666c395eb17d4a1da3422581a6 "$sha"
+case "$mode" in plan|preflight|prepare-fixtures|update-and-prepare|update-and-preflight|update-and-run|run|status|cancel);;*)exit 2;;esac
+pkg=smoke-v1;ds=all;trial=first;cap='';slots=3;confirm='';from='';free=0;renew=0;web=0
+while (($#)); do case "$1" in
+--package)pkg=${2:?};shift 2;; --dataset)ds=${2:?};shift 2;; --trial)trial=${2:?};shift 2;;
+--max-rub)cap=${2:?};shift 2;; --slots)slots=${2:?};shift 2;; --confirm)confirm=${2:?};shift 2;;
+--update-from)from=${2:?};shift 2;; --allow-free-once) free=1;shift;; --reviewed-free-public-search) web=1;shift;; --renew-existing-test-seals) renew=1;shift;;
+*)echo AGENT_UNKNOWN_OPTION >&2;exit 2;;esac;done
+[[ "$pkg" =~ ^(smoke-v1|advice-v1)$ && "$ds" =~ ^(all|empty_workspace|standard_ledger|goal_history|credit_ledger)$ && "$trial" =~ ^[a-z][a-z0-9-]{0,40}$ && "$slots" =~ ^[1-8]$ ]]
+[[ "$cap" =~ ^(0|[1-9][0-9]{0,3})(\.[0-9]{1,2})?$ ]]
+python3 -I -c 'from decimal import Decimal as D;import sys;sys.exit(0 if 0<D(sys.argv[1])<=1000 else 2)' "$cap"
+if [[ $mode == preflight && ( $free == 1 || $renew == 1 ) ]];then echo AGENT_PREFLIGHT_READ_ONLY >&2;exit 2;fi
+if [[ $mode == plan ]];then
+ git -C "$repo" show "$sha:tools/financial-agent-native/suites.json" | python3 -c 'import json,sys;r=json.load(sys.stdin);print(json.dumps({k:{d:{"scenarios":len(v),"turns":sum(len(c["turns"]) for c in v)} for d,v in r[k].items()} for k in ("datasets","broad")}))';exit
+fi
+root=/srv/cashneuro/staging/backend-releases;release="$root/$sha"
+if [[ $mode == update-and-run || $mode == update-and-preflight || $mode == update-and-prepare ]];then
+ [[ "$confirm" == "$pkg" && "$from" =~ ^[0-9a-f]{40}$ ]]; git -C "$repo" merge-base --is-ancestor "$from" "$sha"
+ active=$(systemctl show --no-pager -p WorkingDirectory --value cashneuro-staging-api@finance.service)
+ if [[ "$active" != "$release/apps/api" ]]; then
+  [[ "$active" == "$root/$from/apps/api" ]] || { echo STAGING_BASE_CHANGED >&2;exit 1; }
+  curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:3000/health | python3 -c 'import json,sys;x=json.load(sys.stdin);assert x.get("status")=="ok" and x.get("profile")=="finance" and x.get("analyzerNext")=="all-staging"'
+  test -x /usr/bin/pdftotext;test -x /usr/bin/prlimit;test "$(node -p 'process.versions.node.split(".")[0]')" = 24;test "$(pnpm --version)" = 11.25.0
+  b=$(mktemp -d "$HOME/cashneuro-native-agent.XXXXXXXX");trap 'rm -rf -- "$b"' EXIT;git -C "$repo" archive "$sha"|tar --no-same-owner -x -C "$b"
+  sudo cmp -s "$b/packages/finance-core/src/catalog/merchant-dictionary.json" /var/lib/cashneuro/merchant-dictionary/active.json
+  sudo cmp -s "$b/scripts/sync-merchant-dictionary.py" /usr/local/lib/cashneuro/merchant-dictionary/sync.py
+  api=$(sudo /usr/bin/python3 -B "$b/scripts/update-staging-release.py" --inspect-api-origin)
+  admin=$(sudo /usr/bin/python3 -B "$b/scripts/update-staging-release.py" --inspect-control-origin)
+  (cd "$b";pnpm install --frozen-lockfile --ignore-scripts;VITE_API_ORIGIN="$api" node scripts/build-connected-web.mjs finance "$sha";VITE_API_ORIGIN="$admin" VITE_FINANCE_ORIGIN="$api" node scripts/build-connected-web.mjs control "$sha")
+  [[ "$(systemctl show --no-pager -p WorkingDirectory --value cashneuro-staging-api@finance.service)" == "$root/$from/apps/api" ]]
+  sudo /usr/bin/python3 -B "$b/scripts/update-staging-release.py" --source "$b" --sha "$sha" --full-staging --preserve-active-ai --analyzer-next-all
+ fi
+ case "$mode" in update-and-run)mode=run;;update-and-prepare)mode=prepare-fixtures;;*)mode=preflight;;esac
+fi
+if [[ $mode == preflight && ! -f "$release/tools/financial-agent-native/staging_owner.py" ]];then echo AGENT_CANDIDATE_NOT_INSTALLED_NO_DISPATCH;exit 2;fi
+if [[ $mode == run || ( $mode == preflight || $mode == prepare-fixtures ) && $free == 1 ]];then
+ [[ $mode == preflight || "$confirm" == "$pkg" ]]
+ if ((free));then
+  # Only explicit live-candidate checking may queue a missing exact receipt.
+  # Passed, queued and running records are reused. Failed records never restart.
+  gate(){ printf 'offline %s %s\n' "$1" "$sha"|sudo -u codex-staging -- /usr/local/sbin/cashneuro-dot-agent; }
+  started=0; deadline=$((SECONDS+2700))
+  while :;do out=$(gate status);printf '%s\n' "$out";p=$(printf '%s' "$out"|python3 -c 'import json,sys;x=json.load(sys.stdin);print(x.get("phase",""))')
+    case "$p" in passed)break;;queued|running);;*)
+      if ((started)) || ! printf '%s' "$out"|python3 -c 'import json,sys;x=json.load(sys.stdin);sys.exit(0 if x.get("phase") in ("missing","not_started","idle") or x.get("code") in ("STAGING_OFFLINE_NOT_STARTED","STAGING_OFFLINE_REPORT_MISSING","STAGING_OFFLINE_NOT_FOUND") else 1)';then echo AGENT_OFFLINE_INSPECTION_REQUIRED;exit 1;fi
+      gate start;started=1;;esac
+    ((SECONDS<deadline))||{ echo AGENT_OFFLINE_STILL_RUNNING;exit 1; };sleep 10
+  done
+ fi
+fi
+args=("$mode" "$sha" --package "$pkg" --trial "$trial" --slots "$slots" --max-rub "$cap" --dataset "$ds")
+if ((web));then args+=(--reviewed-free-public-search);fi
+[[ -z "$confirm" ]]||args+=(--confirm "$confirm")
+if ((renew));then [[ ( $mode == run || $mode == prepare-fixtures ) && "$confirm" == "$pkg" ]];args+=(--renew-existing-test-seals);fi
+sudo /usr/bin/python3 -IB "$release/tools/financial-agent-native/staging_owner.py" "${args[@]}"

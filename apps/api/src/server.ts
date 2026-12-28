@@ -420,9 +420,9 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
             catch{throw new HttpError(403,'STAGING_DIAGNOSTIC_DENIED');}
           }
           if(acceptanceRun!==undefined){
-            if(stagingRuntime||config.environment!=='staging'||!nextSelected||typeof acceptanceRun!=='string'||
+            if(stagingRuntime||config.environment!=='staging'&&!(config.environment==='test'&&(await import('./analyzer-assistant-provider.ts')).isNativeAgentLocalHarness(selectedProvider))||!nextSelected||typeof acceptanceRun!=='string'||
                !selectedProvider?.forAcceptanceRequest)throw new HttpError(403,'STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');
-            try{selectedProvider=await selectedProvider.forAcceptanceRequest(db,s.user.id,acceptanceRun,request.body);}
+            try{selectedProvider=await selectedProvider.forAcceptanceRequest(db,s.user.id,acceptanceRun,request.body);if(recognitionEngine&&(await import('./analyzer-native-agent-grant.ts')).nativeAgentGrant(selectedProvider))throw Error('AGENT_ROUTE_DENIED');}
             catch{throw new HttpError(403,'STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');}
           }
           // Release the outer global/auth/workspace transaction before ANY network.
@@ -445,7 +445,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
             ?await recognitionEngine.executeRecognitionHttpRequest(config.pool,s.user.id,request.body,selectedProvider!,config.wrappingKey,authorize,recognitionTestRuntime!)
             :nextSelected
             ?await nextEngine!.executeNextRequest(config.pool,s.user.id,request.body,selectedProvider!,config.wrappingKey,authorize,
-              selectedProvider===config.assistantProvider&&config.financialAgentEmails?.includes(s.user.email.toLowerCase())?agentPolicy:undefined,agentWeb)
+              (await import('./analyzer-native-agent-grant.ts')).nativeAgentGrant(selectedProvider)??(selectedProvider===config.assistantProvider&&config.financialAgentEmails?.includes(s.user.email.toLowerCase())?agentPolicy:undefined),acceptanceRun===undefined?agentWeb:(await import('./analyzer-native-agent-grant.ts')).nativeWebFor(selectedProvider))
             :assistant
             ?await assistant.executeAssistant(config.pool,s.user.id,request.body,config.assistantProvider!,authorize)
             :await tasks.executeAnalyzerTask(config.pool,s.user.id,request.body,config.taskProvider!,authorize);

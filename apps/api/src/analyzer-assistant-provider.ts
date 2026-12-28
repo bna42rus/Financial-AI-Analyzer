@@ -48,6 +48,16 @@ export class AssistantModelAdmissionError extends AssistantError {
   readonly diagnostic: unknown;
   constructor(diagnostic: unknown) { super('ASSISTANT_MODEL_CHANGED'); this.diagnostic=diagnostic; }
 }
+// Local PG/HTTP proof uses the real admission and reservation code. This
+// constructor only accepts an already-created synthetic provider, never a
+// staging provider. No request-body flag selects a harness in production.
+const nativeLocal=new WeakSet<AssistantProvider>();
+export const isNativeAgentLocalHarness=(p:AssistantProvider|undefined)=>!!p&&p.environment==='test'&&nativeLocal.has(p);
+export function createNativeAgentLocalHarness(parent:AssistantProvider,a:import('./analyzer-native-agent-grant.ts').NativeAgentAuthority){
+ if(parent.environment!=='test'||!providers.has(parent))throw Error('AGENT_TEST_PROVIDER_REQUIRED');
+ const out:AssistantProvider=Object.freeze({...parent,async forAcceptanceRequest(db:PoolClient,u:string,id:string,b:unknown){const {bindNativeAgent}=await import('./analyzer-native-agent-grant.ts');const child=await bindNativeAgent(parent,db,u,id,b,a);providers.add(child);return child;}});
+ providers.add(out);nativeLocal.add(out);return out;
+}
 export async function syntheticAcceptanceState(provider:AssistantProvider,db:PoolClient,userId:string){
  const permit=await provider.acceptanceWorkspace?.(db,userId);
  // Retain the wire name for deployed SSH preflight bundles. Routing does not use it.
@@ -227,6 +237,16 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
       });providers.add(single);return single;
     },async forAcceptanceRequest(db:PoolClient,userId:string,run:string,body:unknown){
       const approval=await readStagingAcceptancePermit(run);
+      const n=await import('./analyzer-native-agent-grant.ts'),native=await n.readNativeAgentPermit(run);
+      if(native){
+       if(approval||!settings.monthly||readiness.weak!=='ready')throw new AssistantError('STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');
+       const id=await n.releaseAgentIdentity();
+       const child=await n.bindNativeAgent(provider,db,userId,run,body,{...id,sourceSha256,now,read:n.readNativeAgentPermit,freeWeb:n.readNativeFreeWeb,synthetic:async(conn,owner,p)=>{
+        const enrolled=await provider.acceptanceWorkspace?.(conn,owner);
+        return p.dataset==='empty_workspace'?enrolled===undefined&&await (await import('./analyzer-native-agent-inventory.ts')).nativeEmptyFixture(conn,owner):
+         !!enrolled&&enrolled.dataSet===p.dataset&&enrolled.sealSha256===p.sealSha256;
+       }});providers.add(child);return child;
+      }
       if(!settings.monthly||!approval||approval.permit.runId!==run||
        !acceptancePermitMatches(approval.permit,sourceSha256,userId,body,now()))
        throw new AssistantError('STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');
@@ -278,7 +298,7 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
     async authorizeDispatch(db: PoolClient, policy = provider.policy,parallel=false) {
       checkAssistantStagingSettings(settings,now());
       if (!isDeepStrictEqual(settings,snapshot)) throw new AssistantError('ASSISTANT_STAGING_CONFIGURATION_DENIED');
-      if (settings.monthly) { await authorizeMonthlyDispatch(db, policy, now(),parallel); return; }
+      if (settings.monthly) { await authorizeMonthlyDispatch(db,policy,now(),parallel);if(policy.projectId===provider.policy.projectId)await (await import('./analyzer-native-agent-budget.ts')).assertNativeParentHeadroom(db,policy);return; }
       // reserveCost holds the project row lock through this check; concurrent
       // users cannot race the total-call ceiling. A trigger counts all tenants
       // without exposing their RLS-protected receipts, including the new reserve.

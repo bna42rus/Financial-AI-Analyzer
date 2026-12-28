@@ -101,11 +101,11 @@ export type NextTimings={version:'cashneuro-next-timings/2';understandMs:number;
  route:'server'|'primary'|'strong_direct'|'strong_escalated';routeReason?:NextModelRoute['reason'];reviewDecision:NextReviewDecision;conditionProof?:'source_goal_roles_v1'|'source_calculator_edits_v1'|'saved_pair_metric_v1'|'fresh_operand_terms_v1';reviewRisk?:import('./analyzer-condition-route.ts').ReviewRisk;
  readCache?:'hit'|'miss';firstFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'|WireNormalization>;retryFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'|WireNormalization>;normalization?:'bare_intent_v1';normalizations?:WireNormalization[];failureCode?:string;family?:string;
  calls:{phase:string;model:string;ms:number;bytes:number|null;reserved:boolean;contract?:string}[]};
-export type NextExecution={answer:Answer;result:NextRunResult;dependencyIds?:string[];timings?:NextTimings;agentTrace?:{protocol:'cashneuro-agent/1';contextVersion:'agent-context/1';promptSha256:string;tools:string[];modelCalls:number;toolActions:number;elapsedMs:number}};
+export type NextExecution={answer:Answer;result:NextRunResult;dependencyIds?:string[];timings?:NextTimings;agentTrace?:{protocol:'cashneuro-agent/1';contextVersion:'agent-context/1';promptSha256:string;tools:string[];modelCalls:number;toolActions:number;elapsedMs:number;nativeFacts?:{label:string;value:string;unit:string;sourceKind:string;field?:string;coverage:string}[]}};
 type NameSourceModule=typeof import('./analyzer-recognition-entity-source.ts');
 type BindNames=NameSourceModule['bindRecognitionCatalogNames'];
 type IssuedSource=ReturnType<NameSourceModule['issueRecognitionCatalogSource']>;
-export type NextStoreContext={session:PrototypeSession;environment:Environment;calendar:{now:Date;timezone:string};journal:AssistantJournal;strong?:StrongNextProvider;
+export type NextStoreContext={nativeAgentEvidence?:true;session:PrototypeSession;environment:Environment;calendar:{now:Date;timezone:string};journal:AssistantJournal;strong?:StrongNextProvider;
  /** Only stamped legacy claims may share deterministic read results between IDs. */
  readCacheBasis?:NextReadCacheBasis;
  // Optional recognition port is lazy: legacy turns do not pay for a second scan.
@@ -3487,7 +3487,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   const readCacheBasis=!recognition&&pgRevision(expected.legacyReadSettingsRevision)&&pgRevision(expected.erasureRevision)?
    Object.freeze({settingsRevision:expected.legacyReadSettingsRevision,erasureRevision:expected.erasureRevision}):undefined;
   const beforeExplicit=agentPolicy?session.snapshot():null;
-  const execution=structuredClone(await execute({session,environment:structuredClone(environment),calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},journal,strong,within:contextWithin,readCanonicalNames,readCacheBasis},primary));
+  const nativeEvidence=agentPolicy&&(await import('./analyzer-native-agent-grant.ts')).nativeAgentGrant(provider);
+  const execution=structuredClone(await execute({...(nativeEvidence?{nativeAgentEvidence:true as const}:{}),session,environment:structuredClone(environment),calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},journal,strong,within:nativeEvidence?(fn=>contextWithin(async db=>{await (await import('./analyzer-native-agent-grant.ts')).nativeToolCheck(provider,db);return fn(db);})):contextWithin,readCanonicalNames,readCacheBasis},primary));
   if(!('advice' in execution.result))session.clearAgentTurn();
   const checkpoint=sealNextSession(session,key),result=execution.result;
   if(result.asOfRevision!==expected.dataRevision||result.status==='discarded')fail('AI_STATE_CHANGED');

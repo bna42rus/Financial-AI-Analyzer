@@ -26,7 +26,7 @@ export function checkAssistantStagingSettings(value: unknown, now = new Date()):
     // short trial expiration a permanent operating deadline.
     const historical = new Date(Math.max(Date.parse(String(legacy.tariffCheckedAt)), Date.parse((legacy.cost as CostPolicy)?.projectPeriodStart)) + 1);
     const checked = checkAssistantStagingSettings(legacy, historical);
-    if (checked.allowedEmails.length !== 1 || !checked.cost.projectId.startsWith('staging/')||checked.cost.projectId.startsWith('staging/acceptance/')) throw new AssistantError('ASSISTANT_MONTHLY_CONFIGURATION_DENIED');
+    if (checked.allowedEmails.length !== 1 || !checked.cost.projectId.startsWith('staging/')||(checked.cost.projectId.startsWith('staging/acceptance/')||checked.cost.projectId.startsWith('staging/agent-acceptance/'))) throw new AssistantError('ASSISTANT_MONTHLY_CONFIGURATION_DENIED');
     return { ...checked, monthly: monthly as MonthlyAuthorization };
   }
   const r = object(value, ['realm','apiKey','allowedEmails','sourceSha256','modelMetadataSha256','admission','maximumCalls','expiresAt','tariffCheckedAt','tariffSource','cost']);
