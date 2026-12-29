@@ -4,6 +4,9 @@ export const cloudOssModel='openai/gpt-oss-120b';
 // Classifier/old receipts keep their original price. New analyzer dispatches
 // have an independent, immutable, dated internal provider+tariff identity.
 export const flashModel='deepseek-ai/DeepSeek-V4.1-Flash-1214';
+// Cloud.ru's observed wire label for this dated, provider-locked deployment.
+// Never use this family label as a requested model or as a price selector.
+export const flashReportedAlias='deepseek-ai/DeepSeek-V4.1-Flash' as const;
 export const flashPrice=Object.freeze({version:'cloud-internal-261229-flash1214',currency:'RUB',inputRubPerMillion:'24.4122',outputRubPerMillion:'122'} as const);
 export const flashContext=1048576;
 export const flashInputBound=131072; // also sent as the Cloud.ru prompt-token cap

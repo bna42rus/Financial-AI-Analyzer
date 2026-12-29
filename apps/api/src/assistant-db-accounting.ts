@@ -16,16 +16,19 @@ export function assistantCallStep(index:number):'assistant_0'|'assistant_1'|'ass
  if(!Number.isInteger(index)||index<0||index>2)throw new AssistantError('ASSISTANT_CALL_LIMIT');
  return `assistant_${index}` as ReturnType<typeof assistantCallStep>;
 }
-export async function assertUserDispatchCapacity(db:PoolClient,userId:string,parallel:boolean,id?:string,step?:string){
+export async function assertUserDispatchCapacity(db:PoolClient,userId:string,parallel:boolean,id?:string,step?:string,scopedProvider?:AssistantProvider){
  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['cloud-task-dispatch:'+userId]);
  if(id&&step&&(await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 AND step=$3',[userId,id,step])).rowCount)throw new HttpError(409,'AI_DELIVERY_UNKNOWN');
+ const retained=parallel&&scopedProvider&&id&&step&&/^agent_[0-7]$/u.test(step)?
+  await (await import('./analyzer-native-agent-grant.ts')).targetedRetainedForDispatch(db,scopedProvider,userId,id):null;
  const outstanding=(await db.query(`SELECT count(*)::int AS n,
   bool_or(c.state IS DISTINCT FROM 'reserved' OR $2 AND (c.dispatch_until IS NULL OR c.dispatch_until<=clock_timestamp())) AS needs_reconciliation
   FROM commerce.analyzer_request r
   LEFT JOIN commerce.ai_cost_reservation c USING(user_id,request_id,step)
   WHERE r.user_id=$1 AND (r.state='sent' OR r.usage_state='unknown')
+  AND NOT ($3::uuid IS NOT NULL AND r.request_id=$3 AND r.step='agent_0' AND c.state IS NOT DISTINCT FROM 'unknown')
   AND NOT (r.state='failed' AND c.state IS NOT DISTINCT FROM 'released' AND c.settled_atoms IS NOT DISTINCT FROM 0
-   AND c.reported_input_tokens IS NULL AND c.reported_output_tokens IS NULL)`,[userId,parallel])).rows[0];
+   AND c.reported_input_tokens IS NULL AND c.reported_output_tokens IS NULL)`,[userId,parallel,retained])).rows[0];
  if(outstanding?.n){
   if(outstanding.needs_reconciliation)throw new HttpError(409,'AI_COST_RECONCILIATION_REQUIRED');
   if(!parallel)throw new HttpError(409,'AI_COST_RESERVED');
@@ -41,7 +44,7 @@ export async function reserveAssistantCall(db:PoolClient,userId:string,id:string
  if(sharedMonthlyCost!==undefined?
    (tag!=='cashneuro-analyzer-next/1'||index!==0||!parallel||!cap?.matchesSyntheticSharedMonthlyCostGrant(sharedMonthlyCost,provider,provider.pool,userId)):
    cap?.requiresSyntheticSharedMonthlyCost(provider,userId))throw new HttpError(409,'AI_CHAT_PROTOCOL_CHANGED');
- await assertUserDispatchCapacity(db,userId,parallel,id,step);
+ await assertUserDispatchCapacity(db,userId,parallel,id,step,tag==='cashneuro-agent/1'?provider:undefined);
  await db.query(`INSERT INTO commerce.analyzer_request(user_id,request_id,step,fingerprint,state,provider,model,period_start,anchor_at,usage_state)
   VALUES($1,$2,$3,$4,'sent',$5,$6,$7,$8,'not_sent')`,[userId,id,step,fingerprint,tag,bound.modelVersion,cycle.periodExact,cycle.anchorExact]);
  await provider.prepareDispatch?.(db,policy,parallel);

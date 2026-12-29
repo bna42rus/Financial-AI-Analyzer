@@ -65,3 +65,20 @@ test('overlong context rejected before any hold/POST; no truncation as success, 
   const q=await roundtrip(x);assert.ok(q.error);assert.equal(q.value,undefined);assert.equal(q.error.usage?.modelVersion,flashModel);assert.equal(q.posts,1);assert.equal(q.holds,1);
  }
 });
+
+test('exact observed family alias is recognized only for the fixed 1214 route; actual raw name survives billing',async()=>{
+ const alias='deepseek-ai/DeepSeek-V4.1-Flash';
+ for(const provider of [undefined,null,'Cloud.ru','cloud.ru']){
+  const payload={...reply(alias),provider,usage:{prompt_tokens:41,completion_tokens:26,total_tokens:67}};
+  const r=await roundtrip(payload);
+  assert.deepEqual(r.value,{value:{ok:true},usage:{inputTokens:41,outputTokens:26,modelVersion:flashModel,wireModel:alias}});
+  assert.equal(tokenCost(flashPrice,41,26),4172901n);assert.equal(r.posts,1);assert.equal(r.holds,1);
+ }
+ for(const v of [reply('deepseek-flash'),reply('DeepSeek-V4.1-Flash'),reply(alias+'-1017'),reply(alias.toLowerCase()),reply(alias,'external'),reply(alias,'Cloud.ru',131073),reply(alias,'Cloud.ru',10,2401)]){
+  const r=await roundtrip(v);assert.equal(r.posts,1);assert.equal(r.holds,1);assert.ok(r.error);assert.equal(r.error.usage,undefined);
+ }
+ const invalid=await roundtrip({...reply(alias),choices:[{finish_reason:'length'}]});
+ assert.equal(invalid.error.usage.wireModel,alias);assert.equal(invalid.error.usage.modelVersion,flashModel);assert.equal(invalid.error.responsePhase,'FINISH');
+ const old=createCloudAssistantModel(key,async()=>Response.json(reply(alias)),'classification');
+ await assert.rejects(old.complete({...input,protocol:'cashneuro-category-classification/4'} as CompletionInput,async()=>{}),e=>(e as any).usage?.modelVersion===null);
+});

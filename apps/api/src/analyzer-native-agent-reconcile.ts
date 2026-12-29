@@ -5,6 +5,7 @@ import {nativeProjectPrefix} from './analyzer-native-agent-budget.ts';
 import {isDeepStrictEqual} from 'node:util';
 import type {PoolClient} from 'pg';
 import {acceptanceQuestionHash} from '../../../packages/analyzer/src/staging-acceptance-authorization.ts';
+import {flashModel,flashReportedAlias} from '../../../packages/analyzer/src/cloud-model-prices.ts';
 import {tokenCost,rubAmount} from '../../../packages/analyzer/src/cost.ts';
 import {parseNativeAgentPermit,nativeRequestPolicy,parseTargetedPermit,targetedVersion,type AgentSpendScope} from '../../../packages/analyzer/src/agent/native-permit.ts';
 const stop=():never=>{throw Error('AGENT_ACCOUNTING_RECONCILIATION_REQUIRED');};
@@ -32,7 +33,7 @@ export async function reconcileAgentJob(db:PoolClient,a:AgentSpendScope){
     if(!['sent','unknown'].includes(c.ast)||!['sent','unknown'].includes(slot.state)||c.settled_atoms!==null||slot.usage||c.usage_state!=='unknown')return stop();unresolved=true;h+=unit;continue;
    }
    if(c.state==='released'){if(c.ast!=='failed'||c.settled_atoms!=='0'||c.usage_state!=='not_sent'||slot.state!=='failed'||slot.usage)return stop();continue;}
-   const u=slot.usage;if(c.state!=='settled'||!['received','completed'].includes(c.ast)||!['received','failed'].includes(slot.state)||!u||u.modelVersion!==a.bound.modelVersion||u.modelVersion!==c.reported_model_version||u.modelVersion!==c.am||u.inputTokens!==c.reported_input_tokens||u.inputTokens!==c.ai||u.outputTokens!==c.reported_output_tokens||u.outputTokens!==c.ao||c.usage_state!=='reported'||!Number.isSafeInteger(u.inputTokens)||!Number.isSafeInteger(u.outputTokens)||u.inputTokens<0||u.outputTokens<0||u.inputTokens>a.bound.inputTokens||u.outputTokens>a.bound.outputTokens)return stop();
+   const u=slot.usage;if(c.state!=='settled'||!['received','completed'].includes(c.ast)||!['received','failed'].includes(slot.state)||!u||u.modelVersion!==a.bound.modelVersion||u.wireModel!==undefined&&(u.wireModel!==flashReportedAlias||u.modelVersion!==flashModel)||u.modelVersion!==c.reported_model_version||u.modelVersion!==c.am||u.inputTokens!==c.reported_input_tokens||u.inputTokens!==c.ai||u.outputTokens!==c.reported_output_tokens||u.outputTokens!==c.ao||c.usage_state!=='reported'||!Number.isSafeInteger(u.inputTokens)||!Number.isSafeInteger(u.outputTokens)||u.inputTokens<0||u.outputTokens<0||u.inputTokens>a.bound.inputTokens||u.outputTokens>a.bound.outputTokens)return stop();
    const n=tokenCost(a.price,u.inputTokens,u.outputTokens);if(c.settled_atoms!==n.toString()||n>unit)return stop();spend+=n;ins+=u.inputTokens;outs+=u.outputTokens;
   }
   settled+=spend;held+=h;modelCalls+=rows.filter(c=>c.state==='settled').length;tokenIn+=ins;tokenOut+=outs;
@@ -55,7 +56,7 @@ export async function reconcileAgentJob(db:PoolClient,a:AgentSpendScope){
   results.push({id:r.id,state,calls:rows.filter(c=>c.state==='settled').length,inputTokens:ins,outputTokens:outs,spentAtoms:String(spend),heldAtoms:String(h),...(complete?{
    exactLabels,foodCategoryVerified,claimStats:summary.receipt.result.timings?.agent?.claimStats??null,answerOrigin:summary.receipt.result.timings?.agent?.answerOrigin??null,actionIssues:summary.receipt.result.timings?.agent?.actionIssues??[],status:task.reply.result.status,hasProposal:!!an.proposal,facts:summary.receipt.result.timings?.agent?.nativeFacts??(summary.receipt.toolSteps??[]).flatMap((s:any)=>s.payload?.result?.facts??[]).map((f:any)=>({label:f.label,unit:f.unit,value:f.value,sourceKind:f.sourceKind})),question:task.body.text,answer:String(an.text??'').slice(0,12000),advice:an.advice,calculation:an.calculation,query:an.query,analysis:an.analysis,
    toolSteps:(summary.receipt.toolSteps??[]).map((s:any)=>({step:s.key,state:s.state,tool:s.payload?.result?.toolId,status:s.payload?.result?.status,warnings:s.payload?.result?.warnings,publicTransfers:s.payload?.result?.web?.transfers??0})),
-   slots:rows.map(c=>({step:c.step,state:c.state,input:c.ai,output:c.ao,model:c.am,spentAtoms:c.settled_atoms,priceVersion:c.price.version})),runtimeMs:summary.receipt.result.timings?.agent?.elapsedMs??summary.receipt.result.timings?.serverWallBeforeCommitMs??null}: {})});
+   slots:rows.map((c,i)=>({wireModel:calls[i]?.usage?.wireModel??c.am,step:c.step,state:c.state,input:c.ai,output:c.ao,model:c.am,spentAtoms:c.settled_atoms,priceVersion:c.price.version})),runtimeMs:summary.receipt.result.timings?.agent?.elapsedMs??summary.receipt.result.timings?.serverWallBeforeCommitMs??null}: {})});
  }
  const budget=(await db.query('SELECT limit_atoms::text,spent_atoms::text,reserved_atoms::text,blocked FROM commerce.ai_project_budget WHERE project_id=$1',[project])).rows;
  if(settled+held>BigInt(a.quoteAtoms)||budget.length>1||(!budget.length&&money.length)||budget.some(b=>b.blocked||b.limit_atoms!==rubAmount(a.campaignCapRub).toString()||BigInt(b.spent_atoms)<settled||BigInt(b.reserved_atoms)<held||BigInt(b.spent_atoms)+BigInt(b.reserved_atoms)>rubAmount(a.campaignCapRub)))return stop();

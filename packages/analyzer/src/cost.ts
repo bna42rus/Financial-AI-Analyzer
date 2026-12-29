@@ -5,7 +5,7 @@ import { object } from '../../finance-core/src/model.ts';
 export const rubAtoms = 1_000_000_000n;
 export const baseMonthlyCost = 100n * rubAtoms;
 export type TokenPrice = { version: string; currency: 'RUB'; inputRubPerMillion: string; outputRubPerMillion: string };
-export type Usage = { inputTokens: number; outputTokens: number; modelVersion: string | null };
+export type Usage = { inputTokens: number; outputTokens: number; modelVersion: string | null; wireModel?: string };
 export type DispatchBound = { inputTokens: number; outputTokens: number; modelVersion: string };
 export class CostError extends Error { code: string; constructor(code: string) { super(code); this.code = code; } }
 

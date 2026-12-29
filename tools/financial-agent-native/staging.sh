@@ -9,15 +9,16 @@ test "$(git -C "$repo" rev-parse "$sha^{commit}")" = "$sha"
 test "$(git -C "$repo" rev-parse "$sha^{tree}")" = "$tree"
 git -C "$repo" merge-base --is-ancestor d66afaa9c3563f666c395eb17d4a1da3422581a6 "$sha"
 case "$mode" in update-and-targeted-prepare|targeted-prepare|targeted-status|targeted-run|targeted-cancel|quality|plan|preflight|prepare-fixtures|update-and-prepare|update-and-preflight|update-and-run|run|status|cancel);;*)exit 2;;esac
-pkg=smoke-v1;ds=all;trial=first;cap='';slots=3;confirm='';from='';free=0;renew=0;web=0
+pkg=smoke-v1;ds=all;trial=first;cap='';slots=3;confirm='';from='';free=0;renew=0;web=0;retain=0
 while (($#)); do case "$1" in
 --package)pkg=${2:?};shift 2;; --dataset)ds=${2:?};shift 2;; --trial)trial=${2:?};shift 2;;
 --max-rub)cap=${2:?};shift 2;; --slots)slots=${2:?};shift 2;; --confirm)confirm=${2:?};shift 2;;
---update-from)from=${2:?};shift 2;; --allow-free-once) free=1;shift;; --reviewed-free-public-search) web=1;shift;; --renew-existing-test-seals) renew=1;shift;;
+--retain-prior-unknown)retain=1;shift;; --update-from)from=${2:?};shift 2;; --allow-free-once) free=1;shift;; --reviewed-free-public-search) web=1;shift;; --renew-existing-test-seals) renew=1;shift;;
 *)echo AGENT_UNKNOWN_OPTION >&2;exit 2;;esac;done
 [[ "$pkg" =~ ^(smoke-v1|advice-v1)$ && "$ds" =~ ^(all|empty_workspace|standard_ledger|goal_history|credit_ledger)$ && "$trial" =~ ^[a-z][a-z0-9-]{0,40}$ && "$slots" =~ ^[1-8]$ ]]
 [[ "$cap" =~ ^(0|[1-9][0-9]{0,3})(\.[0-9]{1,2})?$ ]]
 python3 -I -c 'from decimal import Decimal as D;import sys;sys.exit(0 if 0<D(sys.argv[1])<=1000 else 2)' "$cap"
+if ((retain));then [[ ( $mode == update-and-targeted-prepare || $mode == targeted-prepare || $mode == targeted-run ) && $trial == diag-smoke-08 && $confirm == targeted-smoke-v1 && $slots == 3 ]] || exit 2;fi
 if [[ $mode == *targeted-* ]];then
  [[ $free == 0 && $web == 0 && $pkg == smoke-v1 && $ds == all && $trial == diag-* && $slots -le 3 ]] || { echo TARGET_SCOPE_DENIED >&2;exit 2; }
  [[ $mode == targeted-status || $confirm == targeted-smoke-v1 ]] || { echo TARGET_CONFIRM_REQUIRED >&2;exit 2; }
@@ -67,6 +68,7 @@ if [[ $mode == run || ( $mode == preflight || $mode == prepare-fixtures ) && $fr
  fi
 fi
 args=("$mode" "$sha" --package "$pkg" --trial "$trial" --slots "$slots" --max-rub "$cap" --dataset "$ds")
+if ((retain));then args+=(--retain-prior-unknown);fi
 if ((web));then args+=(--reviewed-free-public-search);fi
 [[ -z "$confirm" ]]||args+=(--confirm "$confirm")
 if ((renew));then [[ ( $mode == run || $mode == prepare-fixtures ) && "$confirm" == "$pkg" || $mode == targeted-prepare && "$confirm" == targeted-smoke-v1 ]];args+=(--renew-existing-test-seals);fi

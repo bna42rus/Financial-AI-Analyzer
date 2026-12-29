@@ -125,6 +125,12 @@ class Tests(unittest.TestCase):
         self.assertEqual(control,{'evidence': '2aa0a3d87247ab30d4da15bc516c7049298d8dde46fa6eca730d61d4622917c4', 'acquire': '5c198662b1d526fa0c4ac8d9202b206856d5e6621e466c238e0d621e8a704d4b', 'save': 'a47eb86a17e4412ba583c0e1b3198bb9796cebe983102d4bf735d0a9e57b8e90', 'prepare': '8ec5522e102afe643ec24e74361ceedd178141344b71c31954ea512b8251b6dd', 'publish': '93ef398009ad2de612836944bcd1552238bc3b3a10a992329c1c256427c04ec7', 'send': '40698fbe89cfdcc80000cf0dff58eb4cabacc9c8602aa04c182c8abea06a61d2', 'report': 'd5ff122c07f9eef88b9b0064933bdb9f3de0781a726f255eec6645d01790c142', 'retire': '942fb265c3004e4d0703de4d5a1b69f3b18af629dbd90557d869f2b62f1d5b93'})
         tail=code.split("        need(evidence,'AGENT_EXACT_OFFLINE_GATE_REQUIRED');io.acquire()",1)[1]
         tail=tail.partition("if __name__=='__main__':")[0]
+        # Only the explicit, exact owner handover and its prebound UUID differ.
+        # Keep the original SHA assertion for the rest of the paid path.
+        hook="if a.retain_prior_unknown:load(q.with_name('retained_liability.py')).handover(sys.modules[__name__],io,marker,False)\n        elif marker.exists():"
+        binding="campaignId=getattr(io,'retainedCampaign',None) or str(uuid.uuid4())"
+        self.assertEqual(tail.count(hook),1);self.assertEqual(tail.count(binding),1)
+        tail=tail.replace(hook,"if marker.exists():").replace(binding,"campaignId=str(uuid.uuid4())")
         self.assertEqual(hashlib.sha256(tail.encode()).hexdigest(),'4fe8c1e96a2c35edeb7c84021bb3917d80adcdfbf3511a9a8faffed05d7c8e08')
     def test_maintenance_and_campaign_invocations_are_separate_and_an_explicit_cap_is_required(self):
         import os,tempfile,subprocess

@@ -9,6 +9,9 @@ def adapter(m,a):
  class Target(m.Native):
     def node(self,mode,obj):
         return super().node({'draft':'targeted-draft','report':'targeted-report'}.get(mode,mode),obj)
+    def inventory(self,ds,**scope):
+        if ds=='empty_workspace' and getattr(self,'retainedCampaign',None):scope['retainedCampaign']=self.retainedCampaign
+        return super().inventory(ds,**scope)
     def check_proof(self,h):
         m.need(type(h)is str and re.fullmatch('[a-f0-9]{64}',h),'AGENT_TARGETED_PROOF_REQUIRED')
         raw=m.read(m.PERMITS/('agent-targeted-proof-'+h+'.json'),16384);p=json.loads(raw)

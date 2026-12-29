@@ -8,6 +8,7 @@ import { AssistantError } from '../../../packages/analyzer/src/assistant-plan.ts
 import type { AssistantJournal, AssistantRequest, RunReceipt } from './assistant-workflow.ts';
 import { assistantRequestFingerprint, assistantWorkflowVersion } from './assistant-workflow.ts';
 import type { DispatchBound, Usage } from '../../../packages/analyzer/src/cost.ts';
+import { flashModel,flashReportedAlias } from '../../../packages/analyzer/src/cloud-model-prices.ts';
 import { usageTokens } from '../../../packages/analyzer/src/cost.ts';
 import {checkedAgentSteps} from '../../../packages/analyzer/src/agent/progress.ts';
 import {parseAgentLimits} from '../../../packages/analyzer/src/agent/limits.ts';
@@ -55,7 +56,8 @@ function checkedVersionedReceipt(raw: unknown, fingerprint: string,agent:boolean
     if (typeof c.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(c.fingerprint) || !(agent?['agent_action']:['understand', 'repair', 'check_changes', 'categories', 'explain']).includes(String(c.phase)) ||
         !['sent', 'received', 'unknown', 'failed'].includes(String(c.state)) || c.state === 'received' && (!c.usage || !('value' in c))) throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
     if(c.usage!==undefined){
-      const u=object(c.usage,['inputTokens','outputTokens','modelVersion']);
+      const u=object(c.usage,['inputTokens','outputTokens','modelVersion','wireModel']);
+      if(u.wireModel!==undefined&&(u.wireModel!==flashReportedAlias||u.modelVersion!==flashModel))throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
       usageTokens(u.inputTokens);usageTokens(u.outputTokens);
       if(u.modelVersion!==null&&(typeof u.modelVersion!=='string'||!u.modelVersion.length||u.modelVersion.length>256||/[\u0000-\u001f\u007f]/u.test(u.modelVersion)))throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
     }

@@ -14,6 +14,13 @@ export type NativeGrant={permit:AgentSpendScope;binding:string};
 export type NativeAgentAuthority={releaseSha:string;sourceSha256:string;manifestSha256:string;now:()=>Date;read:(id:string)=>Promise<NativeGrant|undefined>;
  freeWeb?:()=>Promise<{digest:string;config:WebConfig}>;synthetic:(db:PoolClient,user:string,a:AgentSpendScope)=>Promise<boolean>};
 const granted=new WeakMap<AssistantProvider,Readonly<AgentLimits>>();
+const retainedCandidates=new WeakMap<AssistantProvider,import('../../../packages/analyzer/src/agent/native-permit.ts').TargetedPermit>();
+// Minted server-side only by the internal staging provider below, never a request field.
+export async function targetedRetainedForDispatch(db:PoolClient,p:AssistantProvider,user:string,id:string){
+ const a=retainedCandidates.get(p);if(!a)return null;
+ if(a.userId!==user||!a.requests.some(r=>r.id===id))return denyNative();
+ return (await import('./analyzer-targeted-retained-liability.ts')).retainedSlot(db,a,a.requests);
+}
 export const nativeAgentGrant=(p:AssistantProvider|undefined)=>p&&granted.get(p);
 const research=new WeakMap<AssistantProvider,WebConfig>(),checked=new WeakMap<AssistantProvider,(db:PoolClient)=>Promise<void>>();
 export const nativeWebFor=(p:AssistantProvider|undefined)=>p&&research.get(p);
@@ -77,5 +84,6 @@ export async function bindNativeAgent(parent:AssistantProvider,db:PoolClient,use
    if(!rows.length||rows.length>a.policy.maxModelCalls||rows.some((r,i)=>r.step!=='agent_'+i||r.user_id!==userId||r.provider!=='cashneuro-agent/1'||r.state!==(i===rows.length-1?'reserved':'settled')))return denyNative();
    await parent.authorizeDispatch(conn,policy,true);await assertNativeParentHeadroom(conn,parentPolicy);
   }});
+ if(targeted&&a.version===targetedVersion&&a.dataset==='empty_workspace'&&parent.environment==='staging'&&authority.read===readTargetedPermit)retainedCandidates.set(child,a);
  granted.set(child,requestPolicy);checked.set(child,authorities);if(web)research.set(child,web);return child;
 }

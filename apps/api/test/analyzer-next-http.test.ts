@@ -72,7 +72,7 @@ const fetcher: typeof fetch = async (_url, options) => {
     value = outputs.shift();
     if (value?.version) activePlan = value;
   }
-  return new Response(JSON.stringify({ model: JSON.parse(String(options?.body)).model, usage: { prompt_tokens: 500, completion_tokens: 50, total_tokens: 550 },
+  return new Response(JSON.stringify({ model: behavior==='wrong-wire-model'?'other/revision':JSON.parse(String(options?.body)).model==='deepseek-ai/DeepSeek-V4.1-Flash-1214'?'deepseek-ai/DeepSeek-V4.1-Flash':JSON.parse(String(options?.body)).model, usage: { prompt_tokens: 500, completion_tokens: 50, total_tokens: 550 },
     choices: [{ finish_reason: 'stop', message: { role: 'assistant', tool_calls: [], content: behavior === 'invalid-json' ? '{broken' : JSON.stringify(value) } }] }));
 };
 function provider(flash=false) { return createTestAssistantProvider(pg.finance, fetcher, { projectId: 'test/analyzer-next-http', projectPeriodStart: '2020-01-01T00:00:00Z', projectPeriodEnd: '2100-01-01T00:00:00Z', projectLimitRub: '45' },undefined,undefined,'ready',false,flash); }
@@ -6687,7 +6687,7 @@ test('F: legacy unlimited staging project is not monetary authorization for an a
  }finally{await app.close();}
 });
 
-async function localNativeAgent(targeted=false){
+async function localNativeAgent(targeted=false,releaseSha='a'.repeat(40)){
  const {createNativeAgentLocalHarness,syntheticStrongWorkspace}=await import('../src/analyzer-assistant-provider.ts');
  const {defaultNativeLimits}=await import('../src/analyzer-native-agent-inventory.ts');
  const {parseNativeAgentPermit,nativeAgentQuote,nativeAgentVersion,nativeHash}=await import('../../../packages/analyzer/src/agent/native-permit.ts');
@@ -6695,7 +6695,7 @@ async function localNativeAgent(targeted=false){
  const ro=async<T>(fn:(c:PoolClient)=>Promise<T>)=>{const db=await pg.finance.connect();try{await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await db.query("SELECT set_config('app.user_id','first',true)");return await fn(db);}finally{await db.query('ROLLBACK');db.release();}};
  await pg.owner.query("TRUNCATE finance.workspace CASCADE");await within(async db=>{generation=(await financeView(db,'first')).generation;});
  await request('/finance/assistant-profile',{timezone:'Europe/Moscow'});
- const base=provider(targeted),stable={releaseSha:'a'.repeat(40),sourceSha256:'b'.repeat(64),manifestSha256:targeted?'5c61b470cdce4f265d860953cda768397e40637720c586fe97c32cbcf131976e':'c'.repeat(64)},permits=new Map<string,any>();
+ const base=provider(targeted),stable={releaseSha,sourceSha256:'b'.repeat(64),manifestSha256:targeted?'5c61b470cdce4f265d860953cda768397e40637720c586fe97c32cbcf131976e':'c'.repeat(64)},permits=new Map<string,any>();
  let now=new Date(),stop=false,webHash:string|null=null;
  const port={...stable,now:()=>now,freeWeb:async()=>({digest:webHash??'',config:{searchEndpoint:'https://search.provider.org/search',officialHosts:['cbr.ru']}}),read:async(id:string)=>{const a=permits.get(id);return a&&!stop?{permit:a,binding:nativeHash(JSON.stringify(a))}:undefined;},synthetic:async(db:PoolClient,u:string,a:{dataset:string})=>a.dataset==='empty_workspace'&&await syntheticStrongWorkspace(db,u)};
  const harness=createNativeAgentLocalHarness(base,port,targeted?port:undefined);const app=await createServer({...config,assistantProvider:harness});
@@ -7118,6 +7118,7 @@ test('Flash cutover: old OSS response/receipt/reservation survive role switch an
   assert.ok(rows.every(v=>v.reported_model_version===cloudOssModel&&v.quoted_model_version===cloudOssModel&&isDeepStrictEqual(v.price,old.policy.price)));
   const c={...await body(),text},r2=await run(c,after);assert.equal(r2.statusCode,200,r2.body);const fresh=await stored(c.id);assert.ok(fresh.length>0);
   assert.ok(fresh.every(v=>v.reported_model_version===flashModel&&v.quoted_model_version===flashModel&&isDeepStrictEqual(v.price,flashPrice)));
+  assert.ok(fresh.every(v=>v.receipt.calls.every((slot:any)=>slot.usage.modelVersion===flashModel&&slot.usage.wireModel==='deepseek-ai/DeepSeek-V4.1-Flash')));
   assert.deepEqual(await stored(b.id),rows);
   const cnt=calls,oldReplay=await run(b,before);assert.equal(calls,cnt);assert.equal(oldReplay.statusCode,200);assert.deepEqual(oldReplay.json().answer,r.json().answer);
   const repeat=await run(c,after);assert.equal(repeat.statusCode,200);assert.equal(calls,cnt);assert.deepEqual(await stored(c.id),fresh);
@@ -7148,4 +7149,33 @@ if(process.env.CN_AGENT_FLASH_REPLAY)for(const ds of ['empty_workspace','standar
    console.log('A8_REPLAY '+JSON.stringify({case:sc.id,action:suffix+1,syntheticCalls:n}));
   }
  }}finally{await app.close();}
+});
+
+test('Flash retained liability: real unknown receipt stays fully booked; only exact retired prior scope can bind a fresh diagnostic',async()=>{
+ const {priorFlashIncident:p,checkRetainedAuthority,assertRetainedRows}=await import('../src/analyzer-targeted-retained-liability.ts');
+ const {parseTargetedPermit,targetedVersion,nativeHash}=await import('../../../packages/analyzer/src/agent/native-permit.ts');
+ const {reconcileAgentJob}=await import('../src/analyzer-native-agent-reconcile.ts');
+ const {assertUserDispatchCapacity}=await import('../src/assistant-db-accounting.ts');
+ const x=await localNativeAgent(true,p.previousRelease);
+ try{
+  const b={...await body(),id:p.priorRequest,text:'Помоги спланировать резерв: сравни два способа накопления.'};
+  const form=await x.make(b,3,{campaignId:randomUUID(),cap:'88.61'}),{offlineSha256:_,...rest}=form;
+  const old=parseTargetedPermit({...rest,version:targetedVersion,targetedSha256:'c'.repeat(64),runId:p.priorRun,requests:[...form.requests,...[1,2,3].map(()=>({...form.requests[0]!,id:randomUUID(),chatId:randomUUID()}))],quoteAtoms:String(BigInt(form.quoteAtoms)*4n)});
+  const scope={...old,campaignId:randomUUID(),releaseSha:'9'.repeat(40),campaignCapRub:'85.07'},hash=nativeHash(JSON.stringify(old)),record={...p,oldPermitSha256:hash,successor:scope.campaignId,nextSha:scope.releaseSha,capRub:scope.campaignCapRub};
+  checkRetainedAuthority(record,scope,old,hash);
+  for(const [a,s,o] of [[{...record,disposition:'no_cost'},scope,old],[record,{...scope,campaignCapRub:'85.08'},old],[record,{...scope,campaignId:old.campaignId},old],[record,{...scope,userId:'second'},old],[record,{...scope,generation:randomUUID()},old],[record,scope,{...old,requests:old.requests.slice(1)}],[record,scope,{...old,price:{...old.price,version:'other'}}]] as const)assert.throws(()=>checkRetainedAuthority(a,s,o,hash));
+  x.permits.set(p.priorRun,old);behavior='wrong-wire-model';agentResponder=()=>agentFinish('Сверьте условия досрочного снятия.');
+  const send=()=>x.app.fastify.inject({method:'POST',url:'/finance/analyzer-targeted-smoke',remoteAddress:'127.0.0.1',payload:b,headers:{origin:config.origin,cookie,host:'127.0.0.1:3000','content-type':'application/json','x-cashneuro-agent-targeted-run':p.priorRun}});
+  await send();assert.equal(calls,1);
+  const oldReport=await x.ro(db=>reconcileAgentJob(db,old));assert.equal(oldReport.projectHeldAtoms,p.retainedAtoms);assert.equal(oldReport.modelCalls,0);assert.equal(oldReport.projectSpentAtoms,'0');
+  // Simulate passage of time ONLY on the test connection's read-only SELECT.
+  // Never update a reservation, fake a settlement or alter its immutable lease.
+  const advance=(db:PoolClient)=>({query:(sql:string,args:unknown[])=>db.query(sql.replaceAll('clock_timestamp()',"(clock_timestamp()+interval '1 day')"),args)}) as PoolClient;
+  await assert.rejects(x.ro(db=>assertRetainedRows(db,old)),/NOT_PROVEN/);
+  await x.ro(db=>assertRetainedRows(advance(db),old));
+  await assert.rejects(x.ro(db=>assertRetainedRows(advance(db),{...old,budgetCohort:'3'.repeat(64)})),/NOT_PROVEN/);
+  await assert.rejects(x.ro(db=>assertUserDispatchCapacity(db,'first',true,randomUUID(),'agent_0')),/RECONCILIATION_REQUIRED/);
+  x.setPause(true);assert.equal((await send()).statusCode,403);assert.equal(calls,1);
+  assert.deepEqual(await x.ro(db=>reconcileAgentJob(db,old)),oldReport);
+ }finally{await x.app.close();}
 });

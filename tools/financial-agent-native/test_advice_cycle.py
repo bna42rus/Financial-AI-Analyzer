@@ -18,9 +18,9 @@ esac
 ''')
    (tmp/'sleep').write_text('#!/bin/sh\nexit 0\n')
    for f in ['systemctl','sudo','sleep']:(tmp/f).chmod(0o700)
-   def call(*,exists='0',ready='{"targetedVerified":true,"allDatasetsReady":true,"fullOfflineNotRequested":true,"paidCalls":0,"formalAcceptance":false}',pr=0,rc=0,qc=0,lockrow='',cap='88.61'):
+   def call(*,exists='0',ready='{"targetedVerified":true,"allDatasetsReady":true,"fullOfflineNotRequested":true,"paidCalls":0,"formalAcceptance":false}',pr=0,rc=0,qc=0,lockrow='',cap='85.07'):
     log.write_text('');env={**os.environ,'PATH':str(tmp)+':'+os.environ['PATH'],'S':sha,'EXISTS':exists,'LOG':str(log),'RC':str(rc),'PR':str(pr),'LOCKROW':lockrow,'QC':str(qc),'READY':ready}
-    r=subprocess.run(['bash',str(script),str(repo),sha,tree,'--max-rub',cap,'--confirm','targeted-smoke-v1'],cwd=tmp,env=env,capture_output=True);return r.returncode,log.read_text().splitlines()
+    r=subprocess.run(['bash',str(script),str(repo),sha,tree,'--max-rub',cap,'--confirm','retain-unknown-and-targeted-smoke-v1'],cwd=tmp,env=env,capture_output=True);return r.returncode,log.read_text().splitlines()
    self.assertEqual(call(),(0,['prepare','submit','quality']))
    self.assertEqual(call(rc=3,qc=4),(3,['prepare','submit','quality']))
    self.assertEqual(call(rc=2),(2,['prepare','submit']))
@@ -28,7 +28,7 @@ esac
    self.assertEqual(call(lockrow='{"dataset":"credit_ledger","renewal":"blocked","code":"CHANGED"}'),(2,['prepare']))
    self.assertEqual(call(exists='1'),(0,['report','quality']))
    self.assertNotEqual(call(ready='{}')[0],0);self.assertEqual(call(pr=2),(2,['prepare']))
-   self.assertNotEqual(call(cap='88.62')[0],0);self.assertNotIn('submit',call(ready='{}')[1])
+   self.assertNotEqual(call(cap='85.08')[0],0);self.assertNotIn('submit',call(ready='{}')[1])
  def test_rubric_requires_grounded_figures_and_does_not_confuse_credit_with_liquidity(self):
   import runpy
   judge=runpy.run_path(str(Path(__file__).parent/'quality-report.py'))['assess3']

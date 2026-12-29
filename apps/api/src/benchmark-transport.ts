@@ -1,4 +1,4 @@
-import {cloudOssModel,deepSeekStrongPilotProfile,flashPrice,flashContext,flashInputBound,flashModel,flashRoute} from '../../../packages/analyzer/src/cloud-model-prices.ts';
+import {cloudOssModel,deepSeekStrongPilotProfile,flashPrice,flashContext,flashInputBound,flashModel,flashReportedAlias,flashRoute} from '../../../packages/analyzer/src/cloud-model-prices.ts';
 import { object } from '../../../packages/finance-core/src/model.ts';
 import { usageTokens } from '../../../packages/analyzer/src/cost.ts';
 import type { TokenPrice, Usage, DispatchBound } from '../../../packages/analyzer/src/cost.ts';
@@ -245,10 +245,17 @@ function createCompletionTransport(spec:ModelSpec,credentials:unknown,fetcher:ty
         // Retain the hold for reconciliation rather than settling at the
         // pinned model's price. Verified same-model usage is still accounted
         // for even when the response cannot be interpreted.
-        if ((semantic || spec.model===flashModel) && decoded.model !== model) { phase = 'MODEL'; throw new Error(); }
-        if(spec.model===flashModel&&(decoded.provider!==undefined&&decoded.provider!=='Cloud.ru'&&decoded.provider!=='cloud.ru'||inputTokens>bound.inputTokens||outputTokens>bound.outputTokens))throw new Error();
-        // Never persist arbitrary provider text as a model identifier.
-        usage = { inputTokens, outputTokens, modelVersion: decoded.model === model ? model : null };
+        // The exact dated request, capped internal-only route, endpoint, output
+        // and no-fallback policy have already been checked before reserve/fetch.
+        // A missing/null provider is not evidence of a separate response route.
+        const pinnedFlash=!semantic && spec.provider==='cloud' && spec.model===flashModel && model===flashModel && spec.price===flashPrice;
+        const familyLabel=pinnedFlash && decoded.model===flashReportedAlias;
+        if ((semantic || spec.model===flashModel) && decoded.model !== model && !familyLabel) { phase = 'MODEL'; throw new Error(); }
+        if(spec.model===flashModel&&(decoded.provider!=null&&decoded.provider!=='Cloud.ru'&&decoded.provider!=='cloud.ru'||inputTokens>bound.inputTokens||outputTokens>bound.outputTokens))throw new Error();
+        // modelVersion is the resolved billing identity; wireModel preserves
+        // the actual (allowlisted) response value if it differs.
+        usage = { inputTokens, outputTokens, modelVersion: decoded.model === model || familyLabel ? model : null,
+          ...(familyLabel?{wireModel:flashReportedAlias}:{}) };
         if (typeof decoded.system_fingerprint === 'string' && /^[A-Za-z0-9._-]{1,160}$/.test(decoded.system_fingerprint)) fingerprint = decoded.system_fingerprint;
         const detail = (value: unknown, maximum: number): number | null => value === undefined ? null : (() => { const n = usageTokens(value); if (n > maximum) throw new Error(); return n; })();
         phase = 'DETAILS'; const cachedTokens = detail(u.prompt_tokens_details?.cached_tokens, inputTokens);
@@ -257,7 +264,7 @@ function createCompletionTransport(spec:ModelSpec,credentials:unknown,fetcher:ty
         // Even at the exact limit we cannot prove the provider did not truncate.
         // Settle its known pinned usage, but never publish/action this candidate.
         if(spec.model===flashModel&&(!inputTokens||inputTokens>=flashInputBound)){phase='USAGE';throw new Error();}
-        phase = 'MODEL'; if (decoded.model !== model) throw new Error();
+        phase = 'MODEL'; if (decoded.model !== model && !familyLabel) throw new Error();
         phase = 'CHOICES'; if (!Array.isArray(decoded.choices) || decoded.choices.length !== 1) throw new Error();
         const c = decoded.choices[0];
         shape = responseShape(c);

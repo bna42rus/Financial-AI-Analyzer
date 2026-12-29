@@ -273,7 +273,7 @@ class Native:
     def report(self,j):
         if self.a.mode!='status':self.active()
         p=j['permit'];return self.node('report',dict(userId=p['userId'],dsn=self.env['DATABASE_URL'],permit=p))
-    def emit(self,r):show({'case':r['case'],'turn':r['turn'],'status':r['status'],'question':r['observed']['question'],'answer':r['observed']['answer'],'checks':r['checks'],'calls':r['observed']['calls'],'spentRub':str(core.D(r['observed']['spentAtoms'])/core.ATOM),'inputTokens':r['observed']['inputTokens'],'outputTokens':r['observed']['outputTokens'],'runtimeMs':r['observed']['runtimeMs'],'quality':r['quality'],'answerOrigin':r['observed'].get('answerOrigin'),'modelReceipts':[{k:b.get(k) for k in ('model','priceVersion','state')} for b in r['observed'].get('slots',[])],'claimStats':r['observed'].get('claimStats'),'publicWebTransfers':r['webTransfers']})
+    def emit(self,r):show({'case':r['case'],'turn':r['turn'],'status':r['status'],'question':r['observed']['question'],'answer':r['observed']['answer'],'checks':r['checks'],'calls':r['observed']['calls'],'spentRub':str(core.D(r['observed']['spentAtoms'])/core.ATOM),'inputTokens':r['observed']['inputTokens'],'outputTokens':r['observed']['outputTokens'],'runtimeMs':r['observed']['runtimeMs'],'quality':r['quality'],'answerOrigin':r['observed'].get('answerOrigin'),'modelReceipts':[{k:b.get(k) for k in ('model','wireModel','priceVersion','state')} for b in r['observed'].get('slots',[])],'claimStats':r['observed'].get('claimStats'),'publicWebTransfers':r['webTransfers']})
     def retire(self,j):write(PERMITS/('paused-'+j['run']),1,True,True)
     def stop(self):
         for ds,jar in list(self.cookies.items()):
@@ -282,8 +282,9 @@ class Native:
                 except Exception:pass
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('mode',choices=['preflight','prepare-fixtures','fix-empty-zone','run','status','cancel','targeted-prepare','targeted-run','targeted-status','targeted-cancel']);parser.add_argument('sha');parser.add_argument('--package',choices=['smoke-v1','advice-v1'],default='smoke-v1');parser.add_argument('--trial',default='first');parser.add_argument('--max-rub',required=True);parser.add_argument('--slots',type=int,default=3);parser.add_argument('--dataset',choices=['all',*ALLOWED],default='all');parser.add_argument('--confirm');parser.add_argument('--renew-existing-test-seals',action='store_true');parser.add_argument('--reviewed-free-public-search',action='store_true')
-    a=parser.parse_args();need(re.fullmatch('[a-f0-9]{40}',a.sha) and re.fullmatch('[a-z][a-z0-9-]{0,40}',a.trial) and 1<=a.slots<=8,'AGENT_ARGUMENT_INVALID');core.atoms(a.max_rub)
+    parser.add_argument('--retain-prior-unknown',action='store_true'); a=parser.parse_args();need(re.fullmatch('[a-f0-9]{40}',a.sha) and re.fullmatch('[a-z][a-z0-9-]{0,40}',a.trial) and 1<=a.slots<=8,'AGENT_ARGUMENT_INVALID');core.atoms(a.max_rub)
     isTarget=a.mode.startswith('targeted-')
+    if a.retain_prior_unknown:need(a.mode in ('targeted-prepare','targeted-run') and a.trial=='diag-smoke-08' and a.slots==3 and core.atoms(a.max_rub)<=85070000000 and a.confirm=='targeted-smoke-v1','AGENT_RETAINED_SCOPE_DENIED')
     if isTarget:
         need(not installed and not hotfix and q==RELEASES/a.sha/'tools/financial-agent-native/staging_owner.py' and a.package=='smoke-v1' and a.trial.startswith('diag-') and 1<=a.slots<=3 and core.atoms(a.max_rub)<=100*core.ATOM and a.dataset=='all' and not a.reviewed_free_public_search,'AGENT_TARGETED_SCOPE_DENIED')
         a.mode={'targeted-prepare':'prepare-fixtures','targeted-run':'run','targeted-status':'status','targeted-cancel':'cancel'}[a.mode]
@@ -334,7 +335,9 @@ def main():
             if a.mode=='prepare-fixtures':
                 need(a.renew_existing_test_seals,'AGENT_EXPLICIT_METADATA_RENEWAL_REQUIRED');io.acquire()
                 marker=STATE/'active-trial.json'
-                need(not marker.exists() or json.loads(read(marker)).get('closed') is True,'AGENT_OTHER_TRIAL_REQUIRES_RECONCILIATION')
+                if a.retain_prior_unknown:
+                    need(evidence,'AGENT_TARGETED_PROOF_REQUIRED');load(q.with_name('retained_liability.py')).handover(sys.modules[__name__],io,marker,True)
+                else:need(not marker.exists() or json.loads(read(marker)).get('closed') is True,'AGENT_OTHER_TRIAL_REQUIRES_RECONCILIATION')
                 for dataset in datasets:
                     if dataset=='empty_workspace':continue
                     try:io.renew(dataset)
@@ -351,7 +354,8 @@ def main():
         need(evidence,'AGENT_EXACT_OFFLINE_GATE_REQUIRED');io.acquire()
         if io.cancelled():raise ValueError('AGENT_CAMPAIGN_CANCELLED')
         marker=STATE/'active-trial.json'
-        if marker.exists():
+        if a.retain_prior_unknown:load(q.with_name('retained_liability.py')).handover(sys.modules[__name__],io,marker,False)
+        elif marker.exists():
             old=json.loads(read(marker));need(set(old)=={'trialPath','closed'} and (old['closed'] is True or old['trialPath']==str(io.file)),'AGENT_OTHER_TRIAL_REQUIRES_RECONCILIATION')
         if a.renew_existing_test_seals and not io.file.exists():
             for ds in datasets:
@@ -360,7 +364,7 @@ def main():
             st=json.loads(read(io.file));need(st['sha']==a.sha and st['capRub']==a.max_rub and st['slots']==a.slots and st['datasets']==datasets and st['manifest']==io.meta['manifestSha256'] and st['evidence']==evidence and st['package']==a.package and st['price']==io.price and st['source']==io.source and st['bound']==io.unit and st.get('webDigest')==io.webDigest,'AGENT_FROZEN_CAMPAIGN_CHANGED');io.state=st
         else:
             for ds in datasets:io.inventory(ds)
-            st=core.new_state(a.sha,a.package,a.trial,a.max_rub,a.slots,datasets,io.meta['manifestSha256'],evidence);now=dt.datetime.now(dt.timezone.utc);st.update(webDigest=io.webDigest,campaignId=str(uuid.uuid4()),price=io.price,source=io.source,bound=io.unit,campaignStartsAt=stamp(now),campaignExpiresAt=stamp(now+dt.timedelta(hours=24)),fixtures={ds:[io.owners[ds],io.snap[ds]['generation'],io.snap[ds]['dataRevision'],io.snap[ds]['globalRevision'],io.snap[ds]['sealSha256'],io.snap[ds]['parentScope'],io.snap[ds]['budgetCohort']] for ds in datasets});io.save(st)
+            st=core.new_state(a.sha,a.package,a.trial,a.max_rub,a.slots,datasets,io.meta['manifestSha256'],evidence);now=dt.datetime.now(dt.timezone.utc);st.update(webDigest=io.webDigest,campaignId=getattr(io,'retainedCampaign',None) or str(uuid.uuid4()),price=io.price,source=io.source,bound=io.unit,campaignStartsAt=stamp(now),campaignExpiresAt=stamp(now+dt.timedelta(hours=24)),fixtures={ds:[io.owners[ds],io.snap[ds]['generation'],io.snap[ds]['dataRevision'],io.snap[ds]['globalRevision'],io.snap[ds]['sealSha256'],io.snap[ds]['parentScope'],io.snap[ds]['budgetCohort']] for ds in datasets});io.save(st)
         write(marker,{'trialPath':str(io.file),'closed':False})
         unit=io.node('unit',dict(price=io.price))['quoteAtoms'];r=core.execute(st,io.cases,int(unit),io)
         turns=[t for j in st['jobs'] for t in j['turns'].values()];obs=[t['observed'] for t in turns if 'observed'in t]
