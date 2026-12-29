@@ -5,6 +5,7 @@ import {agentVersion} from './contracts.ts';
 import {type AdvisoryTask,taskFor} from './advice-basis.ts';
 import {type AgentFact} from './facts.ts';
 export function materialFacts(facts:AgentFact[],task?:AdvisoryTask){
+ facts=uniqueReadFacts(facts);
  const need=(label:string)=>facts.find(f=>f.label===label);
  if(need('Новый срок'))return [need('Новый срок'),need('Нужное пополнение в месяц')].filter((x):x is AgentFact=>!!x);
  const alt=need('Срок при условном сохранении ставки');if(alt&&facts.some(f=>f.unit==='months'&&f.label.includes('базовый сценарий')))return [alt,...facts.filter(f=>f.unit==='months'&&f.label.includes('базовый сценарий'))];
@@ -16,7 +17,9 @@ export function materialFacts(facts:AgentFact[],task?:AdvisoryTask){
  if(task==='expense-categories')return facts.filter(f=>f.sourceKind==='ledger'&&f.unit==='money'&&/^group[1-9][0-9]*$/u.test(f.outputKey??'')).sort((a,b)=>BigInt(b.value)>BigInt(a.value)?1:BigInt(a.value)>BigInt(b.value)?-1:0).slice(0,2);
  return [];
 }
+function uniqueReadFacts(facts:readonly AgentFact[]):AgentFact[]{const seen=new Set<string>();return facts.filter(f=>{const key=f.observationKey??f.ref;if(seen.has(key))return false;seen.add(key);return true;});}
 export function qualifiedGuidance(question:string,facts:AgentFact[],reason:string,task:AdvisoryTask|undefined=taskFor(question)):AgentAdvice|undefined{
+ facts=uniqueReadFacts(facts);
  const q=question.toLocaleLowerCase('ru'),a=(conclusion:string,recommendation:string,limitation:string,next:string):AgentAdvice=>({version:agentVersion,status:'partial',blocks:[{kind:'conclusion',text:conclusion},{kind:'recommendation',text:recommendation},{kind:'limitation',text:limitation}],sources:[],unresolved:[],nextSteps:[next]});
  if(!['AGENT_INVALID_ACTION','AGENT_FIELD_NOT_MISSING','TASK_WIRE_INVALID','AGENT_MODEL_LIMIT','AGENT_REPEATED_TOOL'].includes(reason))return;
  const f=(label:string)=>facts.find(x=>x.label===label&&['ledger','calculation'].includes(x.sourceKind));

@@ -38,7 +38,7 @@ class Retained(unittest.TestCase):
    io.a.max_rub=cap;write(marker,{'trialPath':str(state/'unknown-job'),'closed':False})
    with self.assertRaisesRegex(ValueError,'PRIOR_MARKER_CHANGED'):handover(m,io,marker,True)
  def test_length_handover_keeps_both_old_records_and_rejects_mismatches(self):
-  f=ns['FIN'];fn=ns['handover']
+  f=ns['FIN'];fn=ns['_historic08']
   with tempfile.TemporaryDirectory() as td:
    root=Path(td);state=root/'s';perm=root/'p';perm.mkdir();path=state/f['previousRelease']/'smoke-v1'/'diag-smoke-08';path.mkdir(parents=True)
    sha=lambda b:hashlib.sha256(b).hexdigest()

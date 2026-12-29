@@ -15,7 +15,7 @@ export function describeParts(f:AgentFact){
  const row=(p:AmountPart):string=>p.label+' — '+factDisplay(p.value,'money')+(p.parts?.length?' (в том числе '+p.parts.map(row).join('; ')+')':'');
  return f.parts?.length?'Разбивка '+f.display+': '+f.parts.map(row).join('; ')+'.':undefined;
 }
-export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentBasis,facts:AgentFacts,book:SourceBook,typedCards=false):AgentAdvice{
+export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentBasis,facts:AgentFacts,book:SourceBook,typedCards=false,boundaries:readonly string[]=[]):AgentAdvice{
  if(!a.blocks.some(b=>b.kind==='conclusion'))throw new TypeError('AGENT_CONCLUSION_MISSING');
  const used=new Map<string,AgentFact>();
  // The writer cannot redefine what a numeral means by putting an issued
@@ -41,7 +41,7 @@ export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentB
    const prev=segments[i-1];if(!prev||!('factRef'in prev))return seg.text;
    const f=facts.get(basis,prev.factRef),unit=f.unit==='money'?'₽':f.unit==='percent'?'%':null;
    // Deterministic display-only normalization, never replace/reinterpret a number.
-   return unit&&f.display.endsWith(unit)?seg.text.replace(new RegExp('^\\s*'+unit+'(?=\\s|[.,;:!?)]|$)','u'),''):seg.text;
+   if(seg.text==='.'&&f.display.endsWith('.'))return '';return unit&&f.display.endsWith(unit)?seg.text.replace(new RegExp('^\\s*'+unit+'(?=\\s|[.,;:!?)]|$)','u'),''):seg.text;
   }const f=facts.get(basis,seg.factRef);used.set(f.ref,f);return b.kind==='explanation'&&b.segments.length===1?f.label+': '+f.display:f.display;
  }).join('').trim()}));
  for(const f of used.values()){const line=describeParts(f);if(line)blocks.push({kind:'explanation',text:line});}
@@ -54,8 +54,8 @@ export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentB
  const ids=new Set(a.sourceRefs);for(const f of used.values())for(const s of f.sourceRefs)ids.add(s);
  const sources=[...ids].map(ref=>{const {ref:_ref,...s}=book.get(basis,ref);return s;});
  const conditional=[...used.values()].some(f=>f.coverage==='conditional'),partial=[...used.values()].some(f=>f.coverage==='partial'||f.coverage==='unknown');
- if(conditional)blocks.push({kind:'limitation',text:'Это сценарий при указанных условиях, а не гарантированный результат.'});
- if(partial)blocks.push({kind:'limitation',text:'Расчёт опирается на доступные записи. Полнота данных не подтверждена.'});
+ if(conditional&&!boundaries.includes('scenario_not_actual'))blocks.push({kind:'limitation',text:'Это сценарий при указанных условиях, а не гарантированный результат.'});
+ if(partial&&!boundaries.includes('partial_not_complete'))blocks.push({kind:'limitation',text:'Расчёт опирается на доступные записи. Полнота данных не подтверждена.'});
  return {version:agentVersion,status:partial||a.unresolved.length?'partial':'complete',blocks,sources,nextSteps:a.nextSteps,unresolved:a.unresolved};
 }
 export function adviceText(v:AgentAdvice){return [...v.blocks.map(b=>b.text),...v.unresolved,...v.nextSteps].filter(Boolean).join('\n\n');}

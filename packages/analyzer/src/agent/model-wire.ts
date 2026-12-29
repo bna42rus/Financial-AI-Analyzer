@@ -15,14 +15,14 @@ const fieldFrom=(names:readonly string[])=>({type:'string',enum:[...names]});
 // Only public, executable choices. The per-tool args schema in the same
 // request context is taken from the registry, not a second hand-written API.
 type Entry={tool:string;schema:unknown;kind?:string;lockedSlots?:Record<string,string>};
-export function actionSchema(entries:readonly Entry[],missing:readonly string[],consultation:boolean,canRead:boolean,maxCalls:number,visibleRefs:readonly string[]=[],preparedRefs:readonly string[]=[],claimProtocol=false,frames?:ReadonlyMap<string,readonly string[]>,slotChoices?:ReadonlyMap<string,ReadonlyMap<string,readonly string[]>>,relations:readonly ClaimRelation[]=[],limits:readonly Boundary[]=[]){
+export function actionSchema(entries:readonly Entry[],missing:readonly string[],consultation:boolean,canRead:boolean,maxCalls:number,visibleRefs:readonly string[]=[],preparedRefs:readonly string[]=[],claimProtocol=false,frames?:ReadonlyMap<string,readonly string[]>,slotChoices?:ReadonlyMap<string,ReadonlyMap<string,readonly string[]>>,relations:readonly ClaimRelation[]=[],limits:readonly Boundary[]=[],scenarioOptions:readonly string[]=[]){
  const fields=consultation?['kind','answer','advice']:['kind','answer'];
  const {show,...requiredProperties}=finishSchema.properties;
  const selection={...show,items:fieldFrom(visibleRefs)};
  const allowPrepared=preparedRefs.length>0&&preparedRefs.every(r=>visibleRefs.includes(r));
  const answer={...finishSchema,required:fields,properties:{...requiredProperties,...(visibleRefs.length?{show:allowPrepared?{anyOf:[selection,fieldFrom(['prepared'])]}:selection}:{})}},forms:unknown[]=[answer];
  if(missing.length){const {next:_,...props}=answer.properties;forms.push({...answer,required:[...fields,'ask'],properties:{...props,ask:{type:'object',additionalProperties:false,required:['field','question'],properties:{field:fieldFrom(missing),question:{...textField,maxLength:200}}}}});}
- if(claimProtocol)forms.splice(0,forms.length,claimsSchema(visibleRefs,missing,consultation,preparedRefs,frames,relations,limits));
+ if(claimProtocol)forms.splice(0,forms.length,claimsSchema(visibleRefs,missing,consultation,preparedRefs,frames,relations,limits,scenarioOptions));
  if(canRead&&maxCalls>0&&entries.length){
   const choices=entries.map(e=>{
    const args=e.tool==='calculator.run'?calculatorWireSchema(e.schema,slotChoices?.get(e.kind??''),e.lockedSlots):e.schema;

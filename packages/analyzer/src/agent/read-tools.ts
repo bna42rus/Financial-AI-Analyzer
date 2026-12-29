@@ -67,6 +67,8 @@ export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:P
       else if(k==='minimum'||k==='maximum'||k==='mean'||k==='median'||k==='count')f.method=k;
       else if(additive&&/^group[1-9]\d*$/u.test(k??'')&&f.unit==='money'&&facts.some(o=>o.outputKey==='sum'&&o.unit===f.unit)){f.method='group_sum';f.withinBatchWhole='sum';}
      }
+     const hash=async(t:string)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t))),n=>n.toString(16).padStart(2,'0')).join('');const queryKey=await hash(canonicalQuery(query));
+     for(const f of facts)if(f.outputKey){f.queryKey=queryKey;const id=JSON.stringify([queryKey,f.outputKey,f.label,f.method,f.meaning,f.unit,f.value,f.coverage,f.period,f.sourceRefs]);f.observationKey=await hash(id);}
      const total=facts.find(f=>f.outputKey==='total');if(total&&parts)total.parts=parts;
      return {status:coverage==='exact'?'ok':'partial',facts,warnings:coverage==='exact'?[]:['AGENT_LEDGER_COVERAGE_PARTIAL']};
     }});

@@ -1,4 +1,6 @@
+import {assertClosedSchema} from '../closed-schema.ts';
 import {claimBoundaries,claimRelations,permittedFrames,legacyIndependentStep} from './claim-wire.ts';
+import {discoveryMenu,methodQuestion} from './step-menu.ts';
 import {currentDerivation} from './scenarios.ts';
 import {writerPolicy,incompatibleClaim,isIntakeForm,personalIntake,unsupportedFormula} from './writer-policy.ts';
 import {operandField} from './context.ts';
@@ -13,7 +15,8 @@ import {SourceBook} from './reference.ts';
 import {AgentRegistry,type ToolResult,type WebEvidence} from './registry.ts';
 import type {AgentLimits} from './limits.ts';
 import type {AgentStep} from './progress.ts';
-import {canonicalFinancial} from '../next/financial-equality.ts';
+import type {Query} from '../registry.ts';
+import {canonicalFinancial,canonicalQuery} from '../next/financial-equality.ts';
 type Port={scopedDerivations?:boolean;changes?:readonly {status:'applied';remainingQuestion?:string;field:string;before:string;current:string;results:string[]}[];stockConcept?:boolean;task?:import('./advice-basis.ts').AdvisoryTask;prepared?:readonly {tool:string;args:Record<string,unknown>}[];limits:AgentLimits;basis:AgentBasis;facts:AgentFacts;sources:SourceBook;registry:AgentRegistry;question:string;date:string;timezone:string;previous:unknown;
  scopes:{id:string;label:string}[];known:{field:string;ref:string}[];initialSchemas:{tool:string;schema:unknown;kind?:string}[];missingFields:string[];consultation?:boolean;webPolicy?:string;restoreWeb?:(w:WebEvidence)=>void;deadline:number;
  ask:(index:number,prompt:string,input:unknown)=>Promise<unknown>;guard:()=>Promise<void>;digest:(s:string)=>string;
@@ -123,17 +126,19 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
   const groups=publicFacts.filter(f=>f.wholeRef&&publicFacts.some(w=>w.ref===f.wholeRef&&BigInt(w.value)>0n));
   const allSchemas=[...new Map([...p.initialSchemas,...observed.flatMap(o=>(o.descriptions??[]).map(d=>({tool:d.id,schema:d.schema,...(d.kind?{kind:d.kind}:{})})))].map(d=>[d.tool+('kind'in d?':'+d.kind:''),d])).values()];
   const lockedSlots=(schema:unknown)=>Object.fromEntries((p.changes??[]).filter(c=>Object.hasOwn((schema as {properties?:object}).properties??{},c.field)).map(c=>[c.field,c.current]));
-  const schemaIndex=canUseTools?allSchemas.flatMap(e=>{const shape=p.scopedDerivations?currentDerivation(e.tool,publicFacts):undefined;return shape===null?[]:[{...e,schema:shape??e.schema,...(e.tool==='calculator.run'?{lockedSlots:lockedSlots(e.schema)}:{})}];}):[];
+  const scopedMenu=discoveryMenu(allSchemas,methodQuestion(p.question));
+   const schemaIndex=canUseTools?scopedMenu.flatMap(e=>{const shape=p.scopedDerivations?currentDerivation(e.tool,publicFacts):undefined;return shape===null?[]:[{...e,schema:shape??e.schema,...(e.tool==='calculator.run'?{lockedSlots:lockedSlots(e.schema)}:{})}];}):[];
   const table=new Map<string,string>();for(const f of publicFacts)if(f.comparisonKey&&!table.has(f.comparisonKey))table.set(f.comparisonKey,'g'+(table.size+1));
   const changed=p.changes?.length?p.changes[p.changes.length-1]:undefined;
   const dated=(r:string)=>{const s=p.sources.get(p.basis,r);return !!(s.publishedDate&&s.retrievedAt);};
   const relations=claimRelations(publicFacts,p.date,p.changes);
   const limits=claimBoundaries(publicFacts,!!p.stockConcept);
-  const context={boundaries:limits,relations,...(canUseTools&&groups.length?{availableShares:groups.map(f=>({part:f.ref,total:f.wholeRef,tool:'scenario.compare',op:'ratio'}))}:{}),requiredFactRefs:requiredFacts.map(f=>f.ref),protocol:agentVersion,step:i,question:changed?.remainingQuestion??p.question,...(changed?{currentTask:{status:'ready',field:changed.field,current:changed.current,results:changed.results,pendingEdits:[],instruction:'Разъясни уже рассчитанный результат и допустимые варианты по оставшимся условиям. Правок к исполнению нет.'}}:{}),calendar:{date:p.date,timezone:p.timezone},previous:changed?null:p.previous,changes:(p.changes??[]).map(({remainingQuestion:_,...change})=>change),
+  const readyReads=p.scopes.flatMap(s=>{if(!publicFacts.some(f=>f.queryKey)||!p.registry.admitted('ledger.details','1'))return [];try{const k=p.registry.cacheIdentity({id:'c1',tool:'ledger.details',toolVersion:'1',args:{scopeRef:s.id},after:[],bindings:[]}) as {ledgerQuery?:Query}|null;if(!k?.ledgerQuery)return [];const id=p.digest(canonicalQuery(k.ledgerQuery)),refs=publicFacts.filter(f=>f.queryKey===id&&f.method==='group_sum').map(f=>f.ref);return refs.length?[{scopeRef:s.id,tool:'ledger.details',availableCategoryRefs:refs}]:[];}catch{return [];}});
+   const context={answerPurpose:methodQuestion(p.question)?'explain_method':'answer_user_goal',...(readyReads.length?{readyReads}:{}),boundaries:limits,relations,...(canUseTools&&groups.length?{availableShares:groups.map(f=>({part:f.ref,total:f.wholeRef,tool:'scenario.compare',op:'ratio'}))}:{}),requiredFactRefs:requiredFacts.map(f=>f.ref),protocol:agentVersion,step:i,question:changed?.remainingQuestion??p.question,...(changed?{currentTask:{status:'ready',field:changed.field,current:changed.current,results:changed.results,pendingEdits:[],instruction:'Разъясни уже рассчитанный результат и допустимые варианты по оставшимся условиям. Правок к исполнению нет.'}}:{}),calendar:{date:p.date,timezone:p.timezone},previous:changed?null:p.previous,changes:(p.changes??[]).map(({remainingQuestion:_,...change})=>change),
    citations:[...new Set(p.facts.list(p.basis).flatMap(f=>f.sourceRefs))].map(ref=>{const s=p.sources.get(p.basis,ref);return {ref,title:s.title,host:new URL(s.url).hostname,retrievedAt:s.retrievedAt,...(s.publishedDate?{publishedDate:s.publishedDate}:{})};}),
-   webPolicy:p.webPolicy??null,confirmed:publicFacts.map(f=>({...writerFact(f),frames:permittedFrames(f,dated,r=>p.facts.get(p.basis,r),p.date),...(f.comparisonKey?{scenarioFamily:table.get(f.comparisonKey)}:{})})),stockEvidence:{reserveCoverage:gap,note:'Из положительного потока или условного ориентира фактический запас не следует.'},answerNow:!canUseTools,remainingModelSteps:remaining,allowedActions:canUseTools?['finish','tools']:['finish'],toolBudget,canUseTools,instruction:stepInstruction(!canUseTools,remaining),locked:p.known,missing,capabilities:canUseTools?catalog.filter(d=>!p.scopedDerivations||!['scenario.compose','scenario.compare'].includes(d.id)||schemaIndex.some(e=>e.tool===d.id)):[],ledgerScopes:p.scopes,
+   webPolicy:p.webPolicy??null,confirmed:publicFacts.map(f=>({...writerFact(f),frames:permittedFrames(f,dated,r=>p.facts.get(p.basis,r),p.date),...(f.comparisonKey?{scenarioFamily:table.get(f.comparisonKey)}:{})})),stockEvidence:{reserveCoverage:gap,note:'Из положительного потока или условного ориентира фактический запас не следует.'},answerNow:!canUseTools,remainingModelSteps:remaining,allowedActions:canUseTools?['finish','tools']:['finish'],toolBudget,canUseTools,instruction:stepInstruction(!canUseTools,remaining),locked:p.known,missing,capabilities:canUseTools?catalog.filter(d=>schemaIndex.some(e=>e.tool===d.id)):[],ledgerScopes:p.scopes,
    schemas:schemaIndex,
-   results:observed.map(r=>({tool:r.toolId,status:r.status,facts:r.facts.filter(f=>!hidden.has(f.ref)).map(f=>f.ref),warnings:r.warnings,...(r.web?.candidates?{candidates:r.web.candidates.map(c=>({ref:c.ref,title:c.title,host:new URL(c.url).hostname,authority:c.authority}))}:{})})),...(repair?{wireCorrection:repair}:{})};
+   results:observed.map(r=>({tool:r.toolId,status:r.status,facts:r.facts.filter(f=>!hidden.has(f.ref)).map(f=>f.ref),warnings:r.warnings,...(r.descriptions?.length?{schemasProvided:r.descriptions.map(d=>({tool:d.id,kind:d.kind}))}:{}),...(r.web?.candidates?{candidates:r.web.candidates.map(c=>({ref:c.ref,title:c.title,host:new URL(c.url).hostname,authority:c.authority}))}:{})})),...(repair?{wireCorrection:repair}:{})};
   if(new TextEncoder().encode(agentSystemPrompt+JSON.stringify(context)).length>p.limits.maxContextBytes)return finish('AGENT_CONTEXT_LIMIT');
   let raw:unknown;try{raw=await p.ask(i,agentSystemPrompt,context);calls++;}catch(e){
    const code=safeCode(e);
@@ -153,7 +158,7 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
   try{const pin=(c:ToolCall)=>{if(c.tool!=='calculator.run'||!p.changes?.length)return;
     const desc=p.registry.describe(c.tool,String(c.args.kind)).inputSchema;
     for(const [field,ref] of Object.entries(lockedSlots(desc)))if(Object.hasOwn(c.args,field)||!c.bindings.some(b=>b.targetField===field&&b.factRef===ref))throw new Error('AGENT_APPLIED_OPERAND_CHANGED');
-   };const checkVisible=(c:ToolCall)=>{pin(c);if(c.tool==='scenario.compare'||c.tool==='scenario.compose')for(const v of [c.args.left,c.args.right]){if(typeof v!=='string'||hidden.has(v)||!publicFacts.some(f=>f.ref===v))throw new Error('AGENT_FACT_REF_UNKNOWN');}p.registry.validate(c);};
+   };const checkVisible=(c:ToolCall)=>{pin(c);if(p.scopedDerivations&&(c.tool==='calculator.describe'||c.tool==='catalog.describe')){const offered=schemaIndex.find(e=>e.tool===c.tool);if(!offered)throw new WireIssue({code:'AGENT_DISCOVERY_NOT_NEEDED',path:'calls.args',tool:c.tool});try{assertClosedSchema(c.args,offered.schema);}catch(e){if(c.tool==='calculator.describe'&&allSchemas.some(s=>s.tool==='calculator.run'&&s.kind===c.args.kind))throw new WireIssue({code:'AGENT_DISCOVERY_NOT_NEEDED',path:'calls.args',tool:c.tool});throw e;}}if(c.tool==='scenario.compare'||c.tool==='scenario.compose')for(const v of [c.args.left,c.args.right]){if(typeof v!=='string'||hidden.has(v)||!publicFacts.some(f=>f.ref===v))throw new Error('AGENT_FACT_REF_UNKNOWN');}p.registry.validate(c);};
    const claimScope={noIntake:!!p.stockConcept||p.consultation&&!missing.length,limits,relations,date:p.date,getFact:(r:string)=>{if(!publicFacts.some(f=>f.ref===r))throw new TypeError('AGENT_FACT_REF_UNKNOWN');return p.facts.get(p.basis,r);},dated,incompatible:(t:string)=>incompatibleClaim(t,publicFacts,gap,p.stockConcept),required:requiredFacts.map(f=>f.ref)};
    const decode=(v:unknown)=>modelAction(v,{...prose,preparedRefs:requiredFacts.map(f=>f.ref),maxCalls:Math.min(16,p.limits.maxToolActions),admitted:p.registry.admitted,checkArgs:checkVisible,checkDeferred:c=>{pin(c);p.registry.validateDeferred(c);},
     fact:r=>{if(hidden.has(r))throw new Error('AGENT_FACT_IN_PARTITION');if(!publicFacts.some(f=>f.ref===r))throw new Error('AGENT_FACT_REF_UNKNOWN');return p.facts.get(p.basis,r);},source:r=>p.sources.get(p.basis,r),missingField:f=>missing.includes(f)},p.registry.catalog(),(id,k)=>{if(p.scopedDerivations&&id==='calculator.run'&&!schemaIndex.some(e=>e.tool===id&&('kind' in e?e.kind:undefined)===k))throw new WireIssue({code:'AGENT_TOOL_NOT_OFFERED_ON_STEP',path:'calls.args',tool:id});return p.registry.describe(id,k).inputSchema;},claimScope);
@@ -178,10 +183,11 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
       composed=true;for(const f of show)action.blocks.push({kind:'explanation',segments:[{factRef:f.ref}]});
     }
     const refs=new Set(action.blocks.flatMap(b=>b.segments.flatMap(s=>'factRef'in s?[s.factRef]:[])));
-    if(requiredFacts.some(f=>!refs.has(f.ref))&&qualifiedGuidance(p.question,p.facts.list(p.basis),'AGENT_INVALID_ACTION',p.task)){issues.push({step:i,path:'answer',code:'AGENT_KEY_EVIDENCE_OMITTED'});return finish('AGENT_INVALID_ACTION');}
+    const displayed=new Set([...refs].map(r=>p.facts.get(p.basis,r).observationKey??r));
+     if(requiredFacts.some(f=>!displayed.has(f.observationKey??f.ref))&&qualifiedGuidance(p.question,p.facts.list(p.basis),'AGENT_INVALID_ACTION',p.task)){issues.push({step:i,path:'answer',code:'AGENT_KEY_EVIDENCE_OMITTED'});return finish('AGENT_INVALID_ACTION');}
     if(action.blocks.some(b=>b.segments.some(seg=>'factRef' in seg)))composed=true;
-    const advice=renderAdvice(action,p.basis,p.facts,p.sources,!cm);if(trimmed){advice.status='partial';advice.blocks.push({kind:'limitation',text:'Часть дополнительных условий не подтверждена.'});}
-    if(p.consultation&&!('pending' in decoded&&decoded.pending)&&missing.length===0){
+    const advice=renderAdvice(action,p.basis,p.facts,p.sources,!cm,cm?.usedBoundaries);if(trimmed){advice.status='partial';advice.blocks.push({kind:'limitation',text:'Часть дополнительных условий не подтверждена.'});}
+    if(!cm&&p.consultation&&!('pending' in decoded&&decoded.pending)&&missing.length===0){
      const intake=(s:string)=>isIntakeForm(s)||personalIntake(s);
      const filtered=advice.blocks.filter(b=>!intake(b.text));
      const next=advice.nextSteps.filter(q=>!intake(q));
@@ -192,8 +198,8 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
       advice.blocks=filtered;advice.nextSteps=next.filter(t=>!/перечисленн|вышеуказанн|указанные выше/iu.test(t));
      }
     }
-    const bad=advice.blocks.flatMap((b,i)=>{const code=unsupportedFormula(b.text)?'AGENT_UNVERIFIED_FORMULA':incompatibleClaim(b.text,publicFacts,gap,p.stockConcept);return code?[{i,code}]:[];});
-    for(const n of advice.nextSteps)if(incompatibleClaim(n,publicFacts,gap,p.stockConcept))bad.push({i:-1,code:'AGENT_REDUNDANT_INPUT'});
+    const bad=cm?[]:advice.blocks.flatMap((b,i)=>{const code=unsupportedFormula(b.text)?'AGENT_UNVERIFIED_FORMULA':incompatibleClaim(b.text,publicFacts,gap,p.stockConcept);return code?[{i,code}]:[];});
+    if(!cm)for(const n of advice.nextSteps)if(incompatibleClaim(n,publicFacts,gap,p.stockConcept))bad.push({i:-1,code:'AGENT_REDUNDANT_INPUT'});
     if(bad.length){
      issues.push({step:i,path:'answer',code:bad[0]!.code});
      // A recommendation can depend on the rejected premise even without a
@@ -224,7 +230,8 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
     const safe:string[]=[];for(const t of parts){try{modelAction({kind:'finish',answer:t},{...prose,maxCalls:1,admitted:()=>false,checkArgs:()=>{},fact:()=>{throw Error();},source:()=>{throw Error();},missingField:()=>false},[],()=>null);if(!safe.includes(t))safe.push(t);}catch{/* No safe standalone claim. */}}
     if(safe.length){base.advice.blocks.push(...safe.slice(0,2).map(text=>({kind:'recommendation' as const,text})));base.advice.status='partial';return {...base,origin:'server_conclusion',claimStats:{accepted:Math.min(2,safe.length),rejected:1,serverAppended:base.advice.blocks.length-Math.min(2,safe.length),format:'legacy_partial'}};}
    }
-   if(['AGENT_TOOL_NOT_OFFERED_ON_STEP','AGENT_APPLIED_OPERAND_CHANGED'].includes(detail.code)&&p.changes?.length&&requiredFacts.length)return finish('AGENT_INVALID_ACTION');
+   if(detail.code==='AGENT_DISCOVERY_NOT_NEEDED'&&qualifiedGuidance(p.question,relevant(),'AGENT_REPEATED_TOOL',p.task))return finish('AGENT_REPEATED_TOOL');
+    if(['AGENT_TOOL_NOT_OFFERED_ON_STEP','AGENT_APPLIED_OPERAND_CHANGED'].includes(detail.code)&&p.changes?.length&&requiredFacts.length)return finish('AGENT_INVALID_ACTION');
    const recoveryReason=detail.code==='AGENT_UNVERIFIED_NARRATIVE'?'AGENT_INVALID_ACTION':detail.code;if(['AGENT_FIELD_NOT_MISSING','AGENT_UNVERIFIED_NARRATIVE'].includes(detail.code)&&qualifiedGuidance(p.question,relevant(),recoveryReason,p.task))return finish(recoveryReason);if(detail.code==='AGENT_FACT_IN_PARTITION'||repaired||i+1>=p.limits.maxModelCalls)return finish('AGENT_INVALID_ACTION');repaired=true;repair={...detail,fix:repairHint(detail.code)};continue;}
   if(action.kind==='clarify'&&(prepared.length||finishOnly)&&p.facts.list(p.basis).some(f=>f.sourceKind==='ledger'))return finish('AGENT_FIELD_NOT_MISSING');
   if(action.kind==='clarify')return {origin:'clarification',advice:{version:agentVersion,status:'clarify',blocks:[{kind:'conclusion',text:action.question}],sources:[],nextSteps:[],unresolved:[]},field:action.field,options:action.options,modelCalls:calls,toolCalls:steps,issues};

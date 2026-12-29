@@ -89,20 +89,32 @@ export async function assertSettledLength(db:PoolClient,old:TargetedPermit){
 export function checkLengthSuccessor(raw:unknown,scope:Scope,old:TargetedPermit,oldHash:string,previousHash:string){
  const f=settledLengthIncident,p=priorFlashIncident;if(old.releaseSha!==f.previousRelease||old.runId!==f.priorRun||old.dataset!=='empty_workspace'||old.userId!==scope.userId||('budgetCohort' in scope&&!cohortFields.every(k=>old[k]===scope[k]))||old.campaignCapRub!=='85.07'||!validUUID(scope.campaignId)||[old.runId,old.campaignId,p.priorRun].includes(scope.campaignId)||!/^[a-f0-9]{40}$/u.test(scope.releaseSha)||(scope.releaseSha===p.previousRelease||scope.releaseSha===f.previousRelease)||!/^(?:0|[1-9]\d?)(?:\.\d{1,2})?$/u.test(scope.campaignCapRub)||rubAmount(scope.campaignCapRub)<=0n||rubAmount(scope.campaignCapRub)>84470000000n||BigInt(p.retainedAtoms)+BigInt(p.previousSpentAtoms)+BigInt(p.probeCeilingAtoms)+BigInt(f.spentAtoms)+rubAmount(scope.campaignCapRub)>100000000000n||!isDeepStrictEqual(raw,{...f,oldPermitSha256:oldHash,priorCertificateHash:previousHash,successor:scope.campaignId,nextSha:scope.releaseSha,capRub:scope.campaignCapRub}))return deny();
 }
+const completedRelease='9e6b70e32c58b154fd6e673fd62c81b681cd135a';
+export function checkCompletedSuccessor(raw:unknown,scope:Scope,parent:TargetedPermit,hash:string,certHash:string){
+ if(parent.releaseSha!==completedRelease||parent.version!==targetedVersion||parent.dataset!=='empty_workspace'||parent.campaignCapRub!=='84.47'||parent.userId!==scope.userId||('budgetCohort' in scope&&!cohortFields.every(k=>parent[k]===scope[k]))||parent.bound.modelVersion!==flashModel||!isDeepStrictEqual(parent.price,flashPrice)||!validUUID(scope.campaignId)||[parent.runId,parent.campaignId,priorFlashIncident.priorRun,settledLengthIncident.priorRun].includes(scope.campaignId)||!/^[a-f0-9]{40}$/u.test(scope.releaseSha)||[completedRelease,priorFlashIncident.previousRelease,settledLengthIncident.previousRelease].includes(scope.releaseSha)||!/^(?:0|[1-9]\d?)(?:\.\d{1,2})?$/u.test(scope.campaignCapRub)||rubAmount(scope.campaignCapRub)<=0n||rubAmount(scope.campaignCapRub)>79330000000n||!isDeepStrictEqual(raw,{version:'cashneuro-completed-successor/1',predecessor:completedRelease,priorRun:parent.runId,spentAtoms:'5139613274',oldPermitSha256:hash,priorCertificateHash:certHash,successor:scope.campaignId,nextSha:scope.releaseSha,capRub:scope.campaignCapRub}))return deny();
+}
 export async function retainedSlot(db:PoolClient,scope:Scope,requests:TargetedPermit['requests']=[],verifiedDormant?:Set<string>){
  if(!validUUID(scope.campaignId))return deny();
  const raw=await rootFile('agent-retained-liability-'+scope.campaignId+'.json',true);if(!raw)return null;
  const p=priorFlashIncident,oldRaw=await rootFile('agent-targeted-authorization-'+p.priorRun+'.json');
  if(!oldRaw||JSON.parse((await rootFile('paused-'+p.priorRun))!.toString())!==1)return deny();
  const old=parseTargetedPermit(JSON.parse(oldRaw.toString()));
- const cert=JSON.parse(raw.toString());
+ let cert=JSON.parse(raw.toString()),lengthScope=scope;
+ if(cert?.version==='cashneuro-completed-successor/1'){
+  if(!validUUID(String(cert.priorRun)))return deny();
+  const raw09=await rootFile('agent-targeted-authorization-'+cert.priorRun+'.json');if(!raw09||JSON.parse((await rootFile('paused-'+cert.priorRun))!.toString())!==1)return deny();
+  const completed=parseTargetedPermit(JSON.parse(raw09.toString())),prior=await rootFile('agent-retained-liability-'+completed.campaignId+'.json');
+  if(!prior||completed.runId!==cert.priorRun||scope.campaignId===old.campaignId||requests.some(n=>completed.requests.some(o=>o.id===n.id||o.chatId===n.chatId)))return deny();
+  checkCompletedSuccessor(cert,scope,completed,nativeHash(raw09),nativeHash(prior));
+  cert=JSON.parse(prior.toString());if(cert.version!==settledLengthIncident.version)return deny();lengthScope=completed;
+ }
  if(cert?.version===settledLengthIncident.version){
   const f=settledLengthIncident,raw08=await rootFile('agent-targeted-authorization-'+f.priorRun+'.json');
   if(!raw08||JSON.parse((await rootFile('paused-'+f.priorRun))!.toString())!==1)return deny();
   const paid=parseTargetedPermit(JSON.parse(raw08.toString())),priorCert=await rootFile('agent-retained-liability-'+paid.campaignId+'.json');
-  if(!priorCert||old.userId!==scope.userId||scope.campaignId===old.campaignId||requests.some(n=>paid.requests.some(o=>o.id===n.id||o.chatId===n.chatId)))return deny();
+  if(!priorCert||scope.campaignId===paid.campaignId||old.userId!==scope.userId||scope.campaignId===old.campaignId||requests.some(n=>paid.requests.some(o=>o.id===n.id||o.chatId===n.chatId)))return deny();
   checkRetainedAuthority(JSON.parse(priorCert.toString()),paid,old,nativeHash(oldRaw));
-  checkLengthSuccessor(cert,scope,paid,nativeHash(raw08),nativeHash(priorCert));
+  checkLengthSuccessor(cert,lengthScope,paid,nativeHash(raw08),nativeHash(priorCert));
   await assertSettledLength(db,paid);verifiedDormant?.add(f.priorRequest);
  }else checkRetainedAuthority(cert,scope,old,nativeHash(oldRaw));
  if(requests.some(n=>old.requests.some(o=>o.id===n.id||o.chatId===n.chatId)))return deny();

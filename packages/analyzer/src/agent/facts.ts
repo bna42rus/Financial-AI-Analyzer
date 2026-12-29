@@ -18,7 +18,7 @@ export const meanings=['flow','stock','reserve_stock','reserve_target','goal','l
 export type Meaning=typeof meanings[number];
 export const methods=['input','observation','sum','group_sum','mean','median','minimum','maximum','count','target','modelled','difference','ratio','percentage','multiply','divide'] as const;
 export type Method=typeof methods[number];
-export type AgentFact={direction?:'expense'|'income';scopeLabel?:string;comparisonKey?:string;method?:Method;wholeRef?:FactRef;reserveBasis?:{purpose:'emergency';asOf:string};meaning?:Meaning;bindKind?:string;parts?:AmountPart[];ref:FactRef;outputKey?:string;label:string;value:string;unit:AgentUnit;display:string;sourceKind:SourceKind;coverage:Coverage;
+export type AgentFact={queryKey?:string;observationKey?:string;scenarioMonths?:number;direction?:'expense'|'income';scopeLabel?:string;comparisonKey?:string;method?:Method;wholeRef?:FactRef;reserveBasis?:{purpose:'emergency';asOf:string};meaning?:Meaning;bindKind?:string;parts?:AmountPart[];ref:FactRef;outputKey?:string;label:string;value:string;unit:AgentUnit;display:string;sourceKind:SourceKind;coverage:Coverage;
  bindFields?:readonly string[];period?:{from:string;through:string};dependencies:FactRef[];sourceRefs:string[]};
 export type NewFact=Omit<AgentFact,'ref'|'display'> & {/** Adapter-only, resolved atomically in addBatch; never a model argument. */ withinBatchWhole?:'sum'};
 const ownBasisKeys=['ownerId','chatId','chatEpoch','generation','requestId','dataRevision','accessRevision','globalRevision'] as const;
@@ -58,6 +58,9 @@ export class AgentFacts{
   // partial input remains visible even when the arithmetic itself is exact.
   if(input.coverage==='exact'&&input.dependencies.some(r=>this.#entries.get(r)!.coverage!=='exact'))refuse('AGENT_COVERAGE_CONFLICT');
   if(input.direction!==undefined&&(!['expense','income'].includes(input.direction)||input.sourceKind!=='ledger'||input.meaning!=='flow'))refuse('AGENT_FACT_DIRECTION_INVALID');
+  if(input.queryKey!==undefined&&(!/^[a-f0-9]{64}$/u.test(input.queryKey)||input.sourceKind!=='ledger'))refuse('AGENT_FACT_PROVENANCE_INVALID');
+  if(input.observationKey!==undefined&&(!/^[a-f0-9]{64}$/u.test(input.observationKey)||input.sourceKind!=='ledger'))refuse('AGENT_FACT_PROVENANCE_INVALID');
+  if(input.scenarioMonths!==undefined&&(!Number.isSafeInteger(input.scenarioMonths)||input.scenarioMonths<1||input.scenarioMonths>1200||input.meaning!=='reserve_target'))refuse('AGENT_SCENARIO_BASIS_INVALID');
   if(input.scopeLabel!==undefined&&!clean(input.scopeLabel,160))refuse('AGENT_SCOPE_LABEL_INVALID');
   if(input.comparisonKey!==undefined&&(!/^[a-f0-9]{64}$/u.test(input.comparisonKey)||input.sourceKind!=='calculation'))refuse('AGENT_COMPARISON_KEY_INVALID');
   if(input.withinBatchWhole!==undefined||input.method!==undefined&&!methods.includes(input.method))refuse('AGENT_FACT_METHOD_INVALID');
@@ -72,7 +75,7 @@ export class AgentFacts{
   const {label,value,unit,sourceKind,coverage,period,dependencies,sourceRefs,bindFields,outputKey}=input;
   if(outputKey!==undefined&&!/^[a-z][a-z0-9_]{0,40}$/u.test(outputKey))refuse('AGENT_OUTPUT_KEY_INVALID');
   if(bindFields&&(bindFields.length>16||new Set(bindFields).size!==bindFields.length||bindFields.some(f=>!/^([a-z][A-Za-z0-9]{0,62})(?:Rubles|Percent|Months)$|^months$/u.test(f))))refuse('AGENT_BIND_FIELDS_INVALID');
-  this.#entries.set(ref,structuredClone({...(input.direction?{direction:input.direction}:{}),...(input.scopeLabel?{scopeLabel:input.scopeLabel}:{}),...(input.comparisonKey?{comparisonKey:input.comparisonKey}:{}),...(input.method?{method:input.method}:{}),...(input.wholeRef?{wholeRef:input.wholeRef}:{}),...(input.reserveBasis?{reserveBasis:input.reserveBasis}:{}),...(input.meaning?{meaning:input.meaning}:{}),...(input.bindKind?{bindKind:input.bindKind}:{}),...(input.parts?{parts:input.parts}:{}),...(outputKey?{outputKey}:{}),label,value,unit,sourceKind,coverage,...(period?{period:{from:period.from,through:period.through}}:{}),...(bindFields?{bindFields:[...bindFields]}:{}),dependencies,sourceRefs,display:display(unit,value),ref}));return ref;
+  this.#entries.set(ref,structuredClone({...(input.queryKey?{queryKey:input.queryKey}:{}),...(input.observationKey?{observationKey:input.observationKey}:{}),...(input.scenarioMonths?{scenarioMonths:input.scenarioMonths}:{}),...(input.direction?{direction:input.direction}:{}),...(input.scopeLabel?{scopeLabel:input.scopeLabel}:{}),...(input.comparisonKey?{comparisonKey:input.comparisonKey}:{}),...(input.method?{method:input.method}:{}),...(input.wholeRef?{wholeRef:input.wholeRef}:{}),...(input.reserveBasis?{reserveBasis:input.reserveBasis}:{}),...(input.meaning?{meaning:input.meaning}:{}),...(input.bindKind?{bindKind:input.bindKind}:{}),...(input.parts?{parts:input.parts}:{}),...(outputKey?{outputKey}:{}),label,value,unit,sourceKind,coverage,...(period?{period:{from:period.from,through:period.through}}:{}),...(bindFields?{bindFields:[...bindFields]}:{}),dependencies,sourceRefs,display:display(unit,value),ref}));return ref;
  }
  /** Synchronous atomic publication: a malformed last item cannot leave usable
   * prefix handles. No observer runs until all facts have been checked. */
@@ -98,11 +101,12 @@ export class AgentFacts{
 // A one-way presentation boundary. Tools keep exact integer amounts; neither
 // the parent nor any nested component exposes those integers to the writer.
 export function meaning(f:AgentFact):Meaning{return f.meaning??(f.parts?'payment':f.sourceKind==='assumption'?'assumption':f.sourceKind==='public'?'market':f.sourceKind==='user'?'input':f.sourceKind==='calculation'?'calculation':'observation');}
+export function scenarioFact(f:AgentFact){return f.scenarioMonths!==undefined||meaning(f)==='forecast'||f.coverage==='conditional'&&f.sourceKind!=='public';}
 export function writerFact(f:AgentFact){
  const major=(s:string)=>{const n=BigInt(s),a=n<0n?-n:n;return (n<0n?'-':'')+(a/100n)+'.'+(a%100n).toString().padStart(2,'0');};
  const part=(x:AmountPart):object=>({label:x.label,display:display('money',x.value),...(x.parts?{includes:x.parts.map(part)}:{})});
- const {parts,value,comparisonKey:_internal,...meta}=f;
- return {...meta,meaning:meaning(f),method:f.method??(f.sourceKind==='user'||f.sourceKind==='assumption'?'input':f.sourceKind==='calculation'?'modelled':'observation'),value:f.unit==='money'||f.unit==='percent'?major(value):value,scale:f.unit==='money'?'RUB':f.unit==='percent'?'percent':f.unit,...(parts?{parts:parts.map(part)}:{})};
+ const {parts,value,comparisonKey:_internal,observationKey:_observation,queryKey:_query,...meta}=f;
+ return {...meta,meaning:meaning(f),...(meaning(f)==='reserve_target'||meaning(f)==='forecast'||f.coverage==='conditional'?{claimBasis:f.scenarioMonths?'observed_peak_outflow_repeated':'conditional'}:{}),method:f.method??(f.sourceKind==='user'||f.sourceKind==='assumption'?'input':f.sourceKind==='calculation'?'modelled':'observation'),value:f.unit==='money'||f.unit==='percent'?major(value):value,scale:f.unit==='money'?'RUB':f.unit==='percent'?'percent':f.unit,...(parts?{parts:parts.map(part)}:{})};
 }
 // A period flow cannot prove a balance. Only an actual assigned reserve,
 // not all liquid assets, can establish coverage of its corresponding target.
@@ -111,6 +115,6 @@ export function reserveCoverage(facts:readonly AgentFact[],date:string){
  const matching=facts.filter(f=>f.reserveBasis?.asOf===date&&f.reserveBasis.purpose==='emergency');
  const one=(role:Meaning)=>{const a=matching.filter(f=>meaning(f)===role);return a.length===1?a[0]:undefined;};
  const stock=one('reserve_stock'),target=one('reserve_target');
- if(!stock||!target||meaning(stock)!=='reserve_stock'||meaning(target)!=='reserve_target'||stock.unit!=='money'||target.unit!=='money'||stock.coverage!=='exact'||stock.sourceKind!=='ledger'&&stock.sourceKind!=='user'||target.coverage!=='exact'||BigInt(target.value)<=0n)return 'unknown';
+ if(!stock||!target||target.scenarioMonths!==undefined||meaning(stock)!=='reserve_stock'||meaning(target)!=='reserve_target'||stock.unit!=='money'||target.unit!=='money'||stock.coverage!=='exact'||stock.sourceKind!=='ledger'&&stock.sourceKind!=='user'||target.coverage!=='exact'||BigInt(target.value)<=0n)return 'unknown';
  return BigInt(stock.value)>=BigInt(target.value)?'covered':'short';
 }

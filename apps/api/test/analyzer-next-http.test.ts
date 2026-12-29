@@ -6865,7 +6865,8 @@ for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledg
    const b={...chat,id:randomUUID(),text:v.text},before=calls;
    agentResponder=p=>{
     const schema=(id:string)=>p.schemas?.find((s:any)=>s.tool===id)?.schema;
-    if(p.canUseTools)assert.ok(schema('catalog.describe')?.properties.id);
+    if(p.canUseTools){const menu=schema('catalog.describe')?.properties.id.enum??[];
+     assert.ok(menu.every((id:string)=>!p.schemas.some((s:any)=>s.tool===id)));}
     if(!idx&&['housing-advice','liquidity','cashflow-vs-assets','credit-reserve'].includes(sc.id))return {kind:'clarify',field:({'housing-advice':'risk_preference',liquidity:'goal_amount','cashflow-vs-assets':'current_balance','credit-reserve':'initial_savings'} as Record<string,string>)[sc.id],question:'Каковы дополнительные условия?'};
     if(!idx&&p.step===0){let tool='',args:Record<string,unknown>={};
      if(sc.id==='payment-split'){tool='obligations.read';}
@@ -7130,6 +7131,32 @@ test('Flash cutover: old OSS response/receipt/reservation survive role switch an
 });
 
 // Supplied synthetic diagnostic outputs, never persisted to the repository.
+// Five exact redacted action chains from the owner-approved synthetic smoke09.
+for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledger'] as const)test('A11 offline DeepSeek receipt through HTTP publication: '+ds,async()=>{
+ const {readFileSync}=await import('node:fs'),{seedAnalyzerGoalHistory,seedAnalyzerCreditLedger}=await import('../src/analyzer-standard-ledger.ts');
+ const cases=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8')).datasets[ds];
+ const raw=JSON.parse(readFileSync(new URL('./fixtures/agent/smoke09-synthetic-actions.json',import.meta.url),'utf8'));assert.equal(raw.length,5);
+ if(ds==='standard_ledger')await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ if(ds==='credit_ledger')await within(db=>seedAnalyzerCreditLedger(db,'first'));
+ if(ds==='goal_history')await within(async db=>{await db.query("DELETE FROM finance.transaction WHERE user_id='first'");await seedAnalyzerGoalHistory(db,'first',new Date(),account);});
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
+ try{for(const sc of cases){const rows=raw.filter((x:any)=>x.case===sc.id);if(!rows.length)continue;const chat=await body();
+  for(let ix=0;ix<Math.max(...rows.map((x:any)=>x.turn));ix++){const rec=rows.find((x:any)=>x.turn===ix+1),b={...chat,id:randomUUID(),text:sc.turns[ix].text};let n=0;
+   agentResponder=wire=>{if(!rec)return {kind:'finish',parts:[{type:'answer',text:'Ориентируйтесь на наблюдаемые данные.'},...wire.requiredFactRefs.slice(0,8).map((ref:string)=>({type:'fact',ref})),{type:'recommendation',text:'Проверьте обязательные платежи.'}]};
+    if(sc.id==='trim-expense'&&n===0)assert.ok(wire.readyReads?.some((q:any)=>q.scopeRef==='r3'&&q.availableCategoryRefs.length>=4));assert.ok(n<rec.actions.length,'no blind extra model call');const action=structuredClone(rec.actions[n++]);
+    if(sc.id==='payment-split'){assert.ok(!wire.schemas.some((x:any)=>x.tool==='calculator.describe'),'method does not offer a calculator');}
+    return action;};
+   const r=await run(b,app);assert.equal(r.statusCode,200,r.body);if(!rec)continue;
+   const text=r.json().answer.text;assert.ok(n>0&&n<=rec.actions.length);assert.doesNotMatch(text,/\{f\d+\}|calculator\.describe/u);
+   if(sc.id==='housing-advice'){assert.match(text,/Сначала выделите резерв/u);assert.match(text,/не могу назвать срок или гарантировать результат/u);}
+   if(sc.id==='cashflow-vs-assets'){assert.match(text,/Чтобы понять, сколько денег/u);assert.doesNotMatch(text,/пришлите/iu);}
+   if(sc.id==='saving-plan'){assert.match(text,/Фактический размер уже накопленной подушки/u);assert.doesNotMatch(text,/Минимальный доступный запас|покроет разрыв/u);assert.match(text,/Если скажете, до какой суммы/u);}
+   if(sc.id==='trim-expense'){assert.match(text,/Без проверки не стоит/u);assert.ok((text.match(/На «Продукты» ушло/giu)??[]).length<=1,text);}
+   if(sc.id==='payment-split'){assert.equal(n,1,'no paid repeat for unavailable method discovery');assert.match(text,/процент/iu);assert.match(text,/вклад/iu);}
+   const seen=calls;assert.deepEqual((await run(b,app)).json().answer,r.json().answer);assert.equal(seen,calls);
+  }
+ }}finally{await app.close();}
+});
 // A prior run can contain fewer than 14 launched turns and a second model
 // action that the new code legitimately avoids. Replay each original independently.
 if(process.env.CN_AGENT_FLASH_REPLAY)for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledger'] as const)test('A8 offline original reply replay: '+ds,async()=>{
@@ -7227,6 +7254,10 @@ test('A10: read-only recovery proves old two-slot length incident without releas
   const scope={...p,releaseSha:'d'.repeat(40),campaignId:randomUUID(),campaignCapRub:'84.47'},hash='e'.repeat(64),prior='f'.repeat(64);
   const record={...f,oldPermitSha256:hash,priorCertificateHash:prior,successor:scope.campaignId,nextSha:scope.releaseSha,capRub:scope.campaignCapRub};
   checkLengthSuccessor(record,scope,p,hash,prior);
+  const completedSha='9e6b70e32c58b154fd6e673fd62c81b681cd135a',previous={...p,releaseSha:completedSha,campaignCapRub:'84.47',campaignId:randomUUID(),runId:randomUUID()};
+  const nextScope={...scope,campaignCapRub:'79.33'},record10={version:'cashneuro-completed-successor/1',predecessor:completedSha,priorRun:previous.runId,spentAtoms:'5139613274',oldPermitSha256:hash,priorCertificateHash:prior,successor:nextScope.campaignId,nextSha:nextScope.releaseSha,capRub:nextScope.campaignCapRub};
+  const {checkCompletedSuccessor}=await import('../src/analyzer-targeted-retained-liability.ts');checkCompletedSuccessor(record10,nextScope,previous,hash,prior);
+  for(const [cert,next] of [[{...record10,spentAtoms:'0'},nextScope],[record10,{...nextScope,campaignCapRub:'79.34'}],[record10,{...nextScope,budgetCohort:'3'.repeat(64)}],[{...record10,priorCertificateHash:'other'},nextScope]] as const)assert.throws(()=>checkCompletedSuccessor(cert,next,previous,hash,prior));
   for(const [cert,next] of [[{...record,spentAtoms:'0'},scope],[record,{...scope,campaignCapRub:'84.48'}],[record,{...scope,budgetCohort:'3'.repeat(64)}],[{...record,priorCertificateHash:'other'},scope]] as const)assert.throws(()=>checkLengthSuccessor(cert,next,p,hash,prior));
   assert.equal((await pg.owner.query('SELECT reply FROM finance.analyzer_task_request WHERE id=$1',[b.id])).rows[0].reply,null);
  }finally{await x.app.close();}

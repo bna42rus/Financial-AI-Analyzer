@@ -33,6 +33,24 @@ test('wrong type, substituted label and dependent conclusion cannot survive; ind
  assert.equal(a.claimMeta.authored,2);assert.equal(a.claimMeta.issues.length,3);assert.equal(a.claimMeta.issues[1]!.code,'AGENT_CLAIM_DEPENDENCY');
  assert.ok(!JSON.stringify(a.action).includes('деньги уже доступны'));assert.ok(!JSON.stringify(a.action).includes('другой кружок'));
 });
+test('deduplicate identical observations, never equal numerals with another period or role; an illustration is not a personal coverage relation',async()=>{
+ const {f,group,c,scope,book}=fixture();const id='7'.repeat(64),otherId='8'.repeat(64);
+ const add=(key:string,label:string)=>f.add(basis,{unit:'money',value:'73111',sourceKind:'ledger',coverage:'partial',label,period:group.period,dependencies:[],sourceRefs:[],observationKey:key});
+ const a=add(id,'Общий вид'),b=add(id,'Общий вид'),d=add(otherId,'Другая выборка');
+ const raw={kind:'finish',parts:[{type:'answer',text:'Сравните данные двух выборок.'},...[a,b,d].map(ref=>({type:'fact',ref}))]};
+ const got=decodeClaims(raw,scope,c);const txt=renderAdvice(got.action,basis,f,book).blocks.map(b=>b.text).join(' ');
+ assert.equal((txt.match(/731,11/u)&&[...txt.matchAll(/731,11/gu)].length),2);assert.match(txt,/Другая выборка/u);
+ const {reserveCoverage}=await import('../src/agent/facts.ts'),day='2026-03-31',base={...group,reserveBasis:{purpose:'emergency' as const,asOf:day},coverage:'exact' as const};
+ assert.equal(reserveCoverage([{...base,meaning:'reserve_stock'},{...base,meaning:'reserve_target',scenarioMonths:3}],day),'unknown');
+});
+test('schema and decoder agree on recommending a specific scenario without turning it into a floor or promise',()=>{
+ const {f,c,scope,book,group}=fixture(),ref=f.add(basis,{label:'Цель при заданных условиях',unit:'money',value:'60000',sourceKind:'calculation',meaning:'forecast',coverage:'conditional',dependencies:[],sourceRefs:[]});
+ const raw={kind:'finish',parts:[{type:'answer',text:'Выбор зависит от срока цели.'},{type:'option',ref}]};
+ const refs=[ref,group.ref];const frames=new Map(refs.map(r=>[r,permittedFrames(c.getFact(r),()=>false)]));
+ const schema=actionSchema([],[],true,false,1,refs,[],true,frames,undefined,[],[],[ref]);assertClosedSchema(raw,schema);
+ const {action,claimMeta}=decodeClaims(raw,scope,c);assert.equal(claimMeta.issues.length,0);assert.match(renderAdvice(action,basis,f,book).blocks[1]!.text,/Как один из вариантов/u);
+ const bad={kind:'finish',parts:[{type:'answer',text:'Выбор зависит от срока.'},{type:'option',ref:group.ref}]};assert.throws(()=>assertClosedSchema(bad,schema));assert.equal(decodeClaims(bad,scope,c).claimMeta.issues[0]?.code,'AGENT_CLAIM_MEANING_MISMATCH');
+});
 test('aggregation meaning, coverage and verified relation cannot be selected by matching units or identical numbers alone',()=>{
  const {group,total,c,scope}=fixture();const x:AgentFact={...group,method:'minimum'};assert.ok(permittedFrames(x).includes('minimum'));assert.ok(!permittedFrames(x).includes('mean'));
  for(const as of ['available','mean','target','source','scenario','minimum','share'])assert.throws(()=>decodeClaims({kind:'finish',parts:[{type:'fact',as,ref:group.ref}]},scope,c));
