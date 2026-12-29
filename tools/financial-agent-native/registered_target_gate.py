@@ -9,8 +9,8 @@ ENV={'LANG':'C.UTF-8','PATH':'/usr/bin:/bin','HOME':'/tmp','NODE_DISABLE_COLORS'
 def need(b,c):
  if not b:raise ValueError(c)
 def digest(data):return hashlib.sha256(data).hexdigest()
-BROAD_VERSION='cashneuro-advice-targeted-proof/1'
-BROAD_NAMES=(CHECK,'B1: archived Flash continuation with a confirmed month goes from API to publication unchanged')+tuple('B1: registered advice conversations through isolated HTTP and PostgreSQL: '+d for d in DS)
+BROAD_VERSION='cashneuro-advice-targeted-proof/2'
+BROAD_NAMES=(CHECK,'B1: archived Flash continuation with a confirmed month goes from API to publication unchanged')+tuple('B1: registered advice conversations through isolated HTTP and PostgreSQL: '+d for d in DS)+tuple('B2: archived advisory actions, native values and scoped evidence: '+d for d in DS)
 def spec(pkg):
  need(pkg in ('smoke-v1','advice-v1'),'TARGET_PACKAGE_INVALID')
  return (NAMES,14,VERSION) if pkg=='smoke-v1' else (BROAD_NAMES,28,BROAD_VERSION)
@@ -21,6 +21,10 @@ def verify(log,suites,pkg='smoke-v1'):
  need(all(names) and [(int(m[1]),m[2]) for m in names]==list(enumerate(expected_names,1)) and all(lines.count(l)==1 for l in ('TAP version 13',f'1..{n}',f'# tests {n}',f'# pass {n}','# fail 0','# cancelled 0','# skipped 0','# todo 0')) and not any(l.startswith(('not ok','Bail out!')) for l in lines),'TARGET_TESTS_NOT_PROVEN')
  expected=[[d,c['id'],i+1,digest(t['text'].encode())] for d in DS for c in suites[d] for i,t in enumerate(c['turns'])]
  rows=[json.loads(l[len('# AGENT_TARGETED_ROW '):]) for l in lines if l.startswith('# AGENT_TARGETED_ROW ')]
+ if pkg=='advice-v1':
+  replay=[json.loads(l[len('# ADVICE_ORIGINAL_REPLAY '):]) for l in lines if l.startswith('# ADVICE_ORIGINAL_REPLAY ')]
+  need(len(replay)==17 and len({(r[0],r[1]) for r in replay})==17 and all(len(r)==4 and 0<=r[3]<=3 and 0<r[2]<=3 for r in replay),'TARGET_REPLAY_NOT_PROVEN')
+  need(digest(json.dumps(sorted((r[0],r[1],r[2]) for r in replay),separators=(',',':')).encode())=='335a53523b1cf811cc875e9f82a5d9357d967a56a582833767dd271ac0143f3b','TARGET_REPLAY_NOT_PROVEN')
  need(len(expected)==count and len(set(r[3] for r in expected))==count and rows==expected,'TARGET_CASES_NOT_PROVEN');return rows
 def masked_socket(st,writable,mounted):
  # A systemd InaccessiblePaths socket mask is itself a stat-able mount.
@@ -48,7 +52,7 @@ def checked(step,cmd,cwd,env,timeout=60):
  if r.returncode:
   code=code_for(r.stdout+r.stderr)
   if step=='NODE':
-   fails=[str(i) for i,n in enumerate(NAMES,1) if (' - '+n).encode() in b'\n'.join(v for v in r.stdout.splitlines() if v.startswith(b'not ok '))]
+   fails=[str(i) for i,n in enumerate(BROAD_NAMES if any(b' - B' in line for line in r.stdout.splitlines()) else NAMES,1) if (' - '+n).encode() in b'\n'.join(v for v in r.stdout.splitlines() if v.startswith(b'not ok '))]
    if fails:code='CASE_'+'_'.join(fails)+'_'+code
   raise ValueError('TARGET_'+step+'_'+code+'_EXIT_'+str(abs(r.returncode)))
  return r.stdout
@@ -63,7 +67,7 @@ def cluster_suite(src,pg,node,clean_env,pkg='smoke-v1'):
   checked('PG_START',[pg/'pg_ctl','-D',data,'-l',d/'pg.log','-o',f"-h 127.0.0.1 -p {port} -k ''",'-w','start'],src,clean_env)
   try:
    env={**clean_env,'TMPDIR':t,'SECURITY_TEST_DATABASE_URL':f'postgresql://postgres:{pw}@127.0.0.1:{port}/postgres'}
-   raw=checked('NODE',[node,'--import','tsx','--test','--test-reporter=tap','--test-concurrency=1','--test-name-pattern='+('^N: (smoke-v2 public texts|targeted diagnostic)' if pkg=='smoke-v1' else '^(?:B1:|N: targeted diagnostic)'),'test/analyzer-next-http.test.ts'],src/'apps/api',env,230)
+   raw=checked('NODE',[node,'--import','tsx','--test','--test-reporter=tap','--test-concurrency=1','--test-name-pattern='+('^N: (smoke-v2 public texts|targeted diagnostic)' if pkg=='smoke-v1' else '^(?:B[12]:|N: targeted diagnostic)'),'test/analyzer-next-http.test.ts'],src/'apps/api',env,230)
    need(len(raw)<=2_000_000,'TARGET_LOG_LIMIT');sys.stdout.buffer.write(raw)
   finally:checked('PG_STOP',[pg/'pg_ctl','-D',data,'-m','fast','-w','stop'],src,clean_env)
 def isolated(io):

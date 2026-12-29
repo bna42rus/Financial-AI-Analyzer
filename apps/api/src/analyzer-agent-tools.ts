@@ -38,7 +38,7 @@ export function assembleOwnedAgentReads(input:{basis:AgentBasis;book:LedgerScope
   ledger:query=>within(async db=>{
    const dataset=await operationsDataset(db,basis.ownerId);
    if(dataset.state.generation!==basis.generation||dataset.state.revision!==basis.dataRevision)throw new TypeError('AGENT_BASIS_CHANGED');
-   const {answer,dependencyIds}=await calculateAnalyzerQuery(db,basis.ownerId,query,calendar.now,{mode:'deterministic',timezone:calendar.timezone,periodFromQuestion:true,followUp:false},dataset);
+   const {answer,dependencyIds}=await calculateAnalyzerQuery(db,basis.ownerId,query,calendar.now,{mode:'deterministic',timezone:calendar.timezone,periodFromQuestion:true,followUp:false,...(query.grouping==='time'?{monthlyEvidence:true as const}:{})},dataset);
    const {from,through}=query.filter;let complete=false,files:readonly string[]=[];
    // Restrict positive coverage to a closed, actual, single historical window.
    // Comparisons, forecasts and projections need their own multi-window proof.

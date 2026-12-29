@@ -22,7 +22,7 @@ EXPECT={
  'reservation-income-drop':['reserve'],'retirement-long-horizon':['risk_and_horizon'],
  'loan-principal-interest':['debt_parts','interest_saving'],'mortgage-reserve':['reserve','principal_6500000'],
  'emergency-vs-debt':['reserve_and_debt'],'verified-mortgage':['source_or_constraint']}
-def broad_grade(case,idx,t):
+def broad_grade(case,idx,t,*,version=2):
  o=t['observed'];a=o.get('advice') or {};raw=o['answer'].lower().replace('ё','е')
  text=' '.join(raw.split());compact=re.sub(r'\s','',raw).replace(',','.')
  facts=o.get('facts') or [];calc=o.get('calculation') or {}
@@ -63,4 +63,12 @@ def broad_grade(case,idx,t):
  else:
   terms={'risk_and_horizon':('риск|потер|убыт|колебан','срок|горизонт|месяц|год|ликвид|доступ'),'capitalization':('капитализац|процент','пополн|взнос'),'two_options':('доход|поступлен','расход|эконом|сокра'),'income_or_expense':('доход|заработ','траты|расход|эконом'),'income_hypothesis':('заказ|работ|клиент|услуг|портфолио','сравн|провер|доход|час'),'interest_saving':('процент|переплат','досрочн|погаш')}
   req(check,patterns(*terms[check]))
+ if version==1:return failed
+ if case=='ambiguous-amount':
+  req('pending_or_two_interpretable_branches',patterns('уже|накоплен','еще|предстоит|только план|нужно накопить') and (patterns('уточн|[?]') or patterns('если','если')) and not patterns('уже есть 600|накоплено 600'))
+ if case=='deadline-gap' and idx==2:
+  req('savings_not_loan_programs',patterns('накоп|откладыва|пополн|сберега','расход|эконом','доход|зарплат') and not patterns('ипотечн[а-я]* программ|сумм[уе] кредита|кредитн[а-я]* предложени'))
+ if check=='coverage':
+  obs=[f for f in facts if f.get('sourceKind')=='ledger' and f.get('unit')=='count' and str(f.get('outputKey','')).startswith('observed_') and f.get('value')=='3']
+  req('observed_month_count_not_operation_count',bool(obs) and not patterns('операции (?:есть )?только в одном месяце'))
  return failed

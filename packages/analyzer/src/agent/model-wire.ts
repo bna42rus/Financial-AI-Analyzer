@@ -38,6 +38,7 @@ export function calculatorWireSchema(raw:unknown,choices?:ReadonlyMap<string,rea
  const s=raw as {properties:Obj;required:string[]};
  if(!obj(s?.properties)||!Array.isArray(s.required))throw new TypeError('AGENT_CALCULATOR_SCHEMA_MISSING');
  return {...s,properties:Object.fromEntries(Object.entries(s.properties).map(([k,v])=>{
+  if(k==='formulaOutput')return [k,fieldFrom(['percent'])]; // dimensional outputs are inferred by the native expression engine
   if(!operand(k))return [k,v];
   if(locked[k])return [k,{type:'object',properties:{ref:fieldFrom([locked[k]!])},required:['ref'],additionalProperties:false}];
   const curr=choices?.get(k)??[],symbolic={type:'string',pattern:'^c[1-9][0-9]{0,3}\\.[a-z][a-z0-9_]{0,40}$'};

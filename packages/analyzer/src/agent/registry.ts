@@ -125,7 +125,8 @@ export function availableOperands(facts:readonly AgentFact[],kind:string){
 function boundCalculator(call:ToolCall,ctx:Context){
  if(typeof call.args.kind!=='string')invalid('AGENT_CALCULATOR_UNKNOWN');
  const cap=calculatorCapabilities.find(c=>c.kind===call.args.kind);if(!cap)throw new TypeError('AGENT_CALCULATOR_UNKNOWN');
- const args={...call.args};for(const b of call.bindings){
+ const args={...call.args};if(args.kind==='financial_expression'&&args.formulaOutput==='number')delete args.formulaOutput; // redundant legacy default, never coerce percent or incompatible operands
+ for(const b of call.bindings){
   if(!Object.hasOwn(cap.schema.properties,b.targetField)||Object.hasOwn(args,b.targetField))invalid('AGENT_BINDING_CONFLICT');
   const fact=ctx.facts.get(ctx.basis,b.factRef);if(fact.bindKind&&fact.bindKind!==call.args.kind)invalid('AGENT_BINDING_ROLE');args[b.targetField]=boundValue(fact,b.targetField);
  }

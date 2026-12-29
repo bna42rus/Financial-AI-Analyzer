@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {inputEvidence,conversationalLink} from '../src/agent/input-evidence.ts';
+import {evidencePlan} from '../src/agent/evidence-plan.ts';
+import {prepareAgentContext} from '../src/agent/context.ts';
+import {LedgerScopeBook,nativeReadAdapters} from '../src/agent/read-tools.ts';
+import {agentVersion} from '../src/agent/contracts.ts';
+import type {AgentMemo} from '../src/agent/answer.ts';
+import type {Environment} from '../src/next/tasks.ts';
+const scope={ownerId:'tenant',chatId:'chat',chatEpoch:'3',generation:'4'};
+const basis={...scope,requestId:'i',dataRevision:'r',accessRevision:'a',globalRevision:0};
+const env=(question:string)=>({scope,requestId:'q',question,date:'2026-03-16',global:{revision:0,filter:{}},dataRevision:'r',accessRevision:'a',catalog:{accounts:[],categories:[],counterparties:[]}} as Environment);
+const history=(q:string):AgentMemo=>({version:agentVersion,requestId:'a',question:q,answer:'Ранее рассчитанное значение.',date:'2026-03-16',dataRevision:'r',accessRevision:'a',globalRevision:0,status:'complete',known:inputEvidence(q).known});
+test('unseen literals: amounts retain semantic roles, flexible form and estimate provenance',()=>{
+ const r=inputEvidence('Цель — семь миллионов. Получаю 143000 на руки, трачу примерно 85000, отложено 260000.');
+ const v=(f:string)=>r.known.find(k=>k.field===f);
+ assert.equal(v('targetRubles')?.value,'700000000');assert.equal(v('monthlyIncomeRubles')?.value,'14300000');assert.equal(v('monthlyLivingRubles')?.value,'8500000');assert.equal(v('monthlyLivingRubles')?.estimate,true);assert.equal(v('initialRubles')?.value,'26000000');
+ for(const q of ['Доход 46000 долларов.','Трачу 45000 в год.','У брата зарплата 72000.','Получаю 84000 или 92000.'])assert.equal(inputEvidence(q).known.filter(v=>v.unit==='money').length,0,q);
+ assert.equal(inputEvidence('Если трачу 35000, что изменится?').known.find(k=>k.field==='monthlyLivingRubles')?.conditional,true);
+});
+test('chat operands survive data refresh, scenario alternatives do not become possessions, unknown money has no binding',()=>{
+ const m=history('Цель 7000000. Если отложено 150000, рассчитай срок.');const q='Получаю 160000 на руки. Трачу 95000.';
+ const c=prepareAgentContext({...env(q),dataRevision:'s'},m);assert.ok(c.previous);assert.equal(c.previous.answer,null);
+ assert.equal(c.known.find(v=>v.field==='targetRubles')?.value,'700000000');assert.ok(!c.known.some(v=>v.field==='initialRubles'));
+ assert.equal(prepareAgentContext({...env(q),accessRevision:'z'},m).previous,null);
+ for(const t of ['Новая цель: накопить на обучение.','Что такое овердрафт?'])assert.ok(!conversationalLink(t,m,inputEvidence(t).known));
+ assert.ok(!inputEvidence('Обсуждались 780 тысяч рублей.').known.some(v=>v.field==='initialRubles'));
+});
+test('same-chat read selection intersects owner filters; stale selection cannot issue unscoped handles',()=>{
+ const m:AgentMemo={...history('Какие мои расходы за март 2026?'),selection:{label:'мой банк',filter:{bankId:'tbank'}}};const e=env('А теперь сравни расходы.');
+ const c=prepareAgentContext(e,m);assert.ok(c.previous&&c.issuedQueries.length);assert.ok(c.issuedQueries.every(s=>s.query.filter.bankId==='tbank'&&s.query.filter.from==='2026-03-01'));
+ const withPeriod={...m,periods:[{source:'апрель 2026',period:{from:'2026-04-01',through:'2026-04-30'}}]};
+ assert.ok(prepareAgentContext(e,withPeriod).issuedQueries.every(s=>s.query.filter.from==='2026-04-01'&&!s.exploratory));
+ const stale=prepareAgentContext({...e,dataRevision:'s'},m);assert.ok(stale.inheritedBlocked);assert.equal(stale.issuedQueries.length,0);
+ const conflict=prepareAgentContext({...e,global:{...e.global,filter:{bankId:'sber'}}},m);assert.equal(conflict.issuedQueries.length,0);
+ assert.equal(prepareAgentContext(env('Что значит доходность?'),m).contextCandidate,null);
+});
+test('read menu is scope-specific and redundant compatible fields do not change the slice',()=>{
+ const book=new LedgerScopeBook(basis),ref=book.issue(basis,'Мои расходы',{name:'query_finances',metric:'expenses',grouping:'none',comparison:'none',filter:{bankId:'tbank'}});
+ const other=book.issue(basis,'доходы',{name:'query_finances',metric:'income',grouping:'none',comparison:'none',filter:{bankId:'tbank'}});
+ const query=nativeReadAdapters(basis,book,{ledger:async()=>{throw Error('unused');}},()=>false).find(a=>a.descriptor.id==='ledger.query')!;
+ const call=(args:Record<string,unknown>)=>query.parse({args,bindings:[]} as any,{basis} as any) as {query:{metric:string;filter:{bankId:string}}};
+ for(const args of [{scopeRef:ref},{scopeRef:ref,metric:'expenses',grouping:'none'},{scopeRef:ref,metric:'expenses',grouping:'category'}]){
+  assert.equal(call(args).query.filter.bankId,'tbank');assert.equal(call(args).query.metric,'expenses');
+ }
+ for(const args of [{scopeRef:other,metric:'expenses'},{scopeRef:ref,filter:{}},{scopeRef:'r98'},{scopeRef:ref,ownerId:'different'}])assert.throws(()=>call(args));
+ assert.throws(()=>book.resolve({...basis,ownerId:'different'},ref));
+});
+test('personal evidence on demand; general guidance and forbidden history use do not become data reads',()=>{
+ assert.ok(evidencePlan('Посмотри выплаты по кредиту, интересует основной долг и комиссии.').debt);
+ assert.ok(evidencePlan('По моей истории помоги понять, сколько смогу накопить.').personal);
+ assert.ok(evidencePlan('Без моих операций объясни принцип.').unavailable);
+ assert.ok(!evidencePlan('Что такое расходы домохозяйства?').personal);
+});

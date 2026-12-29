@@ -10,13 +10,13 @@ const dataSets=['empty_workspace','standard_ledger','goal_history','credit_ledge
 const corpusURL=new URL('../../../tools/financial-agent-native/suites.json',import.meta.url);
 export function checkTargetedProof(raw:Buffer,corpus:Buffer,a:TargetedPermit,now:number){
  if(nativeHash(raw)!==a.targetedSha256||nativeHash(corpus)!==a.manifestSha256)return denyNative();
- const p=JSON.parse(raw.toString()),broad=p.version==='cashneuro-advice-targeted-proof/1';
+ const p=JSON.parse(raw.toString()),broad=p.version==='cashneuro-advice-targeted-proof/2';
  const sets=JSON.parse(corpus.toString())[broad?'broad':'datasets'];
- if(broad&&(a.webPolicySha256!==null||a.requests.some(r=>r.publicResearch)||!/^\d{1,2}(?:\.\d{1,2})?$/u.test(a.campaignCapRub)||rubAmount(a.campaignCapRub)>74060000000n))return denyNative();
+ if(broad&&(a.webPolicySha256!==null||a.requests.some(r=>r.publicResearch)||!/^\d{1,2}(?:\.\d{1,2})?$/u.test(a.campaignCapRub)||rubAmount(a.campaignCapRub)>64600000000n))return denyNative();
  const keys='completedAt formalAcceptance manifestSha256 method paidProviderCalls releaseSha rows sourceSha256 testLogSha256 tests version';
  if(Object.keys(p).sort().join(' ')!==keys||(!broad&&p.version!==targetGate)||p.method!=='isolated-loopback-pg18-synthetic'||
  p.formalAcceptance!==false||p.paidProviderCalls!==0||p.releaseSha!==a.releaseSha||p.sourceSha256!==a.sourceSha256||p.manifestSha256!==a.manifestSha256||
- !/^[0-9a-f]{64}$/u.test(p.testLogSha256)||p.tests!==(broad?6:5)||!Array.isArray(p.rows)||p.rows.length!==(broad?28:14))return denyNative();
+ !/^[0-9a-f]{64}$/u.test(p.testLogSha256)||p.tests!==(broad?10:5)||!Array.isArray(p.rows)||p.rows.length!==(broad?28:14))return denyNative();
  const when=Date.parse(p.completedAt);if(!Number.isFinite(when)||new Date(when).toISOString()!==p.completedAt||when>now||now-when>=86400000)return denyNative();
  const expected=dataSets.flatMap(ds=>sets[ds].flatMap((c:{id:string;turns:{text:string}[]})=>c.turns.map((t,i)=>[ds,c.id,i+1,nativeHash(t.text)])));
  if(JSON.stringify(p.rows)!==JSON.stringify(expected))return denyNative();

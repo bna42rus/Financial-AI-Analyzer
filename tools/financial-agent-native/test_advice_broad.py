@@ -16,7 +16,9 @@ class Broad(unittest.TestCase):
   suites=json.loads((HERE/'suites.json').read_text());ds=gate['DS'];names,count,_=gate['spec']('advice-v1')
   self.assertEqual(count,28)
   expected=[[d,c['id'],i+1,gate['digest'](t['text'].encode())] for d in ds for c in suites['broad'][d] for i,t in enumerate(c['turns'])]
-  log='\n'.join(['TAP version 13',*['ok '+str(i+1)+' - '+k for i,k in enumerate(names)],*['# AGENT_TARGETED_ROW '+json.dumps(v) for v in expected],'1..6','# tests 6','# pass 6','# fail 0','# cancelled 0','# skipped 0','# todo 0'])
+  log='\n'.join(['TAP version 13',*['ok '+str(i+1)+' - '+k for i,k in enumerate(names)],*['# AGENT_TARGETED_ROW '+json.dumps(v) for v in expected],'1..10','# tests 10','# pass 10','# fail 0','# cancelled 0','# skipped 0','# todo 0'])
+  fixture=json.loads((HERE.parents[1]/'apps/api/test/fixtures/agent/advice01-synthetic-actions.json').read_bytes())
+  log+='\n'+'\n'.join('# ADVICE_ORIGINAL_REPLAY '+json.dumps([r['case'],r['turn'],len(r['actions']),0]) for r in fixture)
   self.assertEqual(gate['verify'](log.encode(),suites['broad'],'advice-v1'),expected)
-  for raw,selected in [(log.replace(expected[1][3],expected[0][3]),'broad'),(log,'datasets'),(log.replace('# pass 6','# pass 5'),'broad')]:
+  for raw,selected in [(log.replace(expected[1][3],expected[0][3]),'broad'),(log,'datasets'),(log.replace('# pass 10','# pass 9'),'broad')]:
    with self.assertRaises(ValueError):gate['verify'](raw.encode(),suites[selected],'advice-v1')

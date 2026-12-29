@@ -8,7 +8,9 @@ export function materialFacts(facts:AgentFact[],task?:AdvisoryTask){
  facts=uniqueReadFacts(facts);
  const need=(label:string)=>facts.find(f=>f.label===label);
  if(need('Новый срок'))return [need('Новый срок'),need('Нужное пополнение в месяц')].filter((x):x is AgentFact=>!!x);
+ const target=facts.find(f=>f.outputKey==='target_contribution');if(target)return [target];
  const alt=need('Срок при условном сохранении ставки');if(alt&&facts.some(f=>f.unit==='months'&&f.label.includes('базовый сценарий')))return [alt,...facts.filter(f=>f.unit==='months'&&f.label.includes('базовый сценарий'))];
+ const coverage=facts.filter(f=>f.outputKey?.startsWith('observed_')&&f.unit==='count');if(coverage.length)return [...coverage,...[need('Средний остаток после учтённых оттоков'),need('Наименьший остаток месяца')].filter((f):f is AgentFact=>!!f)];
  const base=facts.find(f=>f.outputKey==='baseline_duration'&&f.meaning==='forecast');if(base)return [base];
  if(task==='reserve-flow'||task==='income-stress')return [need('Средний остаток после учтённых оттоков'),need('Наименьший остаток месяца')].filter((x):x is AgentFact=>!!x);
  if(task==='credit-components'&&need('Платежи по кредиту')?.parts)return [need('Платежи по кредиту')!];
@@ -22,12 +24,15 @@ export function qualifiedGuidance(question:string,facts:AgentFact[],reason:strin
  facts=uniqueReadFacts(facts);
  const q=question.toLocaleLowerCase('ru'),a=(conclusion:string,recommendation:string,limitation:string,next:string):AgentAdvice=>({version:agentVersion,status:'partial',blocks:[{kind:'conclusion',text:conclusion},{kind:'recommendation',text:recommendation},{kind:'limitation',text:limitation}],sources:[],unresolved:[],nextSteps:[next]});
  if(!['AGENT_INVALID_ACTION','AGENT_FIELD_NOT_MISSING','TASK_WIRE_INVALID','AGENT_MODEL_LIMIT','AGENT_REPEATED_TOOL'].includes(reason))return;
+ const flowCoverage=facts.filter(f=>f.outputKey?.startsWith('observed_')&&f.unit==='count');
+ const contribution=facts.find(f=>f.outputKey==='target_contribution');
+ if(contribution)return a('Для указанной цели при сохранении срока нужно откладывать '+contribution.display+' в месяц.','Сопоставьте эту сумму с фактическим остатком после обязательных расходов. Экономный вариант уменьшает изменяемые траты, другой вариант увеличивает чистый доход; сравнивайте изменение месячного взноса, а не весь доход.','Это расчётный ориентир, не подтверждение посильности взноса.','Сравнить с посильным взносом по вашим данным?');
  const f=(label:string)=>facts.find(x=>x.label===label&&['ledger','calculation'].includes(x.sourceKind));
  const show=(label:string)=>f(label)?.display;
  const deadline=show('Новый срок'),monthly=show('Нужное пополнение в месяц'),delta=show('Изменение ежемесячного взноса');
  if(deadline&&monthly&&delta)return a('Новый срок — '+deadline.replace(/\.$/u,'')+'. Без процентов понадобится '+monthly+' в месяц.', 'Изменение к исходному плану: '+delta+' в месяц. Покройте разницу сокращением необязательных трат или дополнительным доходом; если это затронет обязательные платежи, оставьте прежний срок.', 'Это расчёт при тех же накоплениях, доходе и расходах, без налогов на доход от вложений и без обещанной доходности.', 'Сравнить ежемесячные взносы при промежуточном сроке?');
  const window=(x:AgentFact)=>x.period?' за '+x.period.from+' — '+x.period.through:'';
- const cover='Это наблюдаемые записи, а не доказательство полноты выписки или денег на счёте.';
+ const cover='Это наблюдаемые записи, а не доказательство полноты выписки или денег на счёте.'+(flowCoverage.length?' '+flowCoverage.map(f=>f.label+': '+f.display).join('; ')+'. Число месяцев с операциями не равно полному покрытию года.':'');
  if(task==='expense-categories'){
   const groups=facts.filter(f=>f.sourceKind==='ledger'&&f.unit==='money'&&/^group[1-9]\d*$/u.test(f.outputKey??'')).sort((a,b)=>BigInt(a.value)>BigInt(b.value)?-1:BigInt(a.value)<BigInt(b.value)?1:0).slice(0,3);
   if(groups.length)return a('Наибольшие учтённые расходы'+window(groups[0]!) +': '+groups.map(f=>f.label+' — '+f.display).join('; ')+'.','Начните с проверки покупок в категории «'+groups[0]!.label+'»: отделите необходимые расходы от тех, которые можно отложить. Вся сумма категории не является возможной экономией.',cover,'Посмотреть операции этой категории?');

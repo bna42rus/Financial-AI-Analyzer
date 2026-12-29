@@ -8,7 +8,7 @@ def adapter(m,a):
  broad=a.package=='advice-v1'
  gate=m.load(m.q.with_name('registered_target_gate.py' if broad else 'target_gate.py'))
  version=gate.BROAD_VERSION if broad else gate.VERSION
- expected_tests=6 if broad else 5
+ expected_tests=len(gate.BROAD_NAMES) if broad else 5
  def verify(tap,cases):
     return gate.verify(tap,cases,'advice-v1') if broad else gate.verify(tap,cases)
  class Target(m.Native):

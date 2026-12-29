@@ -135,6 +135,7 @@ function textIssue(t:string,c:ClaimScope,role:SpeechRole='answer'){
 export function decodeClaims(raw:O,scope:AgentActionScope,c:ClaimScope){
  check(only(raw,['kind','parts','show','next','ask'])&&raw.kind==='finish'&&Array.isArray(raw.parts)&&raw.parts.length>0&&raw.parts.length<=12,'AGENT_CLAIM_ENVELOPE');
  check((raw.parts as unknown[]).reduce<number>((n,p)=>n+(object(p)&&typeof p.text==='string'?p.text.length:0),0)<=8000,'AGENT_CLAIM_ENVELOPE');
+ let normalizedAsk:{field:string;question:string}|undefined;
  const usedBoundaries:Boundary[]=[],parts=raw.parts as unknown[],issues:ClaimIssue[]=[],ok=new Set<number>(),dropped=new Set<number>(),decoded:{i:number;b:Block;after:number[];rawText?:string}[]=[];
  const block=(b:Block)=>{parseAgentAction({version:agentVersion,kind:'finish',blocks:[b],sourceRefs:[],unresolved:[],nextSteps:[]},scope);return b;};
  for(let i=0;i<parts.length;i++){
@@ -170,6 +171,12 @@ export function decodeClaims(raw:O,scope:AgentActionScope,c:ClaimScope){
     const good:{segments:TrustedSegments;t:string}[]=[];
     for(const [k,t] of rows.entries()){
      try{
+      if(t.endsWith('?')&&!Object.hasOwn(raw,'ask')&&!normalizedAsk&&t.length<=200){
+       const candidates=[['amount_role',/уже|накоп|еще нужно|часть взноса/iu],['horizon',/срок|месяц|лет|дат/iu],['initial_savings',/накоп|отлож|стартов|начальн/iu],['net_income',/доход|зарплат/iu],['living_expenses',/траты|расход/iu]] as const;
+       const match=candidates.filter(([key,re])=>scope.missingField(key)&&re.test(t));
+       if(match.length===1){const field=match[0]![0],question=field==='amount_role'?'Указанная сумма уже накоплена или её ещё предстоит собрать?':t;
+        if(!textIssue(question,c,'ask')){validateAgentNarrative([question],scope);normalizedAsk={field,question};continue;}}
+      }
       const inline=inlineStatement(t,scope,c);
       const code=inline?undefined:reliesOnScenario&&scenarioOverclaim(t,true)?'AGENT_SCENARIO_NOT_NORM':textIssue(t,c,p.type as SpeechRole);if(code)throw new TypeError(code);
       check(p.type!=='answer'||!t.endsWith('?'),'AGENT_ANSWER_BEFORE_QUESTION');
@@ -182,7 +189,7 @@ export function decodeClaims(raw:O,scope:AgentActionScope,c:ClaimScope){
      }catch(e){dropped.add(i+1);issues.push({code:e instanceof Error&&/^[A-Z_0-9]+$/u.test(e.message)?e.message:'AGENT_INVALID_CLAIM',path:'parts['+i+'].statements['+k+']'});}
     }
     const kept=good.filter(({t})=>!(dropped.has(i+1)&&!independentlyUseful(t)));
-    if(!kept.some(v=>!v.t.endsWith(':'))){if(!dropped.has(i+1))throw new TypeError('AGENT_NO_SUPPORTED_CLAIMS');continue;}
+    if(!kept.some(v=>!v.t.endsWith(':'))){if(normalizedAsk&&!dropped.has(i+1))continue;if(!dropped.has(i+1))throw new TypeError('AGENT_NO_SUPPORTED_CLAIMS');continue;}
     const segments=kept.flatMap(({segments},n)=>[...(n?[{text:' '}]:[]),...segments]);if(p.type==='assumption')segments.unshift({text:'Допущение: '});
     if(Object.hasOwn(p,'evidence')){
      const e=p.evidence;check(object(e)&&only(e,['ref'])&&typeof e.ref==='string','AGENT_CLAIM_SHAPE');
@@ -230,14 +237,21 @@ export function decodeClaims(raw:O,scope:AgentActionScope,c:ClaimScope){
   if(typeof t!=='string'||!t.trim()||t.length>200||textIssue(t,c,role))return false;
   try{validateAgentNarrative([t],scope);return true;}catch{return false;}
  };
- let next:string[]=[];let pending:{field:string;question:string}|undefined;
+ let next:string[]=normalizedAsk?[normalizedAsk.question]:[];let pending:{field:string;question:string}|undefined=normalizedAsk;
  if(Object.hasOwn(raw,'ask')){
   const a=raw.ask;if(!Object.hasOwn(raw,'next')&&object(a)&&typeof a.field==='string'&&scope.missingField(a.field)&&only(a,['field','question'])&&validFollow(a.question,'ask')){pending=a as {field:string;question:string};next=[pending.question];}else issues.push({code:'AGENT_INVALID_PENDING',path:'ask'});
- }else if(Object.hasOwn(raw,'next')&&raw.next!==''&&raw.next!=='end'){
+ }else if(!pending&&Object.hasOwn(raw,'next')&&raw.next!==''&&raw.next!=='end'){
   if(validFollow(raw.next,'next')&&(!issues.length||independentlyUseful(raw.next)))next=[raw.next.trim()];
   else issues.push({code:'AGENT_OPTIONAL_NEXT_REMOVED',path:'next'});
  }
- if(pending)block({kind:'limitation',segments:[{text:pending.question}]});
+ if(!pending&&scope.missingField('ledger_scope')){
+  pending={field:'ledger_scope',question:'Какую категорию, карту или банк выбрать для этой выборки?'};next=[pending.question];
+ }
+ if(!pending&&scope.missingField('amount_role')){
+  pending={field:'amount_role',question:'Указанная сумма уже накоплена или её ещё предстоит собрать?'};next=[pending.question];
+  blocks.unshift({kind:'conclusion',segments:[{text:'Если сумма уже есть, она уменьшает остаток цели; если её ещё предстоит собрать, это будущий взнос, а не имеющиеся деньги.'}]});appended++;
+ }
+ if(pending&&!blocks.some(b=>b.kind==='limitation'))blocks.push({kind:'limitation',segments:[{text:'Точный расчёт зависит от ответа на уточнение.'}]});
  const action:Extract<AgentAction,{kind:'finish'}>={kind:'finish',version:agentVersion,blocks,sourceRefs:[],unresolved:[],nextSteps:next};
  return {action,errors:[] as ClaimIssue[],pending,claimMeta:{issues,authored,prose,factual,appended,usedBoundaries}};
 }

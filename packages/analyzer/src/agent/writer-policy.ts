@@ -1,5 +1,6 @@
 // Pure model-facing policy. No I/O or identity. Numbers belong to data
 // cards/calculator results; incidental list layout does not assert an amount.
+import {parseMoneyLiteral} from '../money-literals.ts';
 import {meaning,type AgentFact} from './facts.ts';
 const fold=(s:string)=>s.toLocaleLowerCase('ru').replace(/ё/gu,'е').replace(/[\s\u2007\u202f]+/gu,' ').trim();
 const escape=(s:string)=>s.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&');
@@ -7,7 +8,13 @@ export function writerPolicy(facts:readonly AgentFact[]){
  const days=new Set(facts.flatMap(f=>[...(f.period?[f.period.from,f.period.through]:[]),...(f.unit==='date'?[f.display]:[])]));
  const periods=new Set(facts.filter(f=>f.period&&f.period.from.slice(0,7)===f.period.through.slice(0,7)).map(f=>f.period!.from.slice(0,7)));
  const months=['январ','феврал','март','апрел','ма','июн','июл','август','сентябр','октябр','ноябр','декабр'];
- const maskDates=(s:string)=>s.replace(/(?<![\p{L}\d.-])\d{4}-\d\d-\d\d(?![\d.%-])/gu,d=>days.has(d)?'дата':d)
+ // An action count with an imperative and nonfinancial count noun is a
+ // proposed procedure, not an observed return, income, term, or guarantee.
+ const maskActions=(s:string)=>s.replace(/((?:выберите|соберите|изучите|сопоставьте|сравните|проверьте)\s+)(\d{1,2})(?:\s*[-–—]\s*(\d{1,2}))?(\s+(?:(?:реальных|конкретных|разных|подходящих)\s+)?(?:формат(?:а|ов)?|объявлени[яй]|вариант(?:а|ов)?|предложени[яй]|заказ(?:а|ов)?|пример(?:а|ов)?))(?!\p{L})/giu,(all,p:string,a:string,b:string|undefined,n:string)=>Number(a)>0&&(!b||Number(b)>=Number(a))?p+'несколько'+n:all);
+ const maskRoleAmounts=(s:string)=>s.replace(/((?:цель|цели|целью|первоначальный взнос|стоимость квартиры)(?:\s+(?:в|на))?\s+)(\d+(?:[,.]\d{1,2})?\s*(?:млн\.?|миллион[а-я]*|тыс\.?|тысяч[а-я]*|рублей|₽))(?![\p{L}\p{N}]|\s*[%₽])/giu,(all,role:string,literal:string)=>{
+  const field=/стоимость/iu.test(role)?'priceRubles':'targetRubles';try{return facts.some(f=>f.sourceKind==='user'&&f.bindFields?.includes(field)&&f.value===parseMoneyLiteral(literal))?role+'указанная сумма':all;}catch{return all;}
+ });
+ const maskDates=(s:string)=>maskRoleAmounts(maskActions(s)).replace(/(?<![\p{L}\d.-])\d{4}-\d\d-\d\d(?![\d.%-])/gu,d=>days.has(d)?'дата':d)
  .replace(/(?<![\p{L}\d])((?:январ|феврал|март|апрел|ма[йея]|июн|июл|август|сентябр|октябр|ноябр|декабр)[а-яё]*)\s+(20\d\d|19\d\d)(?![.,]\d|[\p{L}\d]|\s*(?:[%₽$€]|рубл|копей|процент|миллион|тысяч))/giu,(all,m:string,y:string)=>{
   const month=months.findIndex(n=>fold(m).startsWith(n));
   return periods.has(y+'-'+String(month+1).padStart(2,'0'))?'месяц отчётного периода':all;
@@ -52,7 +59,9 @@ export function writerPolicy(facts:readonly AgentFact[]){
 // affirmative/negative personal coverage claim or a false gap, not merely
 // mention of the related subject. Numbers are validated separately.
 export function incompatibleClaim(text:string,facts:AgentFact[],gap:'unknown'|'covered'|'short',stockConcept=false){
- const s=fold(text),hasTarget=facts.some(f=>meaning(f)==='reserve_target');
+ const s=fold(text),ledger=facts.some(f=>f.sourceKind==='ledger'&&f.unit==='money');
+ if(ledger&&/(?:мне не переданы операции|(?:загрузите|пришлите|подключите) (?:выписку|операции) (?:или|за)|(?:в этом запросе|по доступным данным) [^.!?]{0,40}(?:разбивки расходов|операций) [^.!?]{0,40}нет|не могу посмотреть траты|после этого можно будет разложить расходы)/u.test(s))return 'AGENT_LEDGER_ALREADY_READ';
+ const hasTarget=facts.some(f=>meaning(f)==='reserve_target');
  if(hasTarget&&scenarioOverclaim(text))return 'AGENT_SCENARIO_NOT_NORM';
  if(assertedGuarantee(text))return 'AGENT_EXTERNAL_CLAIM_UNPROVEN';
  if(hasTarget&&gap==='unknown'&&/(?:резерв|запас|подушк)[^.!?\n]{0,40}(?:уже (?:накоплен|сформирован|покры|собран|достаточ)|(?:полностью |не )?(?:накоплен|сформирован|покрыт|собран)(?![а-я])|уже покрывает)|(?:у вас (?:уже )?(?:есть|накоплен)|вы уже (?:накопили|сформировали))[^.!?\n]{0,40}(?:резерв|запас|подушк)/u.test(s))return 'AGENT_RESERVE_POSITION_UNPROVEN';

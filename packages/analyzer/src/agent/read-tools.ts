@@ -1,7 +1,7 @@
 import {assertClosedSchema} from '../closed-schema.ts';
 import {readCapability,type Query} from '../registry.ts';
 import type {Answer} from '../types.ts';
-import {sectionFacts} from '../report.ts';
+import {sectionFacts,evidenceSectionFacts} from '../report.ts';
 import {canonicalQuery} from '../next/financial-equality.ts';
 import {assertSameAgentBasis,type AgentBasis,type NewFact,type AmountPart} from './facts.ts';
 import {resultSummary,type ToolAdapter} from './registry.ts';
@@ -32,7 +32,7 @@ export class LedgerScopeBook{
   assertSameAgentBasis(this.#basis,b);if(this.#scopes.size>=40||!label.trim()||label.length>160)throw new TypeError('AGENT_LEDGER_SCOPE_LIMIT');
   const id='r'+(this.#scopes.size+1);this.#scopes.set(id,{label,exploratory,query:structuredClone(readCapability.parse(q))});return id;
  }
- handles(b:AgentBasis){assertSameAgentBasis(this.#basis,b);return [...this.#scopes.entries()].map(([id,{label,exploratory}])=>({id,label,exploratory}));}
+ handles(b:AgentBasis){assertSameAgentBasis(this.#basis,b);return [...this.#scopes.entries()].map(([id,{label,exploratory,query}])=>({id,label,exploratory:exploratory&&!query.options&&query.comparison==='none',metric:query.metric,grouping:query.grouping}));}
  resolve(b:AgentBasis,ref:string){assertSameAgentBasis(this.#basis,b);const q=this.#scopes.get(ref);if(!q)throw new TypeError('AGENT_LEDGER_SCOPE_UNKNOWN');return structuredClone(q);}
 }
 const {overrunOnly:_legacyOverrun,...budgetArgs}=budgetScopedReadSchema.properties;
@@ -42,10 +42,14 @@ export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:P
  if(ports.ledger){
   const read=ports.ledger,scopes=book.handles(basis);
   if(scopes.length){
-   const schema={type:'object',additionalProperties:false,required:['scopeRef'],properties:{scopeRef:{type:'string',enum:scopes.map(s=>s.id)},metric:{type:'string',enum:readCapability.metrics},grouping:{type:'string',enum:readCapability.groupings}}};
+   const mayDetail=(q:Query)=>['none','category','time'].includes(q.grouping)&&q.comparison==='none'&&(!q.options||Object.entries(q.options).every(([k,v])=>v===undefined||k==='purpose'&&v==='summary'||k==='statistic'&&v==='sum'||k==='chart'));
+   const signatures=new Map<string,{refs:string[];metrics:readonly string[];groups:readonly string[]}>();
+   for(const s of scopes){const q=book.resolve(basis,s.id).query,metrics=s.exploratory?readCapability.metrics:[q.metric],groups=s.exploratory?readCapability.groupings:[...new Set([q.grouping,...(mayDetail(q)?['category']:[])])],key=JSON.stringify([metrics,groups]);const group=signatures.get(key)??{refs:[],metrics,groups};group.refs.push(s.id);signatures.set(key,group);}
+   const forms=[...signatures.values()].map(s=>({type:'object',additionalProperties:false,required:['scopeRef'],properties:{scopeRef:{type:'string',enum:s.refs},metric:{type:'string',enum:s.metrics},grouping:{type:'string',enum:s.groups}}}));
+   const schema=forms.length===1?forms[0]!:{anyOf:forms};
    adapters.push({descriptor:{id:'ledger.query',version:'1',title:'Доходы и расходы',description:'Прочитать одобренную область операций по непрозрачной ссылке текущего запроса.',effect:'read',inputSchema:schema,outputSchema:resultSummary},
     parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)refuse('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,schema);const owned=book.resolve(x.basis,c.args.scopeRef as string);if(c.args.metric!==undefined||c.args.grouping!==undefined){
-     if(!owned.exploratory||owned.query.options||owned.query.comparison!=='none')throw new TypeError('AGENT_LEDGER_SCOPE_LOCKED');
+     // Closed per-scope schema above is authoritative. Locked scopes only accept the identical metric and the same safe category projection as ledger.details.
      const query=readCapability.parse({...owned.query,metric:c.args.metric??owned.query.metric,grouping:c.args.grouping??owned.query.grouping});return {label:[metricNames[query.metric],...owned.label.split(' · ').slice(1)].join(' · '),query};}return owned;},
     async execute(raw){
      const {query,label}=raw as {query:Query;label:string};const {answer,coverage,parts}=await read(query);
@@ -54,7 +58,7 @@ export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:P
      if(coverage!=='exact'&&coverage!=='partial')throw new TypeError('AGENT_COVERAGE_REQUIRED');
      if(!answer.result.operationCount&&coverage!=='exact')return empty('AGENT_NO_CONFIRMED_LEDGER_DATA');
      const {from,through}=query.filter,period=from&&through?{from,through}:undefined;
-     const facts=sectionFacts({index:1,label,answer}).map(f=>fact(f,coverage,period));
+     const facts=evidenceSectionFacts({index:1,label,answer}).map(f=>fact(f,coverage,period));
      for(const f of facts)if(f.unit==='money')f.meaning=parts&&f.outputKey==='total'?'payment':['expenses','income','loan_costs','loan_payments','fees','loan_principal'].includes(query.metric)?'flow':'observation';
      // The selected amount and the denominator come from this same owned,
      // one-period additive query, never from matching labels/units across scopes.

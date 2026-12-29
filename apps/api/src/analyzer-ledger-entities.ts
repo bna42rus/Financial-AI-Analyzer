@@ -121,6 +121,14 @@ export function mentionedLedgerNames(env:Environment,x:ExtraEntities){
  * an ambiguous duplicate visible path or expose its internal ID to the model. */
 export function mentionedLedgerScopeOptions(env:Environment,x:ExtraEntities){
  const d=directory(env,x),labels=mentionedLedgerNames(env,x);
+ // An unquoted abbreviated name following an exclusive selector is only a
+ // candidate if it uniquely names an owned category/leaf in the directory.
+ // Duplicate words across branches, merchants and banks remain unresolved.
+ const fragment=/(?:посмотр(?:и|еть)|учти|покажи) только ([\p{L}-]{3,30})[?!. ]*$/iu.exec(env.question)?.[1];
+ if(!labels.length&&fragment){const token=clean(fragment);
+  const hits=d.rows.filter(r=>r.aliases.includes(token)||r.field==='categories'&&clean(r.name).split(/[^\p{L}\p{N}-]+/u).includes(token));
+  if(hits.length===1)labels.push({field:hits[0]!.field,label:hits[0]!.label});
+ }
  return labels.flatMap(o=>{const matches=d.rows.filter(r=>r.field===o.field&&r.label===o.label);
   return matches.length===1?[{...o,filter:structuredClone(matches[0]!.value)}]:[];});
 }

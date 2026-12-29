@@ -1,3 +1,6 @@
+import {evidencePlan} from '../../../packages/analyzer/src/agent/evidence-plan.ts';
+import {deriveReportFact,type Fact} from '../../../packages/analyzer/src/report.ts';
+import {proveExpressionDefinition} from '../../../packages/analyzer/src/next/financial-expression.ts';
 import {scenarioFact} from '../../../packages/analyzer/src/agent/facts.ts';
 import {flashModel} from '../../../packages/analyzer/src/cloud-model-prices.ts';
 import {availableOperands} from '../../../packages/analyzer/src/agent/registry.ts';
@@ -49,33 +52,67 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  const namedSelf=/(?:\bмой\b|(?:^|[^\p{L}])мо[ияеюё][йих]? (?:расход|доход|категори|сч[её]т|бюджет|истори)|по моим|на мо[её]м|у меня|в мо(?:ем|ём|ей)|по моим данным)/iu.test(e.question);
  const definition=/^(?:расскажи[, ]+)?(?:что (?:такое|так[ио]е|знач(?:ит|ат)|означа(?:ет|ют))|чем отлич|объясни(?:те)? (?:что|смысл|разниц)|как (?:вообще )?работа)/iu.test(e.question.trim());
  const stockFlowConcept=/(поступлен|оборот|доход)/iu.test(e.question)&&/(остат[ок]|баланс|лежат|сейчас на сч)/iu.test(e.question)&&/(можно ли считать|одно и то же|чем отлич|разниц|равн)/iu.test(e.question)&&!/(сколько|посчитай|покажи мои операции|рассчитай)/iu.test(e.question);
- const task=taskFor(e.question,input.previous?.question);const educationalDebt=task==='debt-reserve'&&!input.previous&&!namedSelf&&!/(?:посмотр|проверь мои|по моим)/iu.test(e.question);
+ const withoutPriorScope=input.inheritedBlocked;
+ const evidence=evidencePlan(e.question,input.previous?.question);
+ const task=taskFor(e.question,input.previous?.question)??(evidence.debt?'credit-components':evidence.incomeStress?'income-stress':evidence.household||evidence.reserve?'reserve-flow':evidence.expenses?'expense-categories':undefined);
  const scopedHistory=!!input.previous&&!!state.agentLast?.facts?.some(f=>f.sourceKind==='ledger');
- const personalEvidence=namedSelf||/(?:посмотр|проверь|покаж)[а-яё]* (?:мо[июихей]+ )?(?:запис|истори|операци)|по (?:моим )?(?:операциям|выписк)/iu.test(e.question);
- const needsPrivate=!educationalDebt&&!stockFlowConcept&&(!definition||personalEvidence)&&(scopedHistory||personalEvidence||!!lockedQuery||ledgerContextSignal(e.question)&&input.periodKnown);
- const household=needsPrivate&&!Object.keys(lockedQuery?.filter??{}).some(k=>!['from','through'].includes(k))&&!Object.keys(e.global.filter).some(k=>!['from','through'].includes(k));
+ const personalEvidence=namedSelf||evidence.personal||/(?:посмотр|проверь|покаж)[а-яё]* (?:мо[июихей]+ )?(?:запис|истори|операци)|по (?:моим )?(?:операциям|выписк)/iu.test(e.question);
+ const needsPrivate=!withoutPriorScope&&!evidence.unavailable&&!evidence.generic&&!stockFlowConcept&&(!definition||personalEvidence)&&(scopedHistory||personalEvidence||!!lockedQuery||ledgerContextSignal(e.question)&&input.periodKnown);
  if(!needsPrivate)input.issuedQueries.length=0;
- if(needsPrivate&&!lockedQuery&&ledgerContextSignal(e.question)){
-  const opts=mentionedLedgerScopeOptions(e,await ctx.within(db=>extraEntityNames(db,basis.ownerId,e.question)));
-  const base=input.issuedQueries.filter(s=>s.query.grouping==='none');
-  for(const opt of opts)for(const item of base){
-   if(input.issuedQueries.length>=36)break;
+ const catalogMatches=needsPrivate&&!mayPrepare(e.question,task)?mentionedLedgerScopeOptions(e,await ctx.within(db=>extraEntityNames(db,basis.ownerId,e.question))):[];
+ // Registered financial metric names (e.g. principal, commission) are not
+ // customer entity filters unless a literal entity role is requested.
+ const named=evidence.debt&&!/[«"]|(?:по|в) (?:категори|банк|счет|карт|магазин)|через /iu.test(e.question)?[]:catalogMatches;
+ // Separate alternatives in the user's plan from alternatives over rows.
+ // Prefetch only when there is an independently authorized, unqualified
+ // history read. Never flatten "this bank OR that category/date/threshold".
+ const alternates=/\sили\s/iu.test(e.question);
+ const scopedAlternatives=alternates&&(!!named.length||/[«"]|(?:до|от|за|выше|ниже) \d|(?:категори|сч[её]т|банк|карт|магазин|поставщи|контрагент)|(?:январ|феврал|март|апрел|ма[йея]|июн|июл|август|сентябр|октябр|ноябр|декабр)/iu.test(e.question)||!evidence.history);
+ const negative=/(?:кроме|исключ|не учитыва|не включа|не считай (?!дважды)|вместо)/iu.test(e.question)||scopedAlternatives;
+ const quoteNames=[...e.question.matchAll(/[«"]([^«»"\n]{1,100})[»"]/gu)].map(m=>m[1]!.toLowerCase());
+ const unknownScope=quoteNames.some(q=>!named.some(n=>n.label.toLowerCase().includes(q)))&&evidence.expenses;
+ const legacyPrepare=mayPrepare(e.question,task);
+ // Only a unique affirmative registered mention can narrow an issued scope.
+ // Two alternatives, a negation, unresolved names and owner/global conflicts
+ // do not entitle the writer to replace them with a household-wide subtotal.
+ let selected=lockedQuery&&Object.keys(lockedQuery.filter).some(k=>!['from','through'].includes(k))?input.issuedQueries.find(s=>!s.exploratory):undefined;
+ if(!selected&&needsPrivate&&named.length){
+  const base=input.issuedQueries.filter(s=>s.query.grouping==='none'),positive=!negative&&named.length===1&&!unknownScope;
+  const added=[] as typeof input.issuedQueries;
+  for(const opt of named)for(const item of base){
    if(Object.entries(opt.filter).some(([k,v])=>Object.hasOwn(item.query.filter,k)&&canonicalFinancial((item.query.filter as Record<string,unknown>)[k])!==canonicalFinancial(v)))continue;
-   input.issuedQueries.push({label:item.label+' · '+opt.label,query:{...item.query,filter:{...item.query.filter,...opt.filter}}});
+   added.push({label:item.label+' · '+opt.label,query:{...item.query,filter:{...item.query.filter,...opt.filter}},exploratory:false});
   }
+  if(positive){input.issuedQueries.splice(0,input.issuedQueries.length,...added);selected=added.find(s=>s.query.metric==='expenses');}
+  else if(!/(?:не трога|не затраг)/iu.test(e.question))input.issuedQueries.length=0;
  }
+ if(unknownScope&&!selected)input.issuedQueries.length=0;
+ const needsNamedResolution=/(?:в категории|в магазине|по банку|на счете|по карте|через банк|(?:покаж[иь]|посмотри|учти|посмотреть) только)\s+\p{L}/iu.test(e.question)&&!selected&&!named.length;
+ if(needsNamedResolution||negative&&!selected&&!legacyPrepare&&!(evidence.debt||evidence.reserve)&&!/(?:не трога|не затраг)/iu.test(e.question))input.issuedQueries.length=0;
+ const qualified=!!input.inherited||needsNamedResolution||!!selected||named.length>0||unknownScope||negative&&!lockedQuery;
+ const household=needsPrivate&&input.issuedQueries.length>0&&(!qualified||legacyPrepare&&!input.inherited&&!selected&&!named.length&&!unknownScope)&&!Object.keys(e.global.filter).some(k=>!['from','through'].includes(k));
  const distinctWindows=new Set(input.issuedQueries.map(x=>[x.query.filter.from,x.query.filter.through].join('/')));
- const prepare=needsPrivate&&household&&!lockedQuery&&distinctWindows.size===1&&mayPrepare(e.question,task);
+ const prepare=needsPrivate&&household&&!lockedQuery&&distinctWindows.size===1&&(legacyPrepare||evidence.personal);
  const creditLabels={loan_payments:'Платежи по кредиту',loan_principal:'Основной долг в платежах',loan_costs:'Проценты, комиссии и страховые расходы',fees:'Комиссии в кредитных платежах'};
  if(prepare&&task==='credit-components'){
   const base=input.issuedQueries.find(s=>s.query.metric==='expenses'&&s.query.grouping==='none');
   if(base)for(const metric of ['loan_payments','loan_principal','loan_costs','fees'] as const)input.issuedQueries.push({label:creditLabels[metric],query:{...base.query,metric,grouping:'none',filter:{...base.query.filter,kind:'loan_payment'}},exploratory:false});
  }
+ if(selected&&named.length===1){const opt=named[0]!;if(Object.entries(opt.filter).every(([k,v])=>canonicalFinancial((selected!.query.filter as Record<string,unknown>)[k]??null)===canonicalFinancial(v))&&!selected.label.includes(opt.label))selected.label=selected.label+' · '+opt.label;}
  const explicitProposal=explicitAdvisoryProposal(e,state);
  const tools=assembleAgentTools({basis,state,...(explicitProposal?{explicitProposal}:{}),environment:e,issuedQueries:input.issuedQueries,within:ctx.within,calendar:ctx.calendar,questionDate:e.date,allowHousehold:household,allowObligations:household?true:undefined,allowHistory:!!input.previous||/(?:предыдущ|прошл(?:ый|ого) расч[её]т)/iu.test(e.question),
-  allowBudget:household?()=>true:undefined,reference:true,...(web&&policy.maxExternalRequests?{web:{config:web,deadline,maxTransfers:policy.maxExternalRequests}}:{}),scenarios:(consultationIntent(e.question)||!!task)?true:undefined,guard:async()=>ctx.within(async()=>basis),
+  allowBudget:household?()=>true:undefined,reference:true,...(web&&policy.maxExternalRequests?{web:{config:web,deadline,maxTransfers:policy.maxExternalRequests}}:{}),scenarios:(household||consultationIntent(e.question)||!!task)?true:undefined,guard:async()=>ctx.within(async()=>basis),
   keepLineage:async(l,db)=>{await persistAgentLineage(db,basis,l);for(const id of l.transactionIds)deps.add(id);},
   ground:(args,c)=>{
+   if(args.kind==='financial_expression'){
+    // Matching numbers/units alone cannot prove that the *operator* was requested.
+    // The existing core handles semantic formulas via its independent verifier;
+    // an agent-only formula must carry the exact native definition or use a
+    // registered comparison/calculator instead.
+    const expected=proveExpressionDefinition(e.question)?.input;
+    const canonical=(o:object)=>{const a={...o} as Record<string,unknown>;if(a.formulaOutput==='number')delete a.formulaOutput;return canonicalFinancial(a);};
+    if(!expected||canonical(expected)!==canonical(args))throw new TypeError('AGENT_FORMULA_OPERAND_UNPROVED');
+   }
    // Locked roles keep their own meaning. A scalar without a verified input
    // remains a scenario assumption, never a personal balance or market rate.
    for(const [k,v] of Object.entries(args)){
@@ -93,14 +130,16 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
    return 'conditional';
   },comparable:provenRelation});
  const scopeHash=createHash('sha256').update(canonicalFinancial([...new Set(input.issuedQueries.map(v=>canonicalFinancial(v.query.filter)))].sort())).digest('hex');
- const known=input.known.map(k=>({field:k.field,ref:tools.facts.add(basis,knownInput(k))}));
+
+ const unassigned=input.unassigned.slice(0,4).map(k=>tools.facts.add(basis,knownInput(k)));
+ const known=input.known.map(k=>({field:k.field,ref:tools.facts.add(basis,knownInput(k)),quote:k.quote.slice(0,200),source:'user_statement' as const,...(k.conditional?{conditional:true as const}:{}),...(k.estimate?{estimate:true as const}:{})}));
  if(input.previous&&state.agentLast)await ctx.within(db=>persistAgentLineage(db,basis,{transactionIds:[],fileIds:[],messageIds:[state.agentLast!.requestId]}));
  // Reissue facts only after verifying the same signed chat/versions/date and
  // binding the new answer to its predecessor for erasure. A changed input
  // invalidates derived scenarios; never borrow a former handle by number.
  const shifted=!!input.previous&&relativeGoal(e.question,state.agentLast,basis,e.date,scopeHash,input.known,known,tools.facts);
  const prior=state.agentLast,changed=prior?.known.some(k=>sourceByRole.get(k.field)?.value!==k.value);
- if(!shifted&&input.previous&&prior&&prior.date===e.date&&prior.scopeHash===scopeHash&&!changed&&!/(?:если|вместо|измени|поменяй|исправь)/iu.test(e.question)){
+ if(!shifted&&input.previous&&prior&&prior.dataRevision===e.dataRevision&&prior.date===e.date&&prior.scopeHash===scopeHash&&!changed&&!/(?:если|вместо|измени|поменяй|исправь)/iu.test(e.question)){
   const refMap=new Map<string,import('../../../packages/analyzer/src/agent/facts.ts').FactRef>(),sourceMap=new Map<string,string>();
   for(const s of prior.citations??[]){const id=tools.sources.add(basis,{...s,id:s.ref,facts:[]});sourceMap.set(s.ref,id);}
   for(const f of prior.facts??[]){
@@ -113,15 +152,34 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  // An optional *baseline*, never the whole answer to a strategy request. Do
  // not trust goalEvidence alone: every amount passed here was independently
  // established from this request and must match the merged native draft.
- if(!input.conflicts.length&&['targetRubles','initialRubles','monthlyIncomeRubles','monthlyLivingRubles'].every(k=>sourceByRole.has(k))&&sourceByRole.get('incomeBasis')?.value!=='До налогов'){
-  try{const native=mergeGoal({purpose:null,edits:[]},e.question);const gs=goalEvidence(e.question);
-   const agree=gs.length>0&&gs.every(g=>{const k=sourceByRole.get(g.field);return !!k&&(k.unit==='text'||k.unit==='months'?k.unit==='text'||k.value===String(g.value):k.value===calculatorRublesMinor(String(g.value)));});
-   if(agree){const plan=goalPlan(native);if('execution'in plan){const calc=calculateFinancial(plan.execution.input);
-    if(plan.execution.input.kind==='goal_term'&&plan.execution.input.annualRatePercent==='0')tools.facts.add(basis,{label:'Доступное базовое пополнение',unit:'money',value:calculatorRublesMinor(plan.execution.input.monthlyAdditionRubles),coverage:'conditional',sourceKind:'calculation',dependencies:known.map(v=>v.ref),sourceRefs:[]});
-    for(const f of sectionFacts({index:1,label:'Базовый сценарий',calculation:calc})){
-     const isMonth=f.unit==='count'&&f.label==='Срок, месяцев';tools.facts.add(basis,{...(isMonth?{outputKey:'baseline_duration'}:{}),label:f.label+(isMonth?' (базовый сценарий)':''),value:f.value,meaning:'forecast',unit:isMonth?'months':f.unit,sourceKind:'calculation',coverage:'conditional',dependencies:known.map(v=>v.ref),sourceRefs:[],bindFields:isMonth?['months']:[]});
-    }}}
-  }catch{/* No complete comparable baseline: the goal/inputs still go to the agent. */}
+ const role=(f:string)=>sourceByRole.get(f),refs=(...fields:string[])=>known.filter(k=>fields.includes(k.field)).map(k=>k.ref);
+ const rub=(n:bigint)=>String(n/100n)+'.'+String(n%100n).padStart(2,'0');
+ // Outside the native calculator's domain, retain the established inputs
+ // and offer clarification/qualitative guidance, not a server exception.
+ const safeCalc=(v:unknown)=>{try{return calculateFinancial(v);}catch(err){if(err instanceof TypeError||err instanceof RangeError)return null;throw err;}};
+ let direct:{label:string;ref:string;note:string}|undefined;
+ const onlyCalculation=!input.unassigned.length&&!consultationIntent(e.question)&&!/(?:сравн|вариант|совет|объясн|график|подробн|или |а также|затем| и (?:покажи|посчитай|предложи|рассчитай))/iu.test(e.question)&&!input.conflicts.length;
+ if(!input.conflicts.length&&!shifted&&['targetRubles','initialRubles','monthlyIncomeRubles','monthlyLivingRubles'].every(k=>role(k))&&role('incomeBasis')?.value!=='До налогов'){
+  const flow=BigInt(role('monthlyIncomeRubles')!.value)-BigInt(role('monthlyLivingRubles')!.value),rate=role('annualRatePercent')?.value??'0';
+  if(flow>0n){const dep=refs('targetRubles','initialRubles','monthlyIncomeRubles','monthlyLivingRubles','annualRatePercent'),calc=safeCalc({kind:'goal_term',targetRubles:rub(BigInt(role('targetRubles')!.value)),initialRubles:rub(BigInt(role('initialRubles')!.value)),monthlyAdditionRubles:rub(flow),annualRatePercent:rub(BigInt(rate))});
+   if(rate==='0')tools.facts.add(basis,{label:'Доступное базовое пополнение',unit:'money',value:String(flow),coverage:'conditional',sourceKind:'calculation',dependencies:dep,sourceRefs:[]});
+   for(const f of calc?sectionFacts({index:1,label:'Базовый сценарий',calculation:calc}):[]){
+    const isMonth=f.unit==='count'&&f.label==='Срок, месяцев',label=f.label+(isMonth?' (базовый сценарий)':'');
+    const ref=tools.facts.add(basis,{...(isMonth?{outputKey:'baseline_duration'}:{}),label,value:f.value,meaning:'forecast',unit:isMonth?'months':f.unit,sourceKind:'calculation',coverage:'conditional',dependencies:dep,sourceRefs:[],bindFields:isMonth?['months']:[]});
+    if(isMonth&&onlyCalculation&&/(?:срок|месяц|сколько.*копить)/iu.test(e.question)&&/без процент/iu.test(e.question)&&rate==='0')direct={ref,label:'Базовый срок без процентов',note:'При сохранении указанных доходов и расходов и регулярном пополнении.'};
+   }
+  }
+ }
+ if(!input.conflicts.length&&role('priceRubles')&&role('downPaymentRubles')&&/сумм[ауые] (?:займа|кредита)|размер (?:займа|кредита)/iu.test(e.question)&&!/после комисси|включая комисси|с учетом комисси|льгот|субсиди|маткапитал|доплат|рефинанс|другой валют/iu.test(e.question)){
+  const principal=BigInt(role('priceRubles')!.value)-BigInt(role('downPaymentRubles')!.value);
+  if(principal>=0n){const label='Сумма кредита до комиссий';const ref=tools.facts.add(basis,{label,outputKey:'principal_before_fees',unit:'money',value:String(principal),method:'difference',meaning:'liability',sourceKind:'calculation',coverage:'conditional',dependencies:refs('priceRubles','downPaymentRubles'),sourceRefs:[]});
+   if(onlyCalculation&&/до комисси|без комисси/iu.test(e.question))direct={label,ref,note:'Цена покупки за вычетом указанного взноса; комиссии и страховки не включены.'};
+  }
+ }
+ if(!shifted&&!input.conflicts.length&&role('targetRubles')&&role('initialRubles')&&role('months')&&!role('monthlyIncomeRubles')){
+  const rate=role('annualRatePercent')?.value??'0';const calc=safeCalc({kind:'savings_goal',targetRubles:rub(BigInt(role('targetRubles')!.value)),initialRubles:rub(BigInt(role('initialRubles')!.value)),months:Number(role('months')!.value),annualRatePercent:rub(BigInt(rate))});
+  const m=calc&&sectionFacts({index:1,label:'Расчёт цели',calculation:calc}).find(f=>f.unit==='money'&&/пополн|взнос/i.test(f.label));
+  if(m)tools.facts.add(basis,{label:'Необходимое пополнение в месяц при заданной цели и сроке',outputKey:'target_contribution',unit:'money',value:m.value,meaning:'forecast',coverage:'conditional',dependencies:refs('targetRubles','initialRubles','months','annualRatePercent'),sourceRefs:[],sourceKind:'calculation'});
  }
  const inheritedFlow=task==='income-stress'&&input.previous&&prior?.date===e.date&&mayPrepare(input.previous.question,'reserve-flow')&&closedWindow(input.previous.question,e.date)?.months===3&&!/[0-9«»\x22]|(?:банк|счет|категори|кроме|только|вместо|прошл|следующ|месяц|год)/iu.test(e.question);
  const prepared:{tool:string;args:Record<string,unknown>}[]=[];
@@ -129,15 +187,32 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
   prepared.push({tool:'sources.reference',args:{kind:'market_reference',product:'deposit'}});
  }
 
+ const chosen=selected?tools.scopes.find(s=>s.label===selected.label):undefined;
+ if(needsPrivate&&task==='expense-categories'&&(chosen||prepare&&input.periodKnown)&&!negative){const scope=chosen??tools.scopes.find(v=>v.label.startsWith('Расходы ·'));if(scope&&tools.registry.admitted('ledger.details','1')){const schema=tools.registry.describe('ledger.details').inputSchema as {properties:{scopeRef:{enum:string[]}}};if(schema.properties.scopeRef.enum.includes(scope.id))prepared.push({tool:'ledger.details',args:{scopeRef:scope.id}});}}
  if(prepare||inheritedFlow&&household){
-  const scopes=tools.scopes;
-  if(task==='credit-components')for(const scope of scopes.filter(v=>Object.values(creditLabels).includes(v.label)))prepared.push({tool:'ledger.query',args:{scopeRef:scope.id}});
-  if(task==='expense-categories'&&input.periodKnown){const scoped=scopes.find(s=>s.label.startsWith('Расходы ·'));if(scoped)prepared.push({tool:'ledger.details',args:{scopeRef:scoped.id}});}
-  if((inheritedFlow||task==='reserve-flow'&&closedWindow(e.question,e.date)?.months===3||task==='recurring-expense'&&!input.periodKnown)&&tools.registry.admitted('analytics.cashflow','1'))prepared.push({tool:'analytics.cashflow',args:{window:'three_closed_months'}});
+  if(task==='credit-components')for(const scope of tools.scopes.filter(v=>Object.values(creditLabels).includes(v.label)))prepared.push({tool:'ledger.query',args:{scopeRef:scope.id}});
+  if((inheritedFlow||evidence.household||evidence.incomeStress||task==='reserve-flow'&&closedWindow(e.question,e.date)?.months===3||task==='recurring-expense'&&!input.periodKnown)&&tools.registry.admitted('analytics.cashflow','1')){
+   prepared.push({tool:'analytics.cashflow',args:{window:'three_closed_months'}});
+   if(evidence.compareCoverage)prepared.push({tool:'analytics.cashflow',args:{window:'twelve_closed_months'}});
+  }
+  if((evidence.obligations||task==='debt-reserve')&&tools.registry.admitted('obligations.read','1'))prepared.push({tool:'obligations.read',args:{}});
  }
+ const pct=[...e.question.matchAll(/(?<![\p{L}\p{N}.,+-])(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:%|процент(?:а|ов)?)(?!\p{L})/giu)];
+ const reduceScope=!!chosen&&selected?.query.metric==='expenses'&&selected.query.comparison==='none'&&!selected.query.options&&named.length===1&&!negative&&pct.length===1&&Number(pct[0]![1]!.replace(',','.'))<=100&&evidence.percentChange&&onlyCalculation;
+ const deriveNative=(results:readonly import('../../../packages/analyzer/src/agent/registry.ts').ToolResult[])=>{
+  if(!direct&&reduceScope){const result=results.find(r=>r.toolId==='ledger.details'&&['ok','partial'].includes(r.status));const base=result?.facts.find(f=>f.outputKey==='sum'&&f.unit==='money'&&f.scopeLabel===selected?.label);
+   if(base){const amount=pct[0]![1]!,pr=tools.facts.add(basis,{label:'Предложенное сокращение',unit:'percent',value:calculatorRublesMinor(amount.replace(',','.')),meaning:'assumption',sourceKind:'user',coverage:'conditional',dependencies:[],sourceRefs:[]});
+    const old:Fact={ref:base.ref,label:base.label,value:base.value,display:base.display,unit:'money'};
+    const val=deriveReportFact({kind:'derive',operation:'percentage',left:base.ref,right:{literal:amount.replace(',','.'),unit:'percent'},label:'Сокращение расходов'},1,[old]);
+    const ref=tools.facts.add(basis,{label:'Сценарное сокращение расходов',outputKey:'expense_reduction',unit:'money',value:val.value,method:'percentage',sourceKind:'calculation',coverage:base.coverage==='partial'?'partial':'conditional',dependencies:[base.ref,pr],sourceRefs:[]});
+    direct={ref,label:'Сокращение по учтённым операциям',note:'Это сумма экономии, не остающиеся расходы. Исходная выборка: '+selected!.label+'.'};
+   }
+  }
+  return direct;
+ };
  // Missing operands come from the selected calculation and actual evidence,
  // not all possible financial/customer attributes or the word “накопить”.
- const required:string[]=[];
+ const required:string[]=withoutPriorScope||needsNamedResolution||unknownScope?['ledger_scope']:[];
  if(!input.conflicts.length&&!shifted&&sourceByRole.has('targetRubles')&&!tools.facts.list(basis).some(f=>f.sourceKind==='calculation'&&f.unit==='months')){
   const plan=goalPlan(mergeGoal({purpose:null,edits:[]},e.question));
   if('missing'in plan){
@@ -148,9 +223,10 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
    if(!sourceByRole.has('months')&&!required.includes('horizon'))required.push('horizon');
   }
  }
+ if(evidence.goal&&unassigned.length===1&&/не (?:указ|напис|зна)|неясн|уже (?:есть|накоп)|ли они/u.test(e.question))required.push('amount_role');
  const catalog=tools.registry.catalog();
  const initial=catalog.filter(d=>d.id!=='calculator.run').map(v=>({tool:v.id,schema:tools.registry.describe(v.id).inputSchema}));
- const result=await runAgentLoop({scopedDerivations:true,stockConcept:stockFlowConcept,task,prepared,limits:policy,basis,facts:tools.facts,sources:tools.sources,registry:tools.registry,scopes:tools.scopes,previous:input.previous,changes:shifted?[shifted]:[],
+ const result=await runAgentLoop({contextCandidate:input.contextCandidate,deriveNative,scopedDerivations:true,stockConcept:stockFlowConcept,task,prepared,limits:policy,basis,facts:tools.facts,sources:tools.sources,registry:tools.registry,scopes:tools.scopes,previous:input.previous,changes:shifted?[shifted]:[],
   known,webPolicy:tools.web?.fingerprint,restoreWeb:tools.web?.restore,consultation:consultationIntent(e.question)||!!shifted||!!task,question:e.question,date:e.date,timezone:ctx.calendar.timezone,initialSchemas:initial,missingFields:required,deadline,now:()=>performance.now(),
   guard:()=>ctx.within(async()=>{}),records:()=>journal.receipt.toolSteps??[],record:s=>journal.recordToolStep!(s),digest:s=>createHash('sha256').update(s).digest('hex'),
   ask:async(i,prompt,wire)=>{
@@ -175,7 +251,7 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
   }});
  const advice=result.advice,text=adviceText(advice),recentFacts=tools.facts.list(basis).slice(0,32),
   citationIds=[...new Set(recentFacts.flatMap(f=>f.sourceRefs))],memo:AgentMemo={version:agentVersion,requestId:e.requestId,question:e.question,answer:text,date:e.date,
-  dataRevision:e.dataRevision,accessRevision:e.accessRevision,globalRevision:e.global.revision,status:advice.status,scopeHash,rootQuestion:input.previous?.question??e.question,facts:recentFacts,citations:citationIds.map(r=>tools.sources.get(basis,r)),known:input.known,...(result.field?{field:result.field}:{})};
+  dataRevision:e.dataRevision,accessRevision:e.accessRevision,globalRevision:e.global.revision,status:advice.status,scopeHash,...(input.periods.length?{periods:input.periods}:{}),...(selected?{selection:{label:named[0]?.label??input.inherited?.label??'ранее выбранные условия',filter:selected.query.filter}}:input.inherited?{selection:input.inherited}:{}),rootQuestion:input.previous?.question??e.question,facts:recentFacts,citations:citationIds.map(r=>tools.sources.get(basis,r)),known:[...input.known,...input.unassigned.slice(0,4)],...(result.field?{field:result.field}:{})};
  session.rememberAgentTurn(e,memo);
  const base={advice:true as const,replayed:false,historical:false,asOfRevision:e.dataRevision,understandingCalls:journal.receipt.calls.length};
  const turn:AgentTurnResult=advice.status==='complete'?{...base,status:'completed',outcome:{kind:'agent_answer',requestId:e.requestId}}:

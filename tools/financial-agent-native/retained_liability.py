@@ -75,20 +75,22 @@ DONE_COST='5139613274'
 def handover(m,io,marker,create):
  a=io.a;need=m.need;broad=(a.trial,a.package)==('diag-advice-01','advice-v1')
  parent_sha,parent_trial,parent_cap,settled,model_calls,new_cap=(('00f11e74e926e08a2e28a57400e741f8b9461572','diag-smoke-10','79.33','5263185927',13,74060000000) if broad else (DONE_SHA,'diag-smoke-09','84.47',DONE_COST,15,79330000000))
- old=m.STATE/parent_sha/'smoke-v1'/parent_trial;path=old/'campaign.json'
- need((broad or (a.trial,a.package)==('diag-smoke-10','smoke-v1')) and a.dataset=='all' and a.slots==3 and 0<m.core.atoms(a.max_rub)<=new_cap and not a.reviewed_free_public_search and not io.file.exists(),'AGENT_RETAINED_SCOPE_DENIED')
+ again=(a.trial,a.package)==('diag-advice-02','advice-v1')
+ if again:parent_sha,parent_trial,parent_cap,settled,model_calls,new_cap='664ec89440368aefd6c69d5a6bd90b7b86393687','diag-advice-01','74.06','9457697714',34,64600000000
+ pp='advice-v1' if again else 'smoke-v1';old=m.STATE/parent_sha/pp/parent_trial;path=old/'campaign.json'
+ need((again or broad or (a.trial,a.package)==('diag-smoke-10','smoke-v1')) and a.dataset=='all' and a.slots==3 and 0<m.core.atoms(a.max_rub)<=new_cap and not a.reviewed_free_public_search and not io.file.exists(),'AGENT_RETAINED_SCOPE_DENIED')
  need(json.loads(m.read(marker))=={'closed':True,'trialPath':str(path)},'AGENT_PREDECESSOR_NOT_CLOSED')
  st=json.loads(m.read(path));parent_cases=json.loads(m.read(io.home/'tools/financial-agent-native/suites.json'))['datasets'] if broad else io.cases;cases={c['id'] for ds in parent_cases.values() for c in ds}
- need(st['sha']==parent_sha and st['trial']==parent_trial and st['package']=='smoke-v1' and st['manifest']==io.meta['manifestSha256'] and st['capRub']==parent_cap and st['price']==io.price and set(st['closed'])==cases and len(cases)==10 and all(v=='PASS' for v in st['closed'].values()),'AGENT_PREDECESSOR_CHANGED')
- paid=n=calls=0;empty=[];seen=set()
+ need(st['sha']==parent_sha and st['trial']==parent_trial and st['package']==pp and st['manifest']==io.meta['manifestSha256'] and st['capRub']==parent_cap and st['price']==io.price and set(st['closed'])==cases and len(cases)==(18 if again else 10) and (list(st['closed'].values()).count('PASS')==7 and list(st['closed'].values()).count('FAIL')==11 if again else all(v=='PASS' for v in st['closed'].values())),'AGENT_PREDECESSOR_CHANGED')
+ paid=n=calls=skipped=failed=0;empty=[];seen=set()
  for j in st['jobs']:
     p=j['permit'];need(j['state']=='closed' and p['runId']==j['run'] and p['releaseSha']==parent_sha and p['userId']==io.resolve(j['ds']) and p['campaignId']==st['campaignId'] and p['campaignCapRub']==parent_cap and p['price']==io.price and json.loads(m.read(m.PERMITS/('paused-'+j['run'])))==1,'AGENT_PREDECESSOR_CHANGED')
     raw=m.read(m.PERMITS/('agent-targeted-authorization-'+j['run']+'.json'),32768);need(json.loads(raw)==p,'AGENT_PREDECESSOR_CHANGED')
     if j['ds']=='empty_workspace':empty.append((p,raw))
-    r=io.report(j);ids={v['id'] for v in p['requests']};need(set(j['turns'])==ids and not seen.intersection(ids) and {v['id'] for v in r['results']}==ids and all(v['state']=='reconciled' for v in r['results']) and r['heldAtoms']==r['projectHeldAtoms']=='0' and r['projectSpentAtoms']==settled and r['spentAtoms']==j['spent'],'AGENT_PREDECESSOR_ACCOUNTING_CHANGED')
-    paid+=int(r['spentAtoms']);n+=len(ids);calls+=r['modelCalls'];seen.update(ids)
- need(paid==int(settled) and n==14 and calls==model_calls and empty,'AGENT_PREDECESSOR_ACCOUNTING_CHANGED')
- cap=m.core.atoms(a.max_rub);need(paid+(int(DONE_COST) if broad else 0)+int(FIN['spentAtoms'])+int(INC['retainedAtoms'])+int(INC['previousSpentAtoms'])+int(INC['probeCeilingAtoms'])+cap<=100000000000,'AGENT_OWNER_CAP')
+    r=io.report(j);ids={v['id'] for v in p['requests']};need(set(j['turns'])==ids and not seen.intersection(ids) and {v['id'] for v in r['results']}==ids and all(v['state']=='reconciled' and (not again or j['turns'][v['id']].get('status') in ('PASS','FAIL')) or again and v['state']=='unseen' and j['turns'][v['id']]=={'status':'BLOCKED_DEPENDENCY'} and v=={'state':'unseen','calls':0,'id':v['id']} for v in r['results']) and r['heldAtoms']==r['projectHeldAtoms']=='0' and r['projectSpentAtoms']==settled and r['spentAtoms']==j['spent'],'AGENT_PREDECESSOR_ACCOUNTING_CHANGED')
+    skipped+=sum(v['state']=='unseen' for v in r['results']);failed+=sum(t.get('status')=='FAIL' for t in j['turns'].values());paid+=int(r['spentAtoms']);n+=len(ids);calls+=r['modelCalls'];seen.update(ids)
+ need(paid==int(settled) and n==(28 if again else 14) and skipped==(4 if again else 0) and failed==(11 if again else 0) and calls==model_calls and empty,'AGENT_PREDECESSOR_ACCOUNTING_CHANGED')
+ cap=m.core.atoms(a.max_rub);need(paid+(5263185927 if again else 0)+(int(DONE_COST) if broad or again else 0)+int(FIN['spentAtoms'])+int(INC['retainedAtoms'])+int(INC['previousSpentAtoms'])+int(INC['probeCeilingAtoms'])+cap<=100000000000,'AGENT_OWNER_CAP')
  oldPermit,oldRaw=empty[0];prior=m.read(m.PERMITS/('agent-retained-liability-'+st['campaignId']+'.json'),32768)
  need(json.loads(prior).get('nextSha')==parent_sha and json.loads(prior).get('successor')==st['campaignId'],'AGENT_RETAINED_CHAIN_CHANGED')
  out=old/'completed-successor.json';need(create or out.exists(),'AGENT_RETAINED_PREPARE_REQUIRED');saved=json.loads(m.read(out)) if out.exists() else None
@@ -97,4 +99,4 @@ def handover(m,io,marker,create):
  need(saved is None or saved==cert,'AGENT_RETAINED_SUCCESSOR_ALREADY_BOUND')
  if create:m.write(out,cert,True);m.write(m.PERMITS/('agent-retained-liability-'+successor+'.json'),cert,True,True)
  need(json.loads(m.read(m.PERMITS/('agent-retained-liability-'+successor+'.json')))==cert,'AGENT_RETAINED_PREPARE_REQUIRED')
- io.retainedCampaign=successor;m.show({'previousTurnsReconciled':n,'previousSettledRub':str(m.core.D(paid)/m.core.ATOM),'earlierHoldRub':'3.492555879','newCapRub':a.max_rub,'paidCallsAdded':0})
+ io.retainedCampaign=successor;m.show({'previousTurnsReconciled':n-skipped,'previousDependentUnsent':skipped,'previousSettledRub':str(m.core.D(paid)/m.core.ATOM),'earlierHoldRub':'3.492555879','newCapRub':a.max_rub,'paidCallsAdded':0})

@@ -42,7 +42,9 @@ export function deriveReportFact(step:Extract<ReportStep,{kind:'derive'}>,index:
  const evidence=[...new Map([...(left.monthlyFlowEvidence??[]),...(right.monthlyFlowEvidence??[])].map(e=>[JSON.stringify(e),e])).values()];
  return {ref:'s'+index+'.total',...(evidence.length?{monthlyFlowEvidence:evidence}:{}),label:step.label,value:value.toString(),unit,display:factDisplay(value.toString(),unit),...(left.flow||right.flow?{flow:true}:{}),...(span&&Number.isFinite(span)?{periodMonths:span}:{})};
 }
-export function sectionFacts(section:ReportSection):Fact[]{
+export function sectionFacts(section:ReportSection):Fact[]{return projectSectionFacts(section,false);}
+export function evidenceSectionFacts(section:ReportSection):Fact[]{return projectSectionFacts(section,true);}
+function projectSectionFacts(section:ReportSection,evidence:boolean):Fact[]{
  const p='s'+section.index+'.',out:Fact[]=[],add=(key:string,label:string,value:string|undefined|null,unit:Fact['unit']='money')=>{if(value!==undefined&&value!==null)out.push({ref:p+key,label,value,unit,display:factDisplay(value,unit)});};
  const {answer:a,calculation:c,sources}=section;
  if(a?.query&&a.result){
@@ -56,7 +58,12 @@ export function sectionFacts(section:ReportSection):Fact[]{
    if(a.result.undeterminedGroupCount)add('undetermined_groups','Групп с недостаточными данными',String(a.result.undeterminedGroupCount),'count');
    else if(unit==='money')add(selectedGroupTotalFact,selectedGroupTotalLabel,a.result.selectedGroupTotalMinor);
   }
-  if(a.query.grouping!=='operation')for(const [i,g]of a.result.points.slice(0,10).entries())add('group'+(i+1),a.query.grouping==='counterparty'?'Получатель '+(i+1):sanitizeText(g.label),g.values[m],unit);
+  const points=a.result.points,cap=evidence&&a.query.grouping==='time'?36:10;
+  if(evidence&&a.query.grouping==='time'&&a.result.monthlyObservations){const observed=a.result.monthlyObservations.filter(m=>m.count>0);
+   add('observed_months','Месяцев с зарегистрированными операциями',String(observed.length),'count');
+   if(observed.length&&observed.length<=36)add('observed_window','Месяцы с зарегистрированными операциями',observed.map(m=>m.month).join(', '),'text');}
+  if(evidence&&a.query.grouping!=='operation'&&points.length>cap)add('omitted_groups','Групп не показано в детализации (итог включает всю выборку)',String(points.length-cap),'count');
+  if(a.query.grouping!=='operation')for(const [i,g]of points.slice(0,cap).entries())add('group'+(i+1),a.query.grouping==='counterparty'?'Получатель '+(i+1):sanitizeText(g.label),g.values[m],unit);
   for(const [i,s]of (a.analysis?.savings??[]).entries())add('saving'+(i+1),'Сценарная экономия · '+s.label,s.savingMinor);
  }
  if(a?.analysis?.comparison){const c=a.analysis.comparison,unit=a.analysis.unit;add('previous_total','Значение периода сравнения',c.previousValue,unit);add('change','Изменение за период',c.difference,unit);if(c.largestIncrease)add('largest_increase',a.query?.grouping==='counterparty'?'Контрагент с наибольшим ростом':sanitizeText(c.largestIncrease.label),c.largestIncrease.difference,unit);if(c.largestDecrease)add('largest_decrease',a.query?.grouping==='counterparty'?'Контрагент с наибольшим снижением':sanitizeText(c.largestDecrease.label),c.largestDecrease.difference,unit);}

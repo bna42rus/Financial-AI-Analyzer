@@ -37,7 +37,7 @@ export function cashflowAdapter({env,basis,calendar,within,keepLineage}:Input):T
      await keepLineage({transactionIds:v.dependencyIds,fileIds:[]},db);const evidence=assessMonthlyFlow(period,r.operationCount,r.monthlyObservations,cov);
      if(!r.operationCount&&evidence?.status!=='reconciled')continue;any=true;
      const n=fullCalendarMonths(period),total=r.totals[metric];if(n!==12||total===undefined)continue;
-     if(evidence?.status!=='reconciled'){facts.push({meaning:'flow',method:'sum',label:'Наблюдаемые '+(metric==='income'?'доходы':'расходы')+' за год',value:total,unit:'money',coverage:'partial',sourceKind:'ledger',period,dependencies:[],sourceRefs:[]});continue;}
+     if(evidence?.status!=='reconciled'){const count=r.monthlyObservations?.filter(m=>m.count>0).length;if(count!==undefined)facts.push({outputKey:'observed_'+metric+'_months',label:'Месяцев с зарегистрированными '+(metric==='income'?'доходами':'расходами')+' в годовом интервале',value:String(count),unit:'count',coverage:'partial',sourceKind:'ledger',period,dependencies:[],sourceRefs:[]});facts.push({meaning:'flow',method:'sum',label:'Наблюдаемые '+(metric==='income'?'доходы':'расходы')+' за год',value:total,unit:'money',coverage:'partial',sourceKind:'ledger',period,dependencies:[],sourceRefs:[]});continue;}
      // Round the exact recorded year sum to a minor-unit mean, symmetrically.
      const t=BigInt(total),a=t<0n?-t:t,vv=(a+6n)/12n;facts.push({meaning:'flow',method:'mean',label,value:String(t<0n?-vv:vv),unit:'money',coverage:'exact',sourceKind:'ledger',period,dependencies:[],sourceRefs:[],bindFields:[role]});
     }
