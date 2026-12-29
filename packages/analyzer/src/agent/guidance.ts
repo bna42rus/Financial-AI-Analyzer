@@ -8,6 +8,7 @@ export function materialFacts(facts:AgentFact[],task?:AdvisoryTask){
  const need=(label:string)=>facts.find(f=>f.label===label);
  if(need('Новый срок'))return [need('Новый срок'),need('Нужное пополнение в месяц')].filter((x):x is AgentFact=>!!x);
  const alt=need('Срок при условном сохранении ставки');if(alt&&facts.some(f=>f.unit==='months'&&f.label.includes('базовый сценарий')))return [alt,...facts.filter(f=>f.unit==='months'&&f.label.includes('базовый сценарий'))];
+ const base=facts.find(f=>f.outputKey==='baseline_duration'&&f.meaning==='forecast');if(base)return [base];
  if(task==='reserve-flow'||task==='income-stress')return [need('Средний остаток после учтённых оттоков'),need('Наименьший остаток месяца')].filter((x):x is AgentFact=>!!x);
  if(task==='credit-components'&&need('Платежи по кредиту')?.parts)return [need('Платежи по кредиту')!];
  if(task==='credit-components')return [need('Платежи по кредиту'),need('Основной долг в платежах'),need('Проценты, комиссии и страховые расходы')].filter((x):x is AgentFact=>!!x);

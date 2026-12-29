@@ -1,3 +1,4 @@
+import {canonicalFinancial} from '../next/financial-equality.ts';
 import {calculateFinancial,calculatorCapabilities,parseCalculatorInput} from '../calculators.ts';
 import {sectionFacts} from '../report.ts';
 import {financialMetric} from '../financial-metrics.ts';
@@ -135,7 +136,11 @@ export function calculatorAdapter(checkGrounding:(args:ReturnType<typeof parseCa
    const reportFacts=sectionFacts({index:1,label:'Результат расчёта',calculation:result});
    const deps=[...new Set(c.bindings.map(b=>x.facts.get(x.basis,b.factRef).ref))];
    const effective=deps.some(d=>x.facts.get(x.basis,d).coverage==='conditional')?'conditional':coverage;
-   const facts=reportFacts.map(f=>{
+   // Compare the same calculator output on the same personal basis, amounts,
+   // schedule, tax/fee rules and horizon. Only an explicit rate may vary.
+   const basisArgs=Object.fromEntries(Object.entries(a).filter(([k])=>k!=='annualRatePercent'));
+   const series=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonicalFinancial(basisArgs)))),x=>x.toString(16).padStart(2,'0')).join('');
+   const facts=await Promise.all(reportFacts.map(async f=>{
     const key=f.ref.slice('s1.'.length),catalogue=result.kind==='loan'?compositionLoanFacts:calculatorCompositionFacts(result.kind as GeneralCalculatorKind);
     const entries=Object.entries(catalogue??{}).filter(([alias,d])=>{
      if(d.unit!==f.unit)return false;
@@ -146,9 +151,11 @@ export function calculatorAdapter(checkGrounding:(args:ReturnType<typeof parseCa
     const [alias,d]=entries.length===1?entries[0]!:[null,null];
     const fields=['months','reserveMonths','baseRubles','principalRubles','targetRubles','reserveRubles','monthlyIncomeRubles','monthlyExpensesRubles','monthlyPaymentRubles','monthlyAdditionRubles',...explicitCapitalFields];
     const bindFields=d&&alias?fields.filter(field=>compositionFactAccepts(d,field)||explicitCapitalFact(result.kind,alias,field)):[];
-    const input:NewFact={...(alias?{outputKey:alias}:{}),label:f.label,value:f.value,unit:d?.role==='duration'?'months':f.unit,sourceKind:'calculation',coverage:effective,dependencies:deps,sourceRefs:[],bindFields};
+    const keyBytes=new TextEncoder().encode(series+'|'+(alias??key)+'|'+f.unit);
+    const comparisonKey=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',keyBytes)),x=>x.toString(16).padStart(2,'0')).join('');
+    const input:NewFact={comparisonKey,method:'modelled',...(alias?{outputKey:alias}:{}),label:f.label,value:f.value,unit:d?.role==='duration'?'months':f.unit,sourceKind:'calculation',coverage:effective,dependencies:deps,sourceRefs:[],bindFields};
     return input;
-   });
+   }));
    return {status:facts.length?'ok':'partial',facts,warnings:facts.length?[]:['AGENT_NO_PROJECTABLE_FACTS']};
   }};
 }

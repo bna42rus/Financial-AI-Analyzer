@@ -6976,3 +6976,36 @@ test('A5: proved positive monthly surplus does not authorize publication of a fu
   assert.match(r.json().answer.text,/174\s?500,00 ₽/);assert.doesNotMatch(r.json().answer.text,/резерв уже покрыт|направьте накопленный резерв/iu);
  }finally{await app.close();}
 });
+
+test('A6: correct scoped percentage is calculated by HTTP tools, not invented by the writer; no same-model verification or duplicate charge',async()=>{
+ const app=await createServer({...config,...featureForFixture});try{
+  await within(db=>seedAnalyzerStandardLedger(db,'first'));
+  const b={...await body(),text:'Как мне сократить расходы за октябрь 2026? Начни с самых заметных категорий в моих операциях.'};
+  let phase=0;agentResponder=p=>{
+   if(phase++===0){const f=p.confirmed.find((x:any)=>x.label==='Продукты'&&x.wholeRef);
+    assert.ok(f);assert.equal(f.method,'group_sum');const w=p.confirmed.find((x:any)=>x.ref===f.wholeRef);assert.equal(w.value,'6100.00');
+    return {kind:'tools',calls:[{tool:'scenario.compare',args:{op:'ratio',left:f.ref,right:w.ref}}]};
+   }
+   const share=p.confirmed.find((x:any)=>x.method==='ratio');assert.ok(share);assert.equal(share.value,'65.57');
+   return {kind:'finish',answer:'По учтённым операциям выделяется категория продуктов.',advice:'Сравните состав крупных покупок и выберите, какие можно отложить.',show:[...p.requiredFactRefs,share.ref],next:'Посмотреть покупки этой категории?'};
+  };
+  const n=calls,r=await run(b,app);assert.equal(r.statusCode,200,r.body);assert.equal(calls-n,2,r.body);assert.match(r.json().answer.text,/65,57%/);
+  const replay=await run(b,app);assert.equal(replay.json().answer.text,r.json().answer.text);assert.equal(calls-n,2);
+ }finally{await app.close();}
+});
+test('A6: committed edit is projected once, previous and current periods are not interchangeable',async()=>{
+ const {readFileSync}=await import('node:fs');const sc=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8')).datasets.empty_workspace.find((c:any)=>c.id==='housing-advice');
+ const app=await createServer({...config,...featureForFixture});try{
+  const chat=await body();
+  for(let i=0;i<2;i++){
+   agentResponder=p=>{let show:any=p.requiredFactRefs;
+    if(i===1){assert.equal(p.changes.length,1);const ch=p.changes[0],value=(ref:string)=>p.confirmed.find((f:any)=>f.ref===ref)?.value;
+     assert.equal(ch.status,'applied');assert.equal(value(ch.before),'35');assert.equal(value(ch.current),'29');assert.equal(value(ch.results[0]),'118965.52');show='prepared';
+    }
+    else assert.deepEqual(p.changes,[]);
+    return {kind:'finish',answer:'Срок зависит от регулярности пополнений.',advice:'Выбирайте взнос, который оставляет деньги на ближайшие платежи.',show};
+   };const before=calls,r=await run({...chat,id:randomUUID(),text:sc.turns[i].text},app);assert.equal(r.statusCode,200,r.body);assert.equal(calls-before,1);
+   if(i){assert.match(r.json().answer.text,/29 мес/);assert.match(r.json().answer.text,/118\s?965,52/);assert.doesNotMatch(r.json().answer.text,/23 мес/);}
+  }
+ }finally{await app.close();}
+});

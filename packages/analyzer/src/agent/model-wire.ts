@@ -14,10 +14,12 @@ const fieldFrom=(names:readonly string[])=>({type:'string',enum:[...names]});
 // Only public, executable choices. The per-tool args schema in the same
 // request context is taken from the registry, not a second hand-written API.
 type Entry={tool:string;schema:unknown;kind?:string};
-export function actionSchema(entries:readonly Entry[],missing:readonly string[],consultation:boolean,canRead:boolean,maxCalls:number,visibleRefs:readonly string[]=[]){
+export function actionSchema(entries:readonly Entry[],missing:readonly string[],consultation:boolean,canRead:boolean,maxCalls:number,visibleRefs:readonly string[]=[],preparedRefs:readonly string[]=[]){
  const fields=consultation?['kind','answer','advice']:['kind','answer'];
  const {show,...requiredProperties}=finishSchema.properties;
- const answer={...finishSchema,required:fields,properties:{...requiredProperties,...(visibleRefs.length?{show:{...show,items:fieldFrom(visibleRefs)}}:{})}},forms:unknown[]=[answer];
+ const selection={...show,items:fieldFrom(visibleRefs)};
+ const allowPrepared=preparedRefs.length>0&&preparedRefs.every(r=>visibleRefs.includes(r));
+ const answer={...finishSchema,required:fields,properties:{...requiredProperties,...(visibleRefs.length?{show:allowPrepared?{anyOf:[selection,fieldFrom(['prepared'])]}:selection}:{})}},forms:unknown[]=[answer];
  if(missing.length){const {next:_,...props}=answer.properties;forms.push({...answer,required:[...fields,'ask'],properties:{...props,ask:{type:'object',additionalProperties:false,required:['field','question'],properties:{field:fieldFrom(missing),question:{...textField,maxLength:200}}}}});}
  if(canRead&&maxCalls>0&&entries.length){
   const bindings={type:'array',maxItems:16,items:{type:'object',additionalProperties:false,required:['targetField','factRef'],properties:{targetField:{type:'string',pattern:'^[a-z][A-Za-z0-9]{0,62}$'},factRef:{type:'string',pattern:'^(?:f[1-9][0-9]{0,3}|c[1-9][0-9]{0,3}\\.[a-z][a-z0-9_]{0,40})$'}}}};
@@ -58,6 +60,7 @@ function proseFinish(v:Obj,scope:AgentActionScope){
   const b={kind,segments:parts.map(x=>/^\{f[1-9]\d{0,3}\}$/u.test(x)?{factRef:x.slice(1,-1)}:{text:x})};
   try{parseAgentAction({version:agentVersion,kind:'finish',blocks:[b],sourceRefs:[],unresolved:[],nextSteps:[]},scope);}catch(e){throw new WireIssue({code:e instanceof Error&&/^[A-Z_0-9]+$/u.test(e.message)?e.message:'AGENT_INVALID_ACTION',path:key});}blocks.push(b);
  }
+ if(v.show==='prepared'){if(!scope.preparedRefs?.length)issue('AGENT_PREPARED_NOT_AVAILABLE','show');v={...v,show:[...scope.preparedRefs!]};}
  if(Object.hasOwn(v,'show')){
   if(!Array.isArray(v.show)||v.show.length>12||new Set(v.show).size!==v.show.length)issue('AGENT_FINISH_FIELDS','show');
   for(const id of v.show as unknown[]){if(typeof id!=='string'||!/^f[1-9]\d{0,3}$/u.test(id))throw new WireIssue({code:'AGENT_FACT_REF_UNKNOWN',path:'show'});scope.fact(id);if(!blocks.some(b=>b.segments.some(s=>'factRef'in s&&s.factRef===id)))blocks.push({kind:'explanation',segments:[{factRef:id}]});}

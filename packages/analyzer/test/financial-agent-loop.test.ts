@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {assertClosedSchema} from '../src/closed-schema.ts';
 import {createHash} from 'node:crypto';
 import {AgentFacts,type AgentBasis} from '../src/agent/facts.ts';
 import {SourceBook} from '../src/agent/reference.ts';
@@ -223,4 +224,15 @@ test('fact handles do not grant the writer permission to relabel period cashflow
  p.ask=async()=>({kind:'finish',answer:'Свободных денег для немедленного перевода: {'+ref+'}. Проверьте обязательные платежи.',next:'Сверить остатки?'});
  const r=await runAgentLoop(p);const text=r.advice.blocks.map(b=>b.text).join(' ');
  assert.doesNotMatch(text,/для немедленного перевода/);assert.match(text,/Избыток поступлений за период: 12\s?345,67 ₽/);assert.match(text,/Проверьте обязательные платежи/);
+});
+
+test('a prepared evidence selection works only on the current issued set; narrative echoes require an exact labelled unit and role',async()=>{
+ const {actionSchema,modelAction}=await import('../src/agent/model-wire.ts'),{writerPolicy}=await import('../src/agent/writer-policy.ts');
+ const {p,facts}=setup([],async()=>{}),f=facts.add(basis,{label:'Тест (А+Б)',unit:'money',value:'73250',sourceKind:'ledger',coverage:'partial',dependencies:[],sourceRefs:[]});
+ const scope={...writerPolicy(facts.list(basis)),preparedRefs:[f],fact:(r:string)=>facts.get(basis,r),admitted:p.registry.admitted,checkArgs:p.registry.validate,source:()=>{},missingField:()=>false,maxCalls:3};
+ const step={kind:'finish',answer:'Тест (А+Б): 732,5 ₽. Проверьте частоту операций.',advice:'Сравните покупки.',show:'prepared'};
+ assertClosedSchema(step,actionSchema([],[],true,false,1,[f],[f]));assert.throws(()=>assertClosedSchema(step,actionSchema([],[],true,false,1,[f],[])));
+ const valid=modelAction(step,scope,[],()=>null);assert.equal(valid.errors.length,0);assert.equal(valid.action.kind,'finish');
+ for(const answer of ['Тест АБ: 732,5 ₽.','Не Тест (А+Б): 732,5 ₽.','Тест (А+Б): 732,50%.','Тест (А+Б): 732,51 ₽.','Свободные деньги: 732,5 ₽.'])assert.throws(()=>modelAction({...step,answer},scope,[],()=>null),/UNVERIFIED_NARRATIVE/);
+ assert.throws(()=>modelAction(step,{...scope,preparedRefs:[]},[],()=>null),/PREPARED_NOT_AVAILABLE/);
 });

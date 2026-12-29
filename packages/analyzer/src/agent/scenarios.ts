@@ -1,16 +1,40 @@
 import {assertClosedSchema} from '../closed-schema.ts';
 import {deriveReportFact,type Fact} from '../report.ts';
 import {resultSummary,type ToolAdapter} from './registry.ts';
-import type {AgentFact,NewFact} from './facts.ts';
+import {meaning,type AgentFact,type NewFact} from './facts.ts';
 const operations=['difference','sum','ratio','percentage','multiply','divide'] as const;
 type Operation=typeof operations[number];
 const ref={type:'string',pattern:'^f[1-9][0-9]{0,3}$'};
+// Comparability is structural. Matching labels or equal ruble values are not proof.
+export function provenRelation(a:AgentFact,b:AgentFact,op:Operation){
+ if(a.ref===b.ref||!['money','percent','count','months','days'].includes(a.unit)||a.unit!==b.unit||a.coverage==='unknown'||b.coverage==='unknown'||meaning(a)!==meaning(b))return false;
+ if(a.sourceKind==='calculation'&&b.sourceKind==='calculation'&&a.comparisonKey&&a.comparisonKey===b.comparisonKey&&a.coverage===b.coverage)return op==='difference'||op==='ratio'&&BigInt(b.value)>0n;
+ if(!a.period||!b.period||a.period.from!==b.period.from||a.period.through!==b.period.through)return false;
+ if(a.sourceKind!=='ledger'||b.sourceKind!=='ledger')return false;
+ if(a.wholeRef===b.ref&&a.method==='group_sum'&&b.method==='sum')return op==='ratio'&&BigInt(b.value)>0n;
+ if(a.wholeRef&&a.wholeRef===b.wholeRef&&a.method==='group_sum'&&b.method==='group_sum')return op==='sum'||op==='difference'||op==='ratio'&&BigInt(b.value)>0n;
+ return false;
+}
+// A projection of the SAME admission predicate the runtime enforces. Give a
+// bounded signature, not thousands of repeated JSON branches. Operands must
+// have the relationship identified by wholeRef or the same scenarioFamily.
+export function currentDerivation(id:string,facts:readonly AgentFact[]){
+ if(id!=='scenario.compose'&&id!=='scenario.compare')return;
+ const ops=id==='scenario.compare'?['difference','ratio'] as const:['sum','difference','ratio'] as const;
+ const allowed=new Set<Operation>(),left=new Set<string>(),right=new Set<string>();
+ for(const a of facts)for(const b of facts)for(const op of ops)if(provenRelation(a,b,op)){
+   allowed.add(op);left.add(a.ref);right.add(b.ref);
+ }
+ if(!allowed.size)return null;
+ const choices=(s:Set<string>)=>({type:'string',enum:[...s]});
+ return {type:'object',additionalProperties:false,required:['op','left','right'],properties:{op:choices(allowed),left:choices(left),right:choices(right)}};
+}
 /** Caller proves comparability and shared basis for the particular decision.
  * Same currency is not sufficient to compare *income* and *capital*. */
 export function scenarioAdapters(comparable:(a:AgentFact,b:AgentFact,op:Operation)=>boolean):ToolAdapter[]{
  return (['compose','compare'] as const).map(mode=>{
   const input={type:'object',properties:{op:{type:'string',enum:mode==='compare'?['difference','ratio']:operations},left:ref,right:ref},required:['op','left','right'],additionalProperties:false};
-  return {descriptor:{id:'scenario.'+mode,version:'1',effect:'calculate',title:mode==='compare'?'Сравнение вариантов':'Связанный расчёт',description:'Сопоставить или объединить проверенные факты существующим исполнителем.',inputSchema:input,outputSchema:resultSummary},
+  return {descriptor:{id:'scenario.'+mode,version:'1',effect:'calculate',title:mode==='compare'?'Сравнение вариантов':'Связанный расчёт',description:'Результат по двум совместимым ссылкам. ratio: левое / правое в процентах; для доли группы справа её wholeRef. difference: левое минус правое. Несовместимые основания не вычисляются.',inputSchema:input,outputSchema:resultSummary},
    parse(c,x){if(c.bindings.length)throw new TypeError('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,input);
     const left=x.facts.get(x.basis,c.args.left as string),right=x.facts.get(x.basis,c.args.right as string),op=c.args.op as Operation;
     if(left.ref===right.ref||!comparable(left,right,op)||!['money','percent','count','months','days'].includes(left.unit)||!['money','percent','count','months','days'].includes(right.unit))throw new TypeError('AGENT_SCENARIOS_NOT_COMPARABLE');
@@ -20,10 +44,11 @@ export function scenarioAdapters(comparable:(a:AgentFact,b:AgentFact,op:Operatio
     const {left,right,op}=raw as {left:AgentFact;right:AgentFact;op:Operation};
     if((op==='ratio'||op==='divide')&&right.value==='0')return {status:'unavailable',facts:[],warnings:['AGENT_ZERO_DENOMINATOR']};
     const old=(f:AgentFact):Fact=>({ref:f.ref,label:f.label,value:f.value,display:f.display,unit:['days','months'].includes(f.unit)?'count':f.unit as Fact['unit']});
-    const label={difference:'Разница',sum:'Сумма',ratio:'Отношение',percentage:'Доля',multiply:'Произведение',divide:'Частное'}[op];
+    const label={difference:'Разница',sum:'Сумма',ratio:'Отношение, %',percentage:'Доля',multiply:'Произведение',divide:'Частное'}[op];
     const d=deriveReportFact({kind:'derive',operation:op,left:left.ref,right:{ref:right.ref},label},1,[old(left),old(right)]);
     const coverage=left.coverage==='partial'||right.coverage==='partial'?'partial':left.coverage==='conditional'||right.coverage==='conditional'?'conditional':'exact';
-    const fact:NewFact={outputKey:'result',label,unit:(op==='difference'||op==='sum')?left.unit:d.unit,value:d.value,sourceKind:'calculation',coverage,dependencies:[left.ref,right.ref],sourceRefs:[...new Set([...left.sourceRefs,...right.sourceRefs])]};
+    const roleLabel=label+': '+left.label+({ratio:' / ',difference:' минус ',sum:' плюс ',percentage:' × ',multiply:' × ',divide:' / '}[op])+right.label;
+    const fact:NewFact={outputKey:'result',method:op,label:roleLabel.slice(0,160),...(left.period&&right.period&&left.period.from===right.period.from&&left.period.through===right.period.through?{period:left.period}:{}),unit:(op==='difference'||op==='sum')?left.unit:d.unit,value:d.value,sourceKind:'calculation',coverage,dependencies:[left.ref,right.ref],sourceRefs:[...new Set([...left.sourceRefs,...right.sourceRefs])]};
     return {status:coverage==='partial'?'partial':'ok',facts:[fact],warnings:coverage==='partial'?['AGENT_INCOMPLETE_INPUT']:[]};
    }};
  });

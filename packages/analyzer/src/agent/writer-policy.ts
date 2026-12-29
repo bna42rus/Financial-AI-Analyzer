@@ -2,7 +2,7 @@
 // cards/calculator results; incidental list layout does not assert an amount.
 import {meaning,type AgentFact} from './facts.ts';
 const fold=(s:string)=>s.toLocaleLowerCase('ru').replace(/ё/gu,'е').replace(/[\s\u2007\u202f]+/gu,' ').trim();
-const escape=(s:string)=>s.replace(/[.*+?^${}()|[\]\\]/gu,'\$&');
+const escape=(s:string)=>s.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&');
 export function writerPolicy(facts:readonly AgentFact[]){
  const days=new Set(facts.flatMap(f=>[...(f.period?[f.period.from,f.period.through]:[]),...(f.unit==='date'?[f.display]:[])]));
  const periods=new Set(facts.filter(f=>f.period&&f.period.from.slice(0,7)===f.period.through.slice(0,7)).map(f=>f.period!.from.slice(0,7)));
@@ -28,10 +28,21 @@ export function writerPolicy(facts:readonly AgentFact[]){
   // equal number without role, a negative, a changed unit, or an ambiguous
   // duplicate label must never be upgraded.
   for(const f of facts){
-   if(f.unit!=='money'&&f.unit!=='percent'||facts.some(o=>o.ref!==f.ref&&fold(o.label)===fold(f.label)))continue;
-   const val=escape(f.display).replace(/[\u00a0\u202f ]+/gu,'\\s*').replace(',00','(?:[,.]00)?');
-   const rx=new RegExp('(?<![\\p{L}\\p{N}])('+escape(f.label)+'(?:\\s*[:—–]\\s*|\\s*\\())'+val+'(?![\\d\\p{L}])','giu');
+   if(!['money','percent','months','days','count'].includes(f.unit)||facts.some(o=>o.ref!==f.ref&&fold(o.label)===fold(f.label)))continue;
+   // Match the ENTIRE signed statement as its own clause. Do not treat
+   // coincidentally equal digits, a rounded amount, denial or a different
+   // unit as evidence. Literal punctuation in user category names is data.
+   const v=BigInt(f.value),a=v<0n?-v:v;
+   let val:string;
+   if(f.unit==='money'||f.unit==='percent'){
+    const digits=(a/100n).toLocaleString('ru-RU').replace(/[\s\u00a0\u202f]+/gu,'[\\s\\u00a0\\u202f]?');
+    const hundredths=(a%100n).toString().padStart(2,'0');
+    const fraction=hundredths==='00'?'(?:[.,]0{1,2})?':hundredths.endsWith('0')?'[.,]'+hundredths[0]+'0?':'[.,]'+hundredths;
+    val=(v<0n?'[−-]':'')+digits+fraction+'\\s*'+(f.unit==='money'?'₽':'%');
+   }else val=escape(f.display);
+   const rx=new RegExp('(^|[.!?;]\\s+|\\n\\s*)'+escape(f.label)+'\\s*[:—–]\\s*'+val+'(?=[.;!?](?:\\s|$)|\\s*$)','giu');
    s=s.replace(rx,(_all,prefix:string)=>prefix+'{'+f.ref+'}');
+
   }
   return s;
  };

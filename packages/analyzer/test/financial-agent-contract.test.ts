@@ -101,3 +101,28 @@ test('unstated amounts in prose and guaranteed investment returns are not financ
  for(const t of ['Получите сто тысяч рублей.','Ставка двенадцать процентов.','Акции гарантируют доход.'])assert.throws(()=>parseAgentAction(make(t),scope),/AGENT_UNVERIFIED_NARRATIVE/);
  assert.equal(parseAgentAction(make('Доход от инвестиций не гарантирован. Сравните условия досрочного снятия.'),scope).kind,'finish');
 });
+
+test('generic shares use the issued whole from the same atomic batch, not a matching label, period or scalar',async()=>{
+ const {scenarioAdapters,provenRelation,currentDerivation}=await import('../src/agent/scenarios.ts'),fs=new AgentFacts(b);
+ assert.equal(currentDerivation('scenario.compare',[]),null);
+ const period={from:'2026-04-01',through:'2026-04-30'},base:NewFact={label:'Выборка',unit:'money',value:'9107',sourceKind:'ledger',coverage:'partial',meaning:'flow',period,dependencies:[],sourceRefs:[]};
+ for(const [name,sum,val] of [['Велоремонт','9107','2600'],['Связь (план +)','12003','1971']]){
+  const batch=()=>fs.addBatch(b,[{...base,value:sum!,method:'sum',outputKey:'sum'},{...base,value:val!,label:name!,outputKey:'group1',method:'group_sum',withinBatchWhole:'sum'}]);
+  const [whole,part]=batch(),[other,otherPart]=batch();assert.ok(whole&&part&&other&&otherPart);
+  const schema=currentDerivation('scenario.compare',[whole,part]);assert.deepEqual(schema?.properties.op.enum,['ratio']);assert.deepEqual(schema?.properties.left.enum,[part.ref]);assert.deepEqual(schema?.properties.right.enum,[whole.ref]);assert.deepEqual(part.dependencies,[whole.ref]);
+  const registry=new AgentRegistry({basis:b,check:async()=>b},fs,scenarioAdapters(provenRelation));
+  const calc=(op:string,left:string,right:string)=>registry.execute({...req({op,left,right}),tool:'scenario.compare'});
+  const o=await calc('ratio',part.ref,whole.ref);assert.equal(o.facts[0]?.unit,'percent');assert.equal(o.facts[0]?.value,((BigInt(val!)*10000n+BigInt(sum!)/2n)/BigInt(sum!)).toString());assert.equal(o.facts[0]?.coverage,'partial');assert.deepEqual(o.facts[0]?.period,period);
+  for(const [l,r] of [[part,other],[part,otherPart],[whole,part]])await assert.rejects(calc('ratio',l!.ref,r!.ref),/NOT_COMPARABLE/);
+  const size=fs.list(b).length;assert.throws(()=>fs.addBatch(b,[{...base,label:'Неопубликованная строка'},{...base,method:'group_sum',withinBatchWhole:'sum'}]),/PART_BASIS/);assert.equal(fs.list(b).length,size);
+ }
+});
+test('alternate outcomes can have a difference but not be added; changed term, amount or metric does not share the comparison basis',async()=>{
+ const {scenarioAdapters,provenRelation}=await import('../src/agent/scenarios.ts'),fs=new AgentFacts(b);
+ const reg=new AgentRegistry({basis:b,check:async()=>b},fs,[calculatorAdapter(()=>'conditional'),...scenarioAdapters(provenRelation)]);
+ const result=async(rate:string,months:number,principalRubles:string)=>(await reg.execute(req({...input,annualRatePercent:rate,months,principalRubles}))).facts;
+ const x=await result('4',7,'2791'),y=await result('8',7,'2791'),z=await result('8',9,'2791'),w=await result('8',7,'1234');
+ const calc=(op:string,a:string,b:string)=>reg.execute({...req({op,left:a,right:b}),tool:'scenario.compose'});
+ assert.equal((await calc('difference',y[1]!.ref,x[1]!.ref)).facts[0]?.value,(BigInt(y[1]!.value)-BigInt(x[1]!.value)).toString());
+ for(const [op,a,other] of [['sum',x[1],y[1]],['difference',x[1],z[1]],['difference',x[1],w[1]],['ratio',x[1],y[2]]] as const)await assert.rejects(calc(op,a!.ref,other!.ref),/NOT_COMPARABLE/);
+});

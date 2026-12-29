@@ -56,6 +56,17 @@ export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:P
      const {from,through}=query.filter,period=from&&through?{from,through}:undefined;
      const facts=sectionFacts({index:1,label,answer}).map(f=>fact(f,coverage,period));
      for(const f of facts)if(f.unit==='money')f.meaning=parts&&f.outputKey==='total'?'payment':['expenses','income','loan_costs','loan_payments','fees','loan_principal'].includes(query.metric)?'flow':'observation';
+     // The selected amount and the denominator come from this same owned,
+     // one-period additive query, never from matching labels/units across scopes.
+     const additive=query.grouping==='category'&&query.comparison==='none'&&(!query.options||Object.keys(query.options).every(k=>k==='statistic'&&query.options?.statistic==='sum'||k==='chart'||k==='purpose'&&query.options?.purpose==='summary'))&&
+      (!answer.analysis||answer.analysis.statistic==='sum')&&!!period;
+     for(const f of facts){
+      f.scopeLabel=label;const k=f.outputKey;
+      if(k==='sum')f.method='sum';
+      else if(k==='total'&&additive)f.method='sum';
+      else if(k==='minimum'||k==='maximum'||k==='mean'||k==='median'||k==='count')f.method=k;
+      else if(additive&&/^group[1-9]\d*$/u.test(k??'')&&f.unit==='money'&&facts.some(o=>o.outputKey==='sum'&&o.unit===f.unit)){f.method='group_sum';f.withinBatchWhole='sum';}
+     }
      const total=facts.find(f=>f.outputKey==='total');if(total&&parts)total.parts=parts;
      return {status:coverage==='exact'?'ok':'partial',facts,warnings:coverage==='exact'?[]:['AGENT_LEDGER_COVERAGE_PARTIAL']};
     }});

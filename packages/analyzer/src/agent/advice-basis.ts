@@ -44,8 +44,8 @@ export function relativeGoal(q:string,m:AgentMemo|undefined,b:AgentBasis,day:str
  const rem=BigInt(f('targetRubles')!.value)-BigInt(f('initialRubles')!.value),flow=BigInt(f('monthlyIncomeRubles')!.value)-BigInt(f('monthlyLivingRubles')!.value);if(rem<=0n||flow<=0n)return;
  const base=(rem+flow-1n)/flow;if(base!==BigInt(prior[0]!.value))return;
  const monthly=(rem+BigInt(target)-1n)/BigInt(target),deps=refs.filter(r=>labels.includes(r.field)).map(r=>r.ref);
- for(const [label,unit,val] of [['Исходный срок', 'months',base],['Новый срок','months',BigInt(target)],['Нужное пополнение в месяц','money',monthly],['Изменение ежемесячного взноса','money',monthly-flow]] as const)facts.add(b,{label,unit,value:String(val),meaning:'forecast',sourceKind:'calculation',coverage:'conditional',dependencies:deps,sourceRefs:[]});
- return true;
+ const resultRefs=[];for(const [label,unit,val] of [['Исходный срок', 'months',base],['Новый срок','months',BigInt(target)],['Нужное пополнение в месяц','money',monthly],['Изменение ежемесячного взноса','money',monthly-flow]] as const)resultRefs.push(facts.add(b,{label,unit,value:String(val),meaning:'forecast',method:'modelled',sourceKind:'calculation',coverage:'conditional',dependencies:deps,sourceRefs:[]}));
+ return {status:'applied' as const,field:'months',before:resultRefs[0]!,current:resultRefs[1]!,results:resultRefs.slice(2)};
 }
 
 // A generic saving-goal comparison, not a quoted bank offer. Use only a
