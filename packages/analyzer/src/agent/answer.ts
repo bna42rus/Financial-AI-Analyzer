@@ -36,6 +36,7 @@ export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentB
    if(segments.at(-1)&&'text'in segments[segments.length-1]!&&(segments.at(-1) as {text:string}).text==='; ')segments[segments.length-1]={text:'.'};
    return {...b,segments};
  })};
+ const described=new Set<string>();
  const blocks=a.blocks.map(b=>({kind:b.kind,text:b.segments.map((seg,i,segments)=>{
   if('text'in seg){
    const prev=segments[i-1];if(!prev||!('factRef'in prev))return seg.text;
@@ -43,19 +44,25 @@ export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentB
    // Deterministic display-only normalization, never replace/reinterpret a number.
    if(seg.text==='.'&&f.display.endsWith('.'))return '';return unit&&f.display.endsWith(unit)?seg.text.replace(new RegExp('^\\s*'+unit+'(?=\\s|[.,;:!?)]|$)','u'),''):seg.text;
   }const f=facts.get(basis,seg.factRef);used.set(f.ref,f);return b.kind==='explanation'&&b.segments.length===1?f.label+': '+f.display:f.display;
- }).join('').trim()}));
+ }).join('').trim()})).map((block,i)=>{
+  const rows=a.blocks[i]!.segments.flatMap(v=>'factRef'in v?[facts.get(basis,v.factRef)]:[]);
+  const scope=rows.filter(f=>f.sourceKind==='ledger'&&f.scopeLabel&&f.period&&f.unit==='money').map(f=>'Выборка: '+f.scopeLabel+' ('+f.period!.from+' — '+f.period!.through+').');
+  for(const name of new Set(scope))if(!described.has(name)){described.add(name);block.text+=' '+name;}
+  return block;
+ });
  for(const f of used.values()){const line=describeParts(f);if(line)blocks.push({kind:'explanation',text:line});}
  if(blocks.some(b=>!b.text))throw new TypeError('AGENT_EMPTY_ANSWER');
  // Carry the actual hypothetical inputs and source dates through derived
  // results. Do not hide a chosen rate behind a generic “not guaranteed”.
  for(const f of used.values())for(const ref of f.dependencies)if(!used.has(ref))used.set(ref,facts.get(basis,ref));
- const assumptions=[...used.values()].filter(f=>f.sourceKind==='assumption'||f.sourceKind==='public'&&f.coverage==='conditional');
+ const usedAsInputs=new Set([...used.values()].filter(f=>f.sourceKind==='calculation').flatMap(f=>f.dependencies));
+ const assumptions=[...used.values()].filter(f=>f.sourceKind==='assumption'||usedAsInputs.has(f.ref)&&f.sourceKind==='public'&&f.coverage==='conditional');
  if(assumptions.length)blocks.push({kind:'limitation',text:'Условия сценария: '+assumptions.slice(0,6).map(f=>f.label+' — '+f.display).join('; ')+'.'});
  const ids=new Set(a.sourceRefs);for(const f of used.values())for(const s of f.sourceRefs)ids.add(s);
  const sources=[...ids].map(ref=>{const {ref:_ref,...s}=book.get(basis,ref);return s;});
- const conditional=[...used.values()].some(f=>f.coverage==='conditional'),partial=[...used.values()].some(f=>f.coverage==='partial'||f.coverage==='unknown');
+ const conditional=[...used.values()].some(f=>f.coverage==='conditional'&&(f.sourceKind!=='public'||usedAsInputs.has(f.ref))),partial=[...used.values()].some(f=>f.coverage==='partial'||f.coverage==='unknown');
  if(conditional&&!boundaries.includes('scenario_not_actual'))blocks.push({kind:'limitation',text:'Это сценарий при указанных условиях, а не гарантированный результат.'});
  if(partial&&!boundaries.includes('partial_not_complete'))blocks.push({kind:'limitation',text:'Расчёт опирается на доступные записи. Полнота данных не подтверждена.'});
  return {version:agentVersion,status:partial||a.unresolved.length?'partial':'complete',blocks,sources,nextSteps:a.nextSteps,unresolved:a.unresolved};
 }
-export function adviceText(v:AgentAdvice){return [...v.blocks.map(b=>b.text),...v.unresolved,...v.nextSteps].filter(Boolean).join('\n\n');}
+export function adviceText(v:AgentAdvice){return [...new Set([...v.blocks.map(b=>b.text),...v.unresolved,...v.nextSteps].map(s=>s.trim()).filter(Boolean))].join('\n\n');}

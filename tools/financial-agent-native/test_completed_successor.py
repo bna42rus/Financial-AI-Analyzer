@@ -44,27 +44,31 @@ class Successor(unittest.TestCase):
    self.assertEqual(json.loads((old/'campaign.json').read_bytes()),st)
 
  def test_reconciled_failed_predecessor_and_unsent_dependents_only(self):
+  for third in (False,True):self.check_history(third)
+ def check_history(self,third):
   with tempfile.TemporaryDirectory() as td:
    root=Path(td);state=root/'state';perm=root/'permit';perm.mkdir()
    pred='664ec89440368aefd6c69d5a6bd90b7b86393687';cost='9457697714';cap='64.60';cid=str(uuid.uuid4())
-   old=state/pred/'advice-v1'/'diag-advice-01';old.mkdir(parents=True)
+   if third:pred='172d14d4be84d32994ee8ea7e094db6a9ddfbf5d';cost='10452655539';cap='54.14'
+   priorCap='64.60' if third else '74.06';trial='diag-advice-02' if third else 'diag-advice-01';sent=27 if third else 24;bad=3 if third else 11
+   old=state/pred/'advice-v1'/trial;old.mkdir(parents=True)
    h=lambda b:hashlib.sha256(b).hexdigest()
    def write(f,v,exclusive=False,public=False):
     if exclusive and f.exists():self.assertEqual(json.loads(f.read_bytes()),v)
     else:f.write_text(json.dumps(v))
    m=N(need=core.need,core=core,STATE=state,PERMITS=perm,read=lambda f,*_:f.read_bytes(),sha=h,write=write,show=lambda v:None)
    suites=json.loads((src/'suites.json').read_bytes())['broad'];cases=[c for ds in suites.values() for c in ds];ids=[str(uuid.uuid4()) for _ in range(28)];run=str(uuid.uuid4())
-   p=dict(runId=run,dataset='empty_workspace',releaseSha=pred,userId='owner',campaignId=cid,campaignCapRub='74.06',price='P',requests=[{'id':i} for i in ids])
+   p=dict(runId=run,dataset='empty_workspace',releaseSha=pred,userId='owner',campaignId=cid,campaignCapRub=priorCap,price='P',requests=[{'id':i} for i in ids])
    write(perm/('paused-'+run),1);write(perm/('agent-targeted-authorization-'+run+'.json'),p);write(perm/('agent-retained-liability-'+cid+'.json'),dict(nextSha=pred,successor=cid))
-   j=dict(state='closed',ds='empty_workspace',run=run,turns={i:{'status':'BLOCKED_DEPENDENCY' if n>=24 else 'FAIL' if n<11 else 'PASS'} for n,i in enumerate(ids)},permit=p,spent=cost)
-   st=dict(sha=pred,trial='diag-advice-01',package='advice-v1',manifest='M',capRub='74.06',price='P',campaignId=cid,closed={c['id']:'PASS' if n<7 else 'FAIL' for n,c in enumerate(cases)},jobs=[j]);write(old/'campaign.json',st)
+   j=dict(state='closed',ds='empty_workspace',run=run,turns={i:{'status':'BLOCKED_DEPENDENCY' if n>=sent else 'FAIL' if n<bad else 'PASS'} for n,i in enumerate(ids)},permit=p,spent=cost)
+   st=dict(sha=pred,trial=trial,package='advice-v1',manifest='M',capRub=priorCap,price='P',campaignId=cid,closed={c['id']:'PASS' if n<(15 if third else 7) else 'FAIL' for n,c in enumerate(cases)},jobs=[j]);write(old/'campaign.json',st)
    marker=state/'active-trial.json';write(marker,dict(closed=True,trialPath=str(old/'campaign.json')))
-   rows=[dict(id=i,state='reconciled',calls=1) if n<24 else dict(id=i,state='unseen',calls=0) for n,i in enumerate(ids)]
+   rows=[dict(id=i,state='reconciled',calls=1) if n<sent else dict(id=i,state='unseen',calls=0) for n,i in enumerate(ids)]
    def report(j):return dict(results=rows,modelCalls=34,spentAtoms=cost,projectSpentAtoms=cost,heldAtoms='0',projectHeldAtoms='0')
-   a=N(trial='diag-advice-02',package='advice-v1',dataset='all',slots=3,max_rub=cap,reviewed_free_public_search=False,sha='c'*40)
+   a=N(trial='diag-advice-03' if third else 'diag-advice-02',package='advice-v1',dataset='all',slots=3,max_rub=cap,reviewed_free_public_search=False,sha='c'*40)
    io=N(a=a,home=root,file=state/'new'/'campaign.json',cases=suites,price='P',meta={'manifestSha256':'M'},resolve=lambda _: 'owner',report=report)
    go=lambda:ns['handover'](m,io,marker,True)
-   a.max_rub='64.61'
+   a.max_rub='54.15' if third else '64.61'
    with self.assertRaises(ValueError):go()
    a.max_rub=cap;rows[-1]['state']='uncertain'
    with self.assertRaises(ValueError):go()

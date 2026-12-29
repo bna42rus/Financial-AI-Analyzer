@@ -20,7 +20,7 @@ type Ports={
 const refuse=(s:string):never=>{throw new TypeError(s);};
 const empty=(warning:string)=>({status:'unavailable' as const,facts:[],warnings:[warning]});
 function fact(f:ReadFact,coverage:Coverage,period?:{from:string;through:string}):NewFact{
- return {outputKey:f.ref.slice('s1.'.length),label:f.label,value:f.value,unit:f.unit,coverage,sourceKind:'ledger',dependencies:[],sourceRefs:[],...(period?{period}:{})};
+ return {outputKey:f.ref.slice('s1.'.length),label:({minimum:'Наименьшая сумма операции',maximum:'Наибольшая сумма операции',mean:'Средняя сумма операции',median:'Медианная сумма операции'} as Record<string,string>)[f.label]??f.label,value:f.value,unit:f.unit,coverage,sourceKind:'ledger',dependencies:[],sourceRefs:[],...(period?{period}:{})};
 }
 /** A named read scope holds server-resolved filters and versions. Neither a
  * prompt nor a tool result may supply replacement UUIDs, set another user's

@@ -17,7 +17,7 @@ import type {AgentLimits} from './limits.ts';
 import type {AgentStep} from './progress.ts';
 import type {Query} from '../registry.ts';
 import {canonicalFinancial,canonicalQuery} from '../next/financial-equality.ts';
-type Port={contextCandidate?:{question:string;kind:'previous_user_topic_not_bound'}|null;deriveNative?:(results:readonly ToolResult[])=>{ref:string;label:string;note:string}|undefined;scopedDerivations?:boolean;changes?:readonly {status:'applied';remainingQuestion?:string;field:string;before:string;current:string;results:string[]}[];stockConcept?:boolean;task?:import('./advice-basis.ts').AdvisoryTask;prepared?:readonly {tool:string;args:Record<string,unknown>}[];limits:AgentLimits;basis:AgentBasis;facts:AgentFacts;sources:SourceBook;registry:AgentRegistry;question:string;date:string;timezone:string;previous:unknown;
+type Port={contextCandidate?:{question:string;kind:'previous_user_topic_not_bound'}|null;deriveNative?:(results:readonly ToolResult[])=>{ref:string;label:string;note:string}|undefined;scopedDerivations?:boolean;changes?:readonly {status:'applied';remainingQuestion?:string;field:string;before:string;current:string;results:string[]}[];stockConcept?:boolean;positionFocus?:boolean;task?:import('./advice-basis.ts').AdvisoryTask;prepared?:readonly {tool:string;args:Record<string,unknown>}[];limits:AgentLimits;basis:AgentBasis;facts:AgentFacts;sources:SourceBook;registry:AgentRegistry;question:string;date:string;timezone:string;previous:unknown;
  scopes:{id:string;label:string}[];known:{field:string;ref:string;quote?:string;source?:'user_statement';conditional?:true;estimate?:true}[];initialSchemas:{tool:string;schema:unknown;kind?:string}[];missingFields:string[];consultation?:boolean;webPolicy?:string;restoreWeb?:(w:WebEvidence)=>void;deadline:number;
  ask:(index:number,prompt:string,input:unknown)=>Promise<unknown>;guard:()=>Promise<void>;digest:(s:string)=>string;
  records:()=>readonly AgentStep[];record:(s:AgentStep)=>Promise<void>;now:()=>number};
@@ -51,7 +51,7 @@ function restore(p:Port,step:AgentStep):ToolResult{
  for(const f of saved.result.facts){const {ref,display:_display,...input}=f;const issued=p.facts.add(p.basis,input);if(issued!==ref||canonicalFinancial(p.facts.get(p.basis,ref))!==canonicalFinancial(f))throw new Error('AGENT_CHECKPOINT_INVALID');}
  return structuredClone(saved.result);
 }
-export type AgentLoopResult={claimStats?:{accepted:number;rejected:number;serverAppended:number;format:string};origin:'model_partial'|'model'|'model_with_server_facts'|'server_conclusion'|'server_recovery'|'server_partial'|'clarification';advice:AgentAdvice;field?:string;options?:string[];modelCalls:number;toolCalls:number;issues?:{step:number;code:string;path:string;tool?:string}[]};
+export type AgentLoopResult={publishedFactRefs?:string[];claimStats?:{accepted:number;rejected:number;serverAppended:number;format:string;review?:string[]};origin:'model_partial'|'model'|'model_with_server_facts'|'server_conclusion'|'server_recovery'|'server_partial'|'clarification';advice:AgentAdvice;field?:string;options?:string[];modelCalls:number;toolCalls:number;issues?:{step:number;code:string;path:string;tool?:string}[]};
 export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
  const cache=new Map<string,ToolResult>(),seen=new Set<string>(),observed:ToolResult[]=[];let finishOnly=false;let calls=0,steps=0,external=0,repair:unknown=null,repaired=false;
  let partialBatch=false;
@@ -98,7 +98,7 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
  }
  const native=p.deriveNative?.(observed);if(native){
   await p.guard();const v=p.facts.get(p.basis,native.ref);
-  return {origin:'server_conclusion',modelCalls:0,toolCalls:steps,issues:[],advice:{version:agentVersion,status:v.coverage==='partial'?'partial':'complete',blocks:[{kind:'conclusion',text:native.label+': '+v.display+'.'},{kind:'explanation',text:native.note},...(v.coverage==='partial'?[{kind:'limitation' as const,text:'Полнота данных за период не подтверждена.'}]:[]),...(v.outputKey==='expense_reduction'?[{kind:'recommendation' as const,text:'При планировании используйте величину сокращения, не полную сумму категории.'}]:[])],sources:[],unresolved:[],nextSteps:[]}};
+  return {publishedFactRefs:[v.ref],origin:'server_conclusion',modelCalls:0,toolCalls:steps,issues:[],advice:{version:agentVersion,status:v.coverage==='partial'?'partial':'complete',blocks:[{kind:'conclusion',text:native.label+': '+v.display+(v.display.endsWith('.')?'':'.')},{kind:'explanation',text:native.note},...(v.coverage==='partial'?[{kind:'limitation' as const,text:'Полнота данных за период не подтверждена.'}]:[]),...(v.outputKey==='expense_reduction'?[{kind:'recommendation' as const,text:'При планировании используйте величину сокращения, не полную сумму категории.'}]:[])],sources:[],unresolved:[],nextSteps:[]}};
  }
  for(let i=0;i<p.limits.maxModelCalls;i++){
   // Only uses proved inputs; no provider call, network or DB work here.
@@ -136,7 +136,7 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
   const changed=p.changes?.length?p.changes[p.changes.length-1]:undefined;
   const dated=(r:string)=>{const s=p.sources.get(p.basis,r);return !!(s.publishedDate&&s.retrievedAt);};
   const relations=claimRelations(publicFacts,p.date,p.changes);
-  const limits=claimBoundaries(publicFacts,!!p.stockConcept);
+  const limits=claimBoundaries(publicFacts,!!p.stockConcept||!!p.positionFocus);
   const readyReads=p.scopes.flatMap(s=>{if(!publicFacts.some(f=>f.queryKey)||!p.registry.admitted('ledger.details','1'))return [];try{const k=p.registry.cacheIdentity({id:'c1',tool:'ledger.details',toolVersion:'1',args:{scopeRef:s.id},after:[],bindings:[]}) as {ledgerQuery?:Query}|null;if(!k?.ledgerQuery)return [];const id=p.digest(canonicalQuery(k.ledgerQuery)),refs=publicFacts.filter(f=>f.queryKey===id&&f.method==='group_sum').map(f=>f.ref);return refs.length?[{scopeRef:s.id,tool:'ledger.details',availableCategoryRefs:refs}]:[];}catch{return [];}});
    const context={contextCandidate:p.contextCandidate??null,evidenceState:{canReadScopedLedger:p.scopes.length>0,queried:observed.filter(r=>r.toolId.startsWith('ledger.')||r.toolId.startsWith('analytics.')||r.toolId==='obligations.read').map(r=>({tool:r.toolId,status:r.status}))},answerPurpose:methodQuestion(p.question)?'explain_method':'answer_user_goal',...(readyReads.length?{readyReads}:{}),boundaries:limits,relations,...(canUseTools&&groups.length?{availableShares:groups.map(f=>({part:f.ref,total:f.wholeRef,tool:'scenario.compare',op:'ratio'}))}:{}),requiredFactRefs:requiredFacts.map(f=>f.ref),protocol:agentVersion,step:i,question:changed?.remainingQuestion??p.question,...(changed?{currentTask:{status:'ready',field:changed.field,current:changed.current,results:changed.results,pendingEdits:[],instruction:'Разъясни уже рассчитанный результат и допустимые варианты по оставшимся условиям. Правок к исполнению нет.'}}:{}),calendar:{date:p.date,timezone:p.timezone},previous:changed?null:p.previous,changes:(p.changes??[]).map(({remainingQuestion:_,...change})=>change),
    citations:[...new Set(p.facts.list(p.basis).flatMap(f=>f.sourceRefs))].map(ref=>{const s=p.sources.get(p.basis,ref);return {ref,title:s.title,host:new URL(s.url).hostname,retrievedAt:s.retrievedAt,...(s.publishedDate?{publishedDate:s.publishedDate}:{})};}),
@@ -175,10 +175,10 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
    const cm=decoded.claimMeta;if(cm?.issues.length){trimmed=true;for(const issue of cm.issues)issues.push({step:i,...issue});}
    if(decoded.errors.length){partialBatch=true;for(const e of decoded.errors)issues.push({step:i,...e});repair={rejected:decoded.errors,instruction:'Используй полученные результаты. Исправь только отклонённую часть или явно обозначь ограничение.'};repaired=true;}
    if(action.kind==='finish'){
-    if(p.consultation&&!action.blocks.some(b=>b.kind==='recommendation')){
-     if(!cm||!cm.issues.length)throw new TypeError('AGENT_RECOMMENDATION_MISSING');
-     trimmed=true;issues.push({step:i,path:'parts',code:'AGENT_RECOMMENDATION_MISSING'});
-    }
+    // Presence of a JSON 'recommendation' label cannot prove that a
+    // suggestion exists, and absence cannot prove that the answer is wrong.
+    const review=new Set(cm?.review??[]);
+    if(p.consultation&&!action.blocks.some(b=>b.kind==='recommendation')&&!action.nextSteps.length)review.add('REVIEW_ACTIONABILITY');
     if(!p.stockConcept&&p.consultation&&publicFacts.length&&!action.blocks.some(b=>b.segments.some(seg=>'factRef'in seg))){
       // A useful non-numeric answer can use a separate labelled evidence
       // block. Only the server chooses/revalidates the material references.
@@ -193,9 +193,13 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
     const evidenceText=action.blocks.flatMap(b=>b.segments.map(s=>'text' in s?s.text:'')).join(' ');
     const targetContribution=publicFacts.find(f=>f.outputKey==='target_contribution');
     if(targetContribution&&!/ипотек|кредит/iu.test(p.question)&&/ипотечн|кредитн[а-я]* (?:ставк|програм|продукт)|сумм[аеуы] кредита/iu.test(evidenceText)&&!/(?:накопления за|пополнение цели|сбережения за|для накопления|сумма накоплений)/iu.test(evidenceText)){
-     issues.push({step:i,path:'answer',code:'AGENT_TOPIC_CHANGED'});return finish('AGENT_INVALID_ACTION');
+     // The target contribution has ALREADY been computed. A claim that it
+     // cannot be computed because an unrelated credit quote is missing is a
+     // contradiction, not a stylistic judgment or reason for a model retry.
+     if(/(?:невозможн|нельзя (?:посчитать|рассчитать|сравнить)|недоступ|не указан|не хватает)/iu.test(evidenceText)){issues.push({step:i,path:'answer',code:'AGENT_CONFIRMED_RESULT_DENIED'});return finish('AGENT_INVALID_ACTION');}
+     review.add('REVIEW_TOPIC_CONTINUITY');
     }
-    const advice=renderAdvice(action,p.basis,p.facts,p.sources,!cm,cm?.usedBoundaries);if(trimmed){advice.status='partial';advice.blocks.push({kind:'limitation',text:'Часть дополнительных условий не подтверждена.'});}
+    const advice=renderAdvice(action,p.basis,p.facts,p.sources,!cm,cm?.usedBoundaries);if(trimmed){advice.status='partial';if(!cm)advice.blocks.push({kind:'limitation',text:'Часть дополнительных условий не подтверждена.'});}
     if(!cm&&p.consultation&&!('pending' in decoded&&decoded.pending)&&missing.length===0){
      const intake=(s:string)=>isIntakeForm(s)||personalIntake(s);
      const filtered=advice.blocks.filter(b=>!intake(b.text));
@@ -225,13 +229,13 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
     if(p.stockConcept&&!cm?.usedBoundaries.includes('period_not_position')){
      serverConclusion=true;advice.blocks=advice.blocks.filter(b=>b.kind!=='conclusion');advice.blocks.unshift({kind:'conclusion',text:'Нет. Поступления за период — не деньги, доступные сейчас. Для текущего остатка нужны остаток на начало периода и все движения или сверенный баланс на дату.'});
     }
-    if(p.task==='debt-compare'&&!advice.blocks.some(b=>/процент/iu.test(b.text))||p.task==='debt-reserve'&&!advice.blocks.some(b=>/досрочн|погашен/iu.test(b.text))){issues.push({step:i,path:'advice',code:'AGENT_TOPIC_NOT_ADDRESSED'});return finish('AGENT_INVALID_ACTION');}
+    if(p.task==='debt-compare'&&!advice.blocks.some(b=>/процент/iu.test(b.text))||p.task==='debt-reserve'&&!advice.blocks.some(b=>/досрочн|погашен/iu.test(b.text))){if(!cm){issues.push({step:i,path:'advice',code:'AGENT_TOPIC_NOT_ADDRESSED'});return finish('AGENT_INVALID_ACTION');}review.add('REVIEW_REQUEST_COVERAGE');}
     if(partialBatch){advice.status='partial';advice.blocks.push({kind:'limitation',text:'Часть запрошенных действий не прошла проверку. Вывод относится только к полученным результатам.'});}
     const question=decoded.pending;
     if(question)advice.status=['amount_role','ledger_scope'].includes(question.field)?'clarify':'partial';
     const faster=prepared.some(c=>c.tool==='sources.reference')&&relevant().find(f=>f.label==='Взнос для сокращения срока на месяц'&&f.sourceKind==='calculation');
     if(faster&&!refs.has(faster.ref))advice.blocks.push({kind:'explanation',text:'Для сравнения: на месяц раньше при том же старте и без процентов понадобится '+faster.display+' в месяц. Рыночная ставка в этом сценарии не используется.'});
-    return {...(cm?{claimStats:{accepted:cm.authored,rejected:cm.issues.length,serverAppended:cm.appended,format:'parts'}}:{}),origin:trimmed?(serverConclusion?'server_conclusion':'model_partial'):serverConclusion?'server_conclusion':composed?'model_with_server_facts':'model',advice,...(question?{field:question.field}:{}),modelCalls:calls,toolCalls:steps,issues};
+    return {...(cm&&!serverConclusion?{publishedFactRefs:[...refs]}:{}),...(cm?{claimStats:{accepted:cm.authored,rejected:cm.issues.length,serverAppended:cm.appended,format:'parts',...(review.size?{review:[...review]}:{})}}:{}),origin:trimmed?(serverConclusion?'server_conclusion':'model_partial'):serverConclusion?'server_conclusion':composed?'model_with_server_facts':'model',advice,...(question?{field:question.field}:{}),modelCalls:calls,toolCalls:steps,issues};
    }
   }catch(e){const detail=e instanceof WireIssue?e.issue:{code:safeCode(e),path:'action'};issues.push({step:i,...detail});if(fatal(detail.code)&&detail.code!=='AGENT_PERSONAL_BASIS_MISSING'&&detail.code!=='AGENT_BINDING_BASIS_REQUIRED')throw e;if(detail.code==='AGENT_UNVERIFIED_NARRATIVE'&&typeof raw==='object'&&raw&&'kind'in raw&&raw.kind==='finish'&&'advice'in raw&&typeof raw.advice==='string'&&raw.advice.length<=2400){
     const base=finish('AGENT_INVALID_ACTION');
@@ -241,7 +245,7 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
    }
    if(detail.code==='AGENT_DISCOVERY_NOT_NEEDED'&&qualifiedGuidance(p.question,relevant(),'AGENT_REPEATED_TOOL',p.task))return finish('AGENT_REPEATED_TOOL');
     if(['AGENT_TOOL_NOT_OFFERED_ON_STEP','AGENT_APPLIED_OPERAND_CHANGED'].includes(detail.code)&&p.changes?.length&&requiredFacts.length)return finish('AGENT_INVALID_ACTION');
-   const recoveryReason=detail.code==='AGENT_UNVERIFIED_NARRATIVE'?'AGENT_INVALID_ACTION':detail.code;if(['AGENT_FIELD_NOT_MISSING','AGENT_UNVERIFIED_NARRATIVE'].includes(detail.code)&&qualifiedGuidance(p.question,relevant(),recoveryReason,p.task))return finish(recoveryReason);if(detail.code==='AGENT_FACT_IN_PARTITION'||repaired||i+1>=p.limits.maxModelCalls)return finish('AGENT_INVALID_ACTION');repaired=true;repair={...detail,fix:repairHint(detail.code)};continue;}
+   const recoveryReason=detail.code==='AGENT_UNVERIFIED_NARRATIVE'?'AGENT_INVALID_ACTION':detail.code;if(['AGENT_FIELD_NOT_MISSING','AGENT_UNVERIFIED_NARRATIVE'].includes(detail.code)&&qualifiedGuidance(p.question,relevant(),recoveryReason,p.task))return finish(recoveryReason);if(typeof raw==='object'&&raw&&'kind'in raw&&raw.kind==='finish'&&['AGENT_NO_SUPPORTED_CLAIMS','AGENT_CONCLUSION_MISSING','AGENT_UNVERIFIED_NARRATIVE'].includes(detail.code))return finish('AGENT_INVALID_ACTION');if(detail.code==='AGENT_FACT_IN_PARTITION'||repaired||i+1>=p.limits.maxModelCalls)return finish('AGENT_INVALID_ACTION');repaired=true;repair={...detail,fix:repairHint(detail.code)};continue;}
   if(action.kind==='clarify'&&(prepared.length||finishOnly)&&p.facts.list(p.basis).some(f=>f.sourceKind==='ledger'))return finish('AGENT_FIELD_NOT_MISSING');
   if(action.kind==='clarify')return {origin:'clarification',advice:{version:agentVersion,status:'clarify',blocks:[{kind:'conclusion',text:action.question}],sources:[],nextSteps:[],unresolved:[]},field:action.field,options:action.options,modelCalls:calls,toolCalls:steps,issues};
   if(!canUseTools)return finish('AGENT_MODEL_LIMIT');

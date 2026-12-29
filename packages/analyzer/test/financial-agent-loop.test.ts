@@ -35,9 +35,9 @@ test('failed upstream blocks only its child and an unrelated tool still contribu
  const {p,facts}=setup([],async name=>{if(name==='first')throw new Error('SOURCE_OFFLINE');});
  const r=await runAgentLoop(p);assert.equal(r.advice.status,'complete');assert.equal(facts.get(basis,'f1').label,'second');assert.throws(()=>facts.get(basis,'f2'));assert.equal(r.toolCalls,2);
 });
-test('one repair for an objectively invalid answer; known input is not delegated to another verifier',async()=>{
+test('unsupported financial finish is not published or blindly bought again',async()=>{
  const {p}=setup([],async()=>{});let n=0;p.ask=async()=>{n++;return {version:agentVersion,kind:'finish',blocks:[{kind:'conclusion',segments:[{text:'Фейковая ставка 99%'}]}],sourceRefs:[],nextSteps:[],unresolved:[]};};
- const r=await runAgentLoop(p);assert.equal(n,2);assert.equal(r.advice.status,'unavailable');
+ const r=await runAgentLoop(p);assert.equal(n,1);assert.equal(r.advice.status,'unavailable');assert.doesNotMatch(JSON.stringify(r.advice),/99%/);
 });
 test('a clarification restores its own current scope and period without reinterpreting a bare value as income',async()=>{
  const {prepareAgentContext}=await import('../src/agent/context.ts'),{emptyState}=await import('../src/next/tasks.ts');

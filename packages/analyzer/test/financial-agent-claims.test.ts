@@ -85,9 +85,9 @@ test('schema omits impossible financial frames and dated balance claims, permits
  assert.equal(v.claimMeta.authored,1);assert.equal(v.claimMeta.issues.length,1);assert.ok(v.action.blocks.some(x=>x.kind==='recommendation'));
  const stale={...group,meaning:'stock' as const,coverage:'exact' as const,period:{from:'2026-03-30',through:'2026-03-30'}};assert.ok(!permittedFrames(stale,()=>false,c.getFact,'2026-03-31').includes('available'));
 });
-test('published consultation schema requires a conclusion or fact AND advice; missing source or borrowed outcome is not promoted',()=>{
+test('published consultation requires a substantive answer, not a style label; unknown missing field still fails',()=>{
  const {c,scope}=fixture();const s=actionSchema([],[],true,false,1,[],[],true);
- assert.throws(()=>assertClosedSchema({kind:'finish',parts:[{type:'answer',text:'Это общий принцип.'}]},s));
+ assertClosedSchema({kind:'finish',parts:[{type:'answer',text:'Это общий принцип.'}]},s);
  assert.throws(()=>assertClosedSchema({kind:'finish',parts:[{type:'recommendation',text:'Сверьте условия.'}]},s));
  const r=decodeClaims({kind:'finish',parts:[{type:'answer',text:'Условия зависят от договора.'},{type:'recommendation',text:'Сверьте условия.'}],ask:{field:'income',question:'Сколько доход?'}},scope,c);
  assert.equal(r.claimMeta.issues[0]?.code,'AGENT_INVALID_PENDING');assert.equal(r.action.nextSteps.length,0);
@@ -137,4 +137,49 @@ test('follow-up roles use the same verified calendar boundary as body text; a ca
  for(const s of ['Сравнить апрель 2026?', 'Эта мера сэкономит 2026 ₽.', 'За март 2026 рублей получите доход.', 'Сравнить март 2026 и прибыль 5%?', 'Обещаю пять процентов.', 'См. https://example.org','Используй {f1}.'])assert.deepEqual(step(s).action.nextSteps,[],s);
  const ask=(q:string)=>decodeClaims({kind:'finish',parts,ask:{field:'horizon',question:q}},{...scope,missingField:(k:string)=>k==='horizon'},c);
  assert.ok(ask('Продлить период после 2026-03-31?').pending);assert.ok(!ask('Продлить после 2026-04-30?').pending);
+});
+
+test('a procedural measure cannot become a monetary assertion or calculator operand; empty or reversed ranges fail',()=>{
+ const {scope,c,f,book}=fixture();const intro={type:'answer',text:'Проверьте спрос перед расходами.'};
+ for(const [measure,caption] of [['sample_count','Число примеров'],['days_of_observation','дней'],['months_of_observation','месяцев']]){
+  const item={type:'procedure',text:'Сопоставьте недели по загрузке.',from:2,through:5,measure};
+  const go=(p:any)=>decodeClaims({kind:'finish',parts:[intro,p]},scope,c);
+  const a=go(item);assert.deepEqual(a.claimMeta.issues,[]);const out=renderAdvice(a.action,basis,f,book);
+  assert.match(out.blocks.at(-1)!.text,/2–5/);assert.ok(out.blocks.at(-1)!.text.includes(caption!));
+  for(const patch of [{through:1},{from:0},{from:'2'},{through:367},{measure:'incomeRubles'},{text:'Вы получите 15% дохода.'}]){
+   const b=go({...item,...patch});assert.equal(b.claimMeta.issues.length,1);assert.equal(b.action.blocks.length,1);
+  }
+ }
+});
+test('action ranges do not validate neighbouring money, rates, claims of actual holdings, or out-of-order layout',()=>{
+ const {scope,c}=fixture(),parts=[{type:'answer',text:'Проверьте состав операций.'}];
+ const go=(text:string)=>decodeClaims({kind:'finish',parts:[...parts,{type:'recommendation',text}]},scope,c);
+ for(const text of ['Выберите 2–3 реалистичных для дизайнера канала: агентства, студии, частные заказы.','Соберите выписки за 2–4 недели.','Нужны: 1) доход семьи; 2) обязательные траты; 3) доступный резерв.']){
+  assert.deepEqual(go(text).claimMeta.issues,[],text);
+ }
+ for(const text of ['Выберите 2–3 подходящих варианта под 15% годовых.','Вклад длится 2–3 месяца.','У вас уже 3 источника дохода.','Для ставки: 1) рубль; 2) процента.','Нужно: 1) бюджет; 4) доход.']){
+  assert.ok(go(text).claimMeta.issues.length>0,text);
+ }
+});
+test('amount question is rendered from a current unassigned user fact; same scalar with another role or unit never becomes an input',()=>{
+ const {f,c,book}=fixture();const un=f.add(basis,{label:'Сумма с неизвестной ролью',sourceKind:'user',meaning:'input',coverage:'exact',unit:'money',value:'71234500',dependencies:[],sourceRefs:[],bindFields:[]});
+ const scope={...writerPolicy(f.list(basis)),maxCalls:1,admitted:()=>false,checkArgs:()=>{},fact:(r:string)=>f.get(basis,r),source:()=>{},missingField:(field:string)=>field==='amount_role'};
+ const run=(ask:any)=>decodeClaims({kind:'finish',parts:[{type:'answer',text:'Результат зависит от назначения суммы.'}],ask},scope,c);
+ for(const ask of [{field:'amount_role',subjectRef:un},{field:'amount_role',question:'712 345 ₽ уже есть или их нужно собрать?'}]){
+  const r=run(ask);assert.deepEqual(r.claimMeta.issues,[]);assert.match(r.pending!.question.replace(/\s/gu,''),/712345,00₽/);
+ }
+ for(const ask of [{field:'amount_role',subjectRef:'f1'},{field:'income',subjectRef:un},{field:'amount_role',question:'712 344 ₽ уже есть?'},{field:'amount_role',question:'712 345 ₽ принесут 7%?'}]){
+  assert.ok(run(ask).claimMeta.issues.some(v=>v.code==='AGENT_INVALID_PENDING'));
+ }
+});
+
+test('a different clarification can cite an intact verified role without assigning it to the missing field',()=>{
+ const {f,c,scope}=fixture();const ref=f.add(basis,{label:'Доход в месяц',sourceKind:'user',meaning:'flow',unit:'money',coverage:'exact',value:'71234500',dependencies:[],sourceRefs:[],bindFields:['monthlyIncomeRubles']});
+ const scope2={...scope,...writerPolicy(f.list(basis)),missingField:(v:string)=>v==='horizon'};
+ const raw={kind:'finish',parts:[{type:'answer',text:'От срока зависит план пополнений.'}],ask:{field:'horizon',subjectRef:ref,question:'К какому сроку нужны деньги?'}};
+ const schema=actionSchema([],['horizon'],true,false,1,[ref],[],true,undefined,undefined,[],[],[],[],[ref]);assertClosedSchema(raw,schema);
+ const result=decodeClaims(raw,scope2,c);assert.deepEqual(result.claimMeta.issues,[]);assert.match(result.pending!.question,/Доход в месяц/);assert.match(result.pending!.question.replace(/\s/gu,''),/712345,00₽/);
+ for(const q of ['Через 700 месяцев?', 'Вклад под 50%?', 'Какой срок? 600000 ₽ уже есть?']){
+  const denied=decodeClaims({...raw,ask:{...raw.ask,question:q}},scope2,c);assert.ok(denied.claimMeta.issues.some(v=>v.code==='AGENT_INVALID_PENDING'));
+ }
 });

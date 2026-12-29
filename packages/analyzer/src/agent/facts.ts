@@ -106,7 +106,7 @@ export function writerFact(f:AgentFact){
  const major=(s:string)=>{const n=BigInt(s),a=n<0n?-n:n;return (n<0n?'-':'')+(a/100n)+'.'+(a%100n).toString().padStart(2,'0');};
  const part=(x:AmountPart):object=>({label:x.label,display:display('money',x.value),...(x.parts?{includes:x.parts.map(part)}:{})});
  const {parts,value,comparisonKey:_internal,observationKey:_observation,queryKey:_query,...meta}=f;
- return {...meta,meaning:meaning(f),...(meaning(f)==='reserve_target'||meaning(f)==='forecast'||f.coverage==='conditional'?{claimBasis:f.scenarioMonths?'observed_peak_outflow_repeated':'conditional'}:{}),method:f.method??(f.sourceKind==='user'||f.sourceKind==='assumption'?'input':f.sourceKind==='calculation'?'modelled':'observation'),value:f.unit==='money'||f.unit==='percent'?major(value):value,scale:f.unit==='money'?'RUB':f.unit==='percent'?'percent':f.unit,...(parts?{parts:parts.map(part)}:{})};
+ return {...meta,meaning:meaning(f),...(meaning(f)==='reserve_target'||meaning(f)==='forecast'||f.coverage==='conditional'?{claimBasis:f.sourceKind==='public'?'published_reference_not_offer':f.scenarioMonths?'observed_peak_outflow_repeated':'conditional'}:{}),method:f.method??(f.sourceKind==='user'||f.sourceKind==='assumption'?'input':f.sourceKind==='calculation'?'modelled':'observation'),value:f.unit==='money'||f.unit==='percent'?major(value):value,scale:f.unit==='money'?'RUB':f.unit==='percent'?'percent':f.unit,...(parts?{parts:parts.map(part)}:{})};
 }
 // A period flow cannot prove a balance. Only an actual assigned reserve,
 // not all liquid assets, can establish coverage of its corresponding target.

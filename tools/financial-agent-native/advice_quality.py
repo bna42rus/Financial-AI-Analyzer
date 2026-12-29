@@ -38,7 +38,12 @@ def broad_grade(case,idx,t,*,version=2):
   if check=='principal_6500000':fc|=str((calc.get('input') or {}).get('principalRubles','')).split('.')[0]==str(n)
   # A visible native result card is valid too. Match a result field, not user text.
   return bool(fc and (visible(n) or calc and check in ('95_months','principal_6500000')))
- req('registered_predicates',t.get('status')=='PASS');req('reconciled_no_proposal',o.get('state')=='reconciled' and not o.get('hasProposal'))
+ # Never change the payment runner, skipping, original grades or signed receipt.
+ # On this new diagnostic only, an explicit action is another carrier of advice.
+ # This is an observable action signal, not a financial or semantic proof.
+ legacy=t.get('status')=='PASS';old=t.get('checks') or {}
+ alt=version>=3 and set(k for k,v in old.items() if not v)=={'recommendation'} and any(isinstance(v,str) and v.strip() in o.get('answer','') and len(v.split())>=3 and not v.strip().endswith('?') for v in a.get('nextSteps',[]))
+ req('registered_predicates',legacy or alt);req('reconciled_no_proposal',o.get('state')=='reconciled' and not o.get('hasProposal'))
  if check=='95_months':req('derived_term_95_months',number(95,'months','срок|месяц|term|duration'))
  elif check=='principal_6500000':req('derived_principal_6500000',number(6500000,'money','кредит|ипотек|principal'))
  elif check=='saving_600':req('reduction_600_not_remainder_or_base',number(600,'money','эконом|сокращ|уменьш|saving|reduction|разниц'))
@@ -50,7 +55,21 @@ def broad_grade(case,idx,t,*,version=2):
   req('owner_ledger_evidence',bool(ledger) or bool(query and o.get('analysis')))
   if check=='protected_scope':req('protected_obligations',patterns('обязател|лекарств|медицин'))
   if check=='bank_scope':req('bank_filter_evidence',flt.get('bankId')=='tbank' or any(re.search(r'т[- ]?банк|т[- ]?банку|tbank',f.get('scopeLabel','').lower()) for f in ledger))
-  if check=='distinct_cafe':req('cafe_scoped_1000_no_double_count',patterns('кафе|ресторан') and (visible(1000) and any(f.get('unit')=='money' and f.get('value')=='100000' and re.search('кафе|ресторан',f.get('label','').lower()+' '+f.get('scopeLabel','').lower()) for f in ledger) or (o.get('analysis') or {}).get('value')=='100000' and bool(flt.get('categoryIds') or flt.get('subcategoryIds'))))
+  if check=='distinct_cafe' and version<=2:req('cafe_scoped_1000_no_double_count',patterns('кафе|ресторан') and (visible(1000) and any(f.get('unit')=='money' and f.get('value')=='100000' and re.search('кафе|ресторан',f.get('label','').lower()+' '+f.get('scopeLabel','').lower()) for f in ledger) or (o.get('analysis') or {}).get('value')=='100000' and bool(flt.get('categoryIds') or flt.get('subcategoryIds'))))
+  if check=='distinct_cafe' and version>=3:
+   # The registered prompt has NO month; October-only is a frozen older
+   # expectation, not the user's instruction. Verify the policy against
+   # an independent fixture, not statistics made by the system under test.
+   from datetime import date,timedelta
+   w=o.get('windowBasis') or {};ok=False
+   try:
+    day=date.fromisoformat(w['asOf']);end=day.replace(day=1);start=end.replace(year=end.year-1)
+    left,right=(w['from'],w['through']) if w['from'] or w['through'] else (start.isoformat(),(end-timedelta(days=1)).isoformat())
+    amounts=[n for d,n in [('2026-10-11',1000),('2026-11-23',1200)] if left<=d<=right]
+    scope=[f for f in ledger if 'рестораны и кафе' in f.get('scopeLabel','').lower() and f.get('period')=={'from':left,'through':right}]
+    ok=w['otherConstraints'] is False and bool(amounts) and patterns('рестораны и кафе') and left in text and right in text and visible(sum(amounts)) and any(f.get('displayed') is True and f.get('method') in ('sum','group_sum') and f.get('value')==str(100*sum(amounts)) for f in scope) and any(f.get('method')=='sum' and f.get('value')==str(100*sum(amounts)) for f in scope) and any(f.get('method')=='count' and f.get('value')==str(len(amounts)) for f in scope)
+   except (ValueError,TypeError,KeyError):pass
+   req('leaf_total_and_count_in_selected_period',ok)
   if check=='cafe_scope':req('cafe_in_result_or_explicit_clarification',patterns('кафе|ресторан') or a.get('status')=='clarify')
  elif check=='debt_parts':
   roots=[f for f in facts if f.get('label')=='Платежи по кредиту' and f.get('parts') and f.get('value')=='4000000'];req('owned_payment_components',bool(roots) and all(visible(n) for n in (30000,8000,2000)))

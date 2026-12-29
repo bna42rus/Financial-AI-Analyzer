@@ -16,9 +16,24 @@ class Broad(unittest.TestCase):
   suites=json.loads((HERE/'suites.json').read_text());ds=gate['DS'];names,count,_=gate['spec']('advice-v1')
   self.assertEqual(count,28)
   expected=[[d,c['id'],i+1,gate['digest'](t['text'].encode())] for d in ds for c in suites['broad'][d] for i,t in enumerate(c['turns'])]
-  log='\n'.join(['TAP version 13',*['ok '+str(i+1)+' - '+k for i,k in enumerate(names)],*['# AGENT_TARGETED_ROW '+json.dumps(v) for v in expected],'1..10','# tests 10','# pass 10','# fail 0','# cancelled 0','# skipped 0','# todo 0'])
+  log='\n'.join(['TAP version 13',*['ok '+str(i+1)+' - '+k for i,k in enumerate(names)],*['# AGENT_TARGETED_ROW '+json.dumps(v) for v in expected],'1..14','# tests 14','# pass 14','# fail 0','# cancelled 0','# skipped 0','# todo 0'])
   fixture=json.loads((HERE.parents[1]/'apps/api/test/fixtures/agent/advice01-synthetic-actions.json').read_bytes())
   log+='\n'+'\n'.join('# ADVICE_ORIGINAL_REPLAY '+json.dumps([r['case'],r['turn'],len(r['actions']),0]) for r in fixture)
+  latest=json.loads((HERE.parents[1]/'apps/api/test/fixtures/agent/advice02-synthetic-actions.json').read_bytes())
+  log+='\n'+'\n'.join('# ADVICE_CONTRACT_REPLAY '+json.dumps([r['case'],r['turn'],len(r['actions']),len(r['actions'])]) for r in latest)
   self.assertEqual(gate['verify'](log.encode(),suites['broad'],'advice-v1'),expected)
-  for raw,selected in [(log.replace(expected[1][3],expected[0][3]),'broad'),(log,'datasets'),(log.replace('# pass 10','# pass 9'),'broad')]:
+  for raw,selected in [(log.replace(expected[1][3],expected[0][3]),'broad'),(log,'datasets'),(log.replace('# pass 14','# pass 13'),'broad')]:
    with self.assertRaises(ValueError):gate['verify'](raw.encode(),suites[selected],'advice-v1')
+
+ def test_period_oracle_requires_the_actual_published_total_not_a_coincident_minimum(self):
+  scope='Еда вне дома / Рестораны и кафе';period=dict(from_='2025-12-01',through='2026-11-30');period['from']=period.pop('from_')
+  facts=[dict(scopeLabel=scope,method=k,period=period,value=v,unit='count' if k=='count' else 'money',sourceKind='ledger',displayed=displayed) for k,v,displayed in [('sum','220000',True),('minimum','100000',True),('count','2',True)]]
+  o=dict(state='reconciled',facts=facts,windowBasis={'asOf':'2026-12-30','from':None,'through':None,'otherConstraints':False},answer=scope+': 2 200 ₽; выборка 2025-12-01 — 2026-11-30.');t=dict(status='PASS',observed=o)
+  go=lambda:score['broad_grade']('overlap-scope',1,t,version=3)
+  self.assertEqual(go(),[]);facts[0]['displayed']=False;self.assertIn('leaf_total_and_count_in_selected_period',go())
+  facts[0]['displayed']=True;o['windowBasis']['from']='2026-10-01';o['windowBasis']['through']='2026-10-31';self.assertIn('leaf_total_and_count_in_selected_period',go())
+ def test_alternative_advice_carrier_cannot_hide_other_financial_or_coverage_failures(self):
+  action='Сверьте баланс на дату по выписке.';o={'state':'reconciled','answer':'Перевод не зарплата; остаток на дату не известен. '+action,'advice':{'nextSteps':[action]}};t={'status':'FAIL','checks':{'recommendation':False,'history_or_disclosed_gap':True},'observed':o}
+  self.assertEqual(score['broad_grade']('year-vs-quarter',2,t,version=3),[])
+  self.assertIn('registered_predicates',score['broad_grade']('year-vs-quarter',2,t,version=2))
+  t['checks']['history_or_disclosed_gap']=False;self.assertIn('registered_predicates',score['broad_grade']('year-vs-quarter',2,t,version=3))

@@ -47,17 +47,18 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  let lockedQuery:Query|undefined;
  for(const i of [local,scoped])if(i?.action==='read')try{const p=compileTask(state,e,i).preparation;if(p.status==='ready'&&p.task.kind==='read'){lockedQuery=p.task.node.query;break;}}catch{/* An unresolved scope is never silently used as a confirmed read. */}
  const input=prepareAgentContext(e,state.agentLast,lockedQuery);const deps=new Set<string>();
+ const evidence=evidencePlan(e.question,input.previous?.question);
+ if(evidence.refusePersonal){input.known=[];input.unassigned=[];input.conflicts=[];input.previous=null;input.contextCandidate=null;}
  const sourceByRole=new Map(input.known.map(k=>[k.field,k]));
  const goalFields=new Set(['targetRubles','initialRubles','monthlyIncomeRubles','monthlyExpensesRubles','priceRubles']);
  const namedSelf=/(?:\bмой\b|(?:^|[^\p{L}])мо[ияеюё][йих]? (?:расход|доход|категори|сч[её]т|бюджет|истори)|по моим|на мо[её]м|у меня|в мо(?:ем|ём|ей)|по моим данным)/iu.test(e.question);
  const definition=/^(?:расскажи[, ]+)?(?:что (?:такое|так[ио]е|знач(?:ит|ат)|означа(?:ет|ют))|чем отлич|объясни(?:те)? (?:что|смысл|разниц)|как (?:вообще )?работа)/iu.test(e.question.trim());
- const stockFlowConcept=/(поступлен|оборот|доход)/iu.test(e.question)&&/(остат[ок]|баланс|лежат|сейчас на сч)/iu.test(e.question)&&/(можно ли считать|одно и то же|чем отлич|разниц|равн)/iu.test(e.question)&&!/(сколько|посчитай|покажи мои операции|рассчитай)/iu.test(e.question);
+  const stockFlowConcept=/(поступлен|оборот|доход)/iu.test(e.question)&&/(остат[ок]|баланс|лежат|сейчас на сч)/iu.test(e.question)&&/(можно ли считать|одно и то же|чем отлич|разниц|равн)/iu.test(e.question)&&!/(сколько|посчитай|покажи мои операции|рассчитай)/iu.test(e.question);
  const withoutPriorScope=input.inheritedBlocked;
- const evidence=evidencePlan(e.question,input.previous?.question);
- const task=taskFor(e.question,input.previous?.question)??(evidence.debt?'credit-components':evidence.incomeStress?'income-stress':evidence.household||evidence.reserve?'reserve-flow':evidence.expenses?'expense-categories':undefined);
+ const task=evidence.positionCheck?undefined:evidence.capacity?'liability-capacity':taskFor(e.question,input.previous?.question)??(evidence.debt?'credit-components':evidence.incomeStress?'income-stress':evidence.household||evidence.reserve?'reserve-flow':evidence.expenses?'expense-categories':undefined);
  const scopedHistory=!!input.previous&&!!state.agentLast?.facts?.some(f=>f.sourceKind==='ledger');
  const personalEvidence=namedSelf||evidence.personal||/(?:посмотр|проверь|покаж)[а-яё]* (?:мо[июихей]+ )?(?:запис|истори|операци)|по (?:моим )?(?:операциям|выписк)/iu.test(e.question);
- const needsPrivate=!withoutPriorScope&&!evidence.unavailable&&!evidence.generic&&!stockFlowConcept&&(!definition||personalEvidence)&&(scopedHistory||personalEvidence||!!lockedQuery||ledgerContextSignal(e.question)&&input.periodKnown);
+ const needsPrivate=!evidence.positionCheck&&!withoutPriorScope&&!evidence.unavailable&&!evidence.generic&&!stockFlowConcept&&(!definition||personalEvidence)&&(scopedHistory||personalEvidence||!!lockedQuery||ledgerContextSignal(e.question)&&input.periodKnown||evidence.personalGoal&&!input.known.length&&!input.unassigned.length);
  if(!needsPrivate)input.issuedQueries.length=0;
  const catalogMatches=needsPrivate&&!mayPrepare(e.question,task)?mentionedLedgerScopeOptions(e,await ctx.within(db=>extraEntityNames(db,basis.ownerId,e.question))):[];
  // Registered financial metric names (e.g. principal, commission) are not
@@ -94,13 +95,13 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  const distinctWindows=new Set(input.issuedQueries.map(x=>[x.query.filter.from,x.query.filter.through].join('/')));
  const prepare=needsPrivate&&household&&!lockedQuery&&distinctWindows.size===1&&(legacyPrepare||evidence.personal);
  const creditLabels={loan_payments:'Платежи по кредиту',loan_principal:'Основной долг в платежах',loan_costs:'Проценты, комиссии и страховые расходы',fees:'Комиссии в кредитных платежах'};
- if(prepare&&task==='credit-components'){
+ if(prepare&&(task==='credit-components'||evidence.capacity)){
   const base=input.issuedQueries.find(s=>s.query.metric==='expenses'&&s.query.grouping==='none');
-  if(base)for(const metric of ['loan_payments','loan_principal','loan_costs','fees'] as const)input.issuedQueries.push({label:creditLabels[metric],query:{...base.query,metric,grouping:'none',filter:{...base.query.filter,kind:'loan_payment'}},exploratory:false});
+  if(base)for(const metric of (evidence.capacity?['loan_payments'] as const:['loan_payments','loan_principal','loan_costs','fees'] as const))input.issuedQueries.push({label:creditLabels[metric],query:{...base.query,metric,grouping:'none',filter:{...base.query.filter,kind:'loan_payment'}},exploratory:false});
  }
  if(selected&&named.length===1){const opt=named[0]!;if(Object.entries(opt.filter).every(([k,v])=>canonicalFinancial((selected!.query.filter as Record<string,unknown>)[k]??null)===canonicalFinancial(v))&&!selected.label.includes(opt.label))selected.label=selected.label+' · '+opt.label;}
  const explicitProposal=explicitAdvisoryProposal(e,state);
- const tools=assembleAgentTools({basis,state,...(explicitProposal?{explicitProposal}:{}),environment:e,issuedQueries:input.issuedQueries,within:ctx.within,calendar:ctx.calendar,questionDate:e.date,allowHousehold:household,allowObligations:household?true:undefined,allowHistory:!!input.previous||/(?:предыдущ|прошл(?:ый|ого) расч[её]т)/iu.test(e.question),
+ const tools=assembleAgentTools({basis,state,...(explicitProposal?{explicitProposal}:{}),environment:e,issuedQueries:input.issuedQueries,within:ctx.within,calendar:ctx.calendar,questionDate:e.date,allowHousehold:household,allowObligations:household?true:undefined,allowHistory:!evidence.unavailable&&!evidence.generic&&(!!input.previous||/(?:предыдущ|прошл(?:ый|ого) расч[её]т)/iu.test(e.question)),
   allowBudget:household?()=>true:undefined,reference:true,...(web&&policy.maxExternalRequests?{web:{config:web,deadline,maxTransfers:policy.maxExternalRequests}}:{}),scenarios:(household||consultationIntent(e.question)||!!task)?true:undefined,guard:async()=>ctx.within(async()=>basis),
   keepLineage:async(l,db)=>{await persistAgentLineage(db,basis,l);for(const id of l.transactionIds)deps.add(id);},
   ground:(args,c)=>{
@@ -139,7 +140,7 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  // invalidates derived scenarios; never borrow a former handle by number.
  const shifted=!!input.previous&&relativeGoal(e.question,state.agentLast,basis,e.date,scopeHash,input.known,known,tools.facts);
  const prior=state.agentLast,changed=prior?.known.some(k=>sourceByRole.get(k.field)?.value!==k.value);
- if(!shifted&&input.previous&&prior&&prior.dataRevision===e.dataRevision&&prior.date===e.date&&prior.scopeHash===scopeHash&&!changed&&!/(?:если|вместо|измени|поменяй|исправь)/iu.test(e.question)){
+ if(!evidence.unavailable&&!evidence.generic&&!evidence.positionCheck&&!shifted&&input.previous&&prior&&prior.dataRevision===e.dataRevision&&prior.date===e.date&&prior.scopeHash===scopeHash&&!changed&&!/(?:если|вместо|измени|поменяй|исправь)/iu.test(e.question)){
   const refMap=new Map<string,import('../../../packages/analyzer/src/agent/facts.ts').FactRef>(),sourceMap=new Map<string,string>();
   for(const s of prior.citations??[]){const id=tools.sources.add(basis,{...s,id:s.ref,facts:[]});sourceMap.set(s.ref,id);}
   for(const f of prior.facts??[]){
@@ -190,8 +191,8 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  const chosen=selected?tools.scopes.find(s=>s.label===selected.label):undefined;
  if(needsPrivate&&task==='expense-categories'&&(chosen||prepare&&input.periodKnown)&&!negative){const scope=chosen??tools.scopes.find(v=>v.label.startsWith('Расходы ·'));if(scope&&tools.registry.admitted('ledger.details','1')){const schema=tools.registry.describe('ledger.details').inputSchema as {properties:{scopeRef:{enum:string[]}}};if(schema.properties.scopeRef.enum.includes(scope.id))prepared.push({tool:'ledger.details',args:{scopeRef:scope.id}});}}
  if(prepare||inheritedFlow&&household){
-  if(task==='credit-components')for(const scope of tools.scopes.filter(v=>Object.values(creditLabels).includes(v.label)))prepared.push({tool:'ledger.query',args:{scopeRef:scope.id}});
-  if((inheritedFlow||evidence.household||evidence.incomeStress||task==='reserve-flow'&&closedWindow(e.question,e.date)?.months===3||task==='recurring-expense'&&!input.periodKnown)&&tools.registry.admitted('analytics.cashflow','1')){
+  if(task==='credit-components'||evidence.capacity)for(const scope of tools.scopes.filter(v=>Object.values(creditLabels).includes(v.label)))prepared.push({tool:'ledger.query',args:{scopeRef:scope.id}});
+  if((inheritedFlow||evidence.capacity||evidence.household||evidence.incomeStress||task==='reserve-flow'&&closedWindow(e.question,e.date)?.months===3||task==='recurring-expense'&&!input.periodKnown)&&tools.registry.admitted('analytics.cashflow','1')){
    prepared.push({tool:'analytics.cashflow',args:{window:'three_closed_months'}});
    if(evidence.compareCoverage)prepared.push({tool:'analytics.cashflow',args:{window:'twelve_closed_months'}});
   }
@@ -226,13 +227,13 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  if(evidence.goal&&unassigned.length===1&&/не (?:указ|напис|зна)|неясн|уже (?:есть|накоп)|ли они/u.test(e.question))required.push('amount_role');
  const catalog=tools.registry.catalog();
  const initial=catalog.filter(d=>d.id!=='calculator.run').map(v=>({tool:v.id,schema:tools.registry.describe(v.id).inputSchema}));
- const result=await runAgentLoop({contextCandidate:input.contextCandidate,deriveNative,scopedDerivations:true,stockConcept:stockFlowConcept,task,prepared,limits:policy,basis,facts:tools.facts,sources:tools.sources,registry:tools.registry,scopes:tools.scopes,previous:input.previous,changes:shifted?[shifted]:[],
+ const result=await runAgentLoop({contextCandidate:input.contextCandidate,deriveNative,scopedDerivations:true,stockConcept:stockFlowConcept,positionFocus:evidence.positionCheck,task,prepared,limits:policy,basis,facts:tools.facts,sources:tools.sources,registry:tools.registry,scopes:tools.scopes,previous:(evidence.unavailable||evidence.generic||evidence.positionCheck)&&input.previous?{...input.previous,answer:null}:input.previous,changes:shifted?[shifted]:[],
   known,webPolicy:tools.web?.fingerprint,restoreWeb:tools.web?.restore,consultation:consultationIntent(e.question)||!!shifted||!!task,question:e.question,date:e.date,timezone:ctx.calendar.timezone,initialSchemas:initial,missingFields:required,deadline,now:()=>performance.now(),
   guard:()=>ctx.within(async()=>{}),records:()=>journal.receipt.toolSteps??[],record:s=>journal.recordToolStep!(s),digest:s=>createHash('sha256').update(s).digest('hex'),
   ask:async(i,prompt,wire)=>{
    const step=wire as {boundaries:import('../../../packages/analyzer/src/agent/claim-wire.ts').Boundary[];relations:import('../../../packages/analyzer/src/agent/claim-wire.ts').ClaimRelation[];requiredFactRefs:string[];confirmed:{ref:string;frames:string[]}[];missing:string[];canUseTools:boolean;toolBudget:number;schemas:{tool:string;schema:unknown;kind?:string;lockedSlots?:Record<string,string>}[]};
    const optionRefs=tools.facts.list(basis).filter(f=>step.confirmed.some(v=>v.ref===f.ref)&&scenarioFact(f)).map(f=>f.ref);
-   const schema=actionSchema(step.schemas,step.missing,consultationIntent(e.question)||!!shifted||!!task,step.canUseTools,Math.min(16,step.toolBudget),step.confirmed.map(f=>f.ref),step.requiredFactRefs,true,new Map(step.confirmed.map(f=>[f.ref,f.frames])),new Map(step.schemas.flatMap(e=>e.tool==='calculator.run'&&e.kind?[[e.kind,availableOperands(tools.facts.list(basis).filter(f=>step.confirmed.some(c=>c.ref===f.ref)),e.kind)] as const]:[])),step.relations,step.boundaries,optionRefs);
+   const schema=actionSchema(step.schemas,step.missing,consultationIntent(e.question)||!!shifted||!!task,step.canUseTools,Math.min(16,step.toolBudget),step.confirmed.map(f=>f.ref),step.requiredFactRefs,true,new Map(step.confirmed.map(f=>[f.ref,f.frames])),new Map(step.schemas.flatMap(e=>e.tool==='calculator.run'&&e.kind?[[e.kind,availableOperands(tools.facts.list(basis).filter(f=>step.confirmed.some(c=>c.ref===f.ref)),e.kind)] as const]:[])),step.relations,step.boundaries,optionRefs,unassigned.filter(ref=>step.confirmed.some(f=>f.ref===ref)),known.filter(k=>step.confirmed.some(f=>f.ref===k.ref)&&['money','months','percent','days','count'].includes(tools.facts.get(basis,k.ref).unit)&&tools.facts.get(basis,k.ref).bindFields?.length).map(k=>k.ref));
    const call={phase:'agent_action' as const,protocol:agentVersion,prompt,input:wire,schema};
    if(Buffer.byteLength(assistantWireBody(call,model.bound,'cashneuro-intent-prototype/1'))>policy.maxContextBytes)throw new Error('AGENT_CONTEXT_LIMIT');
    try{return (await agentModelCall(model,journal,call,i,deadline)).value;}
@@ -256,6 +257,6 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  const base={advice:true as const,replayed:false,historical:false,asOfRevision:e.dataRevision,understandingCalls:journal.receipt.calls.length};
  const turn:AgentTurnResult=advice.status==='complete'?{...base,status:'completed',outcome:{kind:'agent_answer',requestId:e.requestId}}:
   {...base,status:advice.status==='clarify'?'ambiguous':advice.status,code:advice.status==='clarify'?'TASK_CLARIFICATION_REQUIRED':advice.status==='partial'?'AGENT_PARTIAL':'AGENT_UNAVAILABLE'};
- return {result:turn,agentTrace:{...(ctx.nativeAgentEvidence?{nativeFacts:tools.facts.list(basis).slice(0,128).map(f=>({label:f.label,value:f.value,...(f.scopeLabel?{scopeLabel:f.scopeLabel}:{}),...(f.period?{period:f.period}:{}),...(f.outputKey?{outputKey:f.outputKey}:{}),...(f.method?{method:f.method}:{}),...(f.reserveBasis?{reserveBasis:f.reserveBasis}:{}),...(f.meaning?{meaning:f.meaning}:{}),...(f.parts?{parts:f.parts}:{}),...(f.bindKind?{bindKind:f.bindKind}:{}),unit:f.unit,coverage:f.coverage,sourceKind:f.sourceKind,...(known.some(k=>k.ref===f.ref)?{field:known.find(k=>k.ref===f.ref)!.field}:{})}))}:{}),answerOrigin:result.origin,...(result.claimStats?{claimStats:result.claimStats}:{}),actionIssues:result.issues??[],protocol:agentVersion,contextVersion:'agent-context/1',promptSha256:createHash('sha256').update(agentSystemPrompt).digest('hex'),tools:tools.registry.catalog().map(t=>t.id),modelCalls:journal.receipt.calls.length,toolActions:result.toolCalls,elapsedMs:Math.round(performance.now()-started)},answer:{registryVersion,mode:advice.status==='clarify'?'clarification':advice.status==='unavailable'?'unavailable':'ai',text,advice,
+ return {result:turn,agentTrace:{...(ctx.nativeAgentEvidence?{windowBasis:{asOf:e.date,from:e.global.filter.from??null,through:e.global.filter.through??null,otherConstraints:Object.keys(e.global.filter).some(k=>!['from','through'].includes(k))},nativeFacts:tools.facts.list(basis).slice(0,128).map(f=>({label:f.label,value:f.value,...(result.publishedFactRefs?.includes(f.ref)?{displayed:true}:{}),...(f.scopeLabel?{scopeLabel:f.scopeLabel}:{}),...(f.period?{period:f.period}:{}),...(f.outputKey?{outputKey:f.outputKey}:{}),...(f.method?{method:f.method}:{}),...(f.reserveBasis?{reserveBasis:f.reserveBasis}:{}),...(f.meaning?{meaning:f.meaning}:{}),...(f.parts?{parts:f.parts}:{}),...(f.bindKind?{bindKind:f.bindKind}:{}),unit:f.unit,coverage:f.coverage,sourceKind:f.sourceKind,...(known.some(k=>k.ref===f.ref)?{field:known.find(k=>k.ref===f.ref)!.field}:{})}))}:{}),answerOrigin:result.origin,...(result.claimStats?{claimStats:result.claimStats}:{}),actionIssues:result.issues??[],protocol:agentVersion,contextVersion:'agent-context/1',promptSha256:createHash('sha256').update(agentSystemPrompt).digest('hex'),tools:tools.registry.catalog().map(t=>t.id),modelCalls:journal.receipt.calls.length,toolActions:result.toolCalls,elapsedMs:Math.round(performance.now()-started)},answer:{registryVersion,mode:advice.status==='clarify'?'clarification':advice.status==='unavailable'?'unavailable':'ai',text,advice,
   ...(result.options?.length?{entityChoices:result.options.map(label=>({label,reply:label}))}:{})},dependencyIds:[...deps]};
 }

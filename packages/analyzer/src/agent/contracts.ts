@@ -21,7 +21,7 @@ const callMeta={id:cid,tool:str(50),toolVersion:str(12),bindings:arr(obj({target
 const err=(code:string):never=>{throw new TypeError(code);};
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&(Object.getPrototypeOf(v)===Object.prototype||Object.getPrototypeOf(v)===null);
 export type AgentActionScope={
- preparedRefs?:readonly string[];
+ preparedRefs?:readonly string[]; roleQuestion?:(field:string,question:string,ref?:string)=>string|undefined;
  prepareText?:(s:string,field:string)=>string; maskDates?:(s:string)=>string; maxCalls:number;admitted:(tool:string,version:string)=>boolean;
  /** Schema and parameter/handle checks for the exact advertised tool. Do not execute here. */
  checkArgs:(call:ToolCall)=>void;checkDeferred?:(call:ToolCall)=>void; fact:(ref:string)=>void; source:(ref:string)=>void; missingField:(field:string)=>boolean;

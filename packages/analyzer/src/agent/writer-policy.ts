@@ -8,9 +8,12 @@ export function writerPolicy(facts:readonly AgentFact[]){
  const days=new Set(facts.flatMap(f=>[...(f.period?[f.period.from,f.period.through]:[]),...(f.unit==='date'?[f.display]:[])]));
  const periods=new Set(facts.filter(f=>f.period&&f.period.from.slice(0,7)===f.period.through.slice(0,7)).map(f=>f.period!.from.slice(0,7)));
  const months=['январ','феврал','март','апрел','ма','июн','июл','август','сентябр','октябр','ноябр','декабр'];
- // An action count with an imperative and nonfinancial count noun is a
- // proposed procedure, not an observed return, income, term, or guarantee.
- const maskActions=(s:string)=>s.replace(/((?:выберите|соберите|изучите|сопоставьте|сравните|проверьте)\s+)(\d{1,2})(?:\s*[-–—]\s*(\d{1,2}))?(\s+(?:(?:реальных|конкретных|разных|подходящих)\s+)?(?:формат(?:а|ов)?|объявлени[яй]|вариант(?:а|ов)?|предложени[яй]|заказ(?:а|ов)?|пример(?:а|ов)?))(?!\p{L})/giu,(all,p:string,a:string,b:string|undefined,n:string)=>Number(a)>0&&(!b||Number(b)>=Number(a))?p+'несколько'+n:all);
+ // The text is retained verbatim; this is only a validation projection. The
+ // action/quantity pair denotes a proposed observation procedure, not money,
+ // an investment horizon, asserted performance or existing account history.
+ const maskActions=(s:string)=>s
+  .replace(/((?:выберите|отберите|соберите|изучите|сопоставьте|сравните|проверьте|попробуйте|протестируйте)\s+)([1-9]\d?)(?:\s*[-–—]\s*([1-9]\d?))?(\s+(?:(?:[а-яё]+(?:ых|их)|для\s+[а-яё]+)\s+){0,4}(?:формат(?:а|ов)?|объявлени[яй]|вариант(?:а|ов)?|предложени[яй]|заказ(?:а|ов)?|пример(?:а|ов)?|канал(?:а|ов)?|способ(?:а|ов)?|источник(?:а|ов)?|сценари[яй]|гипотез(?:ы)?))(?!\p{L})/giu,(all,p:string,a:string,b:string|undefined,n:string)=>!b||Number(b)>=Number(a)?p+'несколько'+n:all)
+  .replace(/((?:зафиксируйте|фиксируйте|записывайте|соберите|проверьте|изучите|сравните|отслеживайте)\s+(?:(?:доходы|операции|расходы|расходов|данные|учёт|учет|записи|выписки|историю|истории|обязательные|свои|ваши|регулярные|и|о|по)\s+){1,9}(?:за|в течение)\s+)([1-9]\d?)(?:\s*[-–—]\s*([1-9]\d?))?(\s+(?:месяц(?:а|ев)?|недел(?:ь|и)|дн(?:я|ей)))(?!\p{L})/giu,(all,p:string,a:string,b:string|undefined,n:string)=>!b||Number(b)>=Number(a)?p+'несколько'+n:all);
  const maskRoleAmounts=(s:string)=>s.replace(/((?:цель|цели|целью|первоначальный взнос|стоимость квартиры)(?:\s+(?:в|на))?\s+)(\d+(?:[,.]\d{1,2})?\s*(?:млн\.?|миллион[а-я]*|тыс\.?|тысяч[а-я]*|рублей|₽))(?![\p{L}\p{N}]|\s*[%₽])/giu,(all,role:string,literal:string)=>{
   const field=/стоимость/iu.test(role)?'priceRubles':'targetRubles';try{return facts.some(f=>f.sourceKind==='user'&&f.bindFields?.includes(field)&&f.value===parseMoneyLiteral(literal))?role+'указанная сумма':all;}catch{return all;}
  });
@@ -53,7 +56,29 @@ export function writerPolicy(facts:readonly AgentFact[]){
   }
   return s;
  };
- return {prepareText,maskDates};
+ const roleQuestion=(field:string,question:string,ref?:string)=>{
+  if(field!=='amount_role'){
+   if(!ref||!question||!question.endsWith('?'))return;
+   const subject=facts.find(f=>f.ref===ref&&f.sourceKind==='user'&&['money','months','percent','days','count'].includes(f.unit)&&f.bindFields?.length);
+   if(!subject)return;
+   // The server (not a free-text placeholder) supplies the entire, labelled
+   // user fact. A separate missing operand never re-labels this number.
+   const attributed=subject.label+': '+subject.display+(subject.display.endsWith('.')?' ':'. ')+question;
+   return attributed.length<=200?attributed:undefined;
+  }
+  const inputs=facts.filter(f=>f.sourceKind==='user'&&f.unit==='money'&&f.meaning==='input'&&f.bindFields?.length===0);
+  if(inputs.length!==1)return;const f=inputs[0]!;
+  if(ref){if(ref!==f.ref||question)return;}else{
+   // Compatibility with a bare quote. Only one entire initial RUB literal
+   // of the missing role. Never preserve or authorize any user/model prose
+   // by matching numbers: the canonical question is rendered from f.
+   const m=/^\s*([\d][\d \u00a0\u202f]*(?:[.,]\d{1,2})?\s*(?:₽|рубл(?:ей|я|ь)))\s+[^?]{1,160}\?\s*$/iu.exec(question);
+   if(!m||/[\d%₽$€<>@{}]|https?:/iu.test(question.slice(m[0].indexOf(m[1]!)+m[1]!.length)))return;
+   try{if(parseMoneyLiteral(m[1]!)!==f.value)return;}catch{return;}
+  }
+  return 'Сумма '+f.display+' уже накоплена или её ещё предстоит собрать?';
+ };
+ return {prepareText,maskDates,roleQuestion};
 }
 // A period's surplus supplies no current reserve position. Identify an
 // affirmative/negative personal coverage claim or a false gap, not merely

@@ -4,7 +4,7 @@ import {foldSource} from '../next/source-literals.ts';
 import type {AgentMemo} from './answer.ts';
 import type {Known} from './context.ts';
 import type {AgentBasis,AgentFacts,FactRef} from './facts.ts';
-export type AdvisoryTask='expense-categories'|'recurring-expense'|'reserve-flow'|'credit-components'|'debt-reserve'|'income-stress'|'debt-compare';
+export type AdvisoryTask='liability-capacity'|'expense-categories'|'recurring-expense'|'reserve-flow'|'credit-components'|'debt-reserve'|'income-stress'|'debt-compare';
 const months:Record<string,number>={один:1,одного:1,два:2,двух:2,три:3,трех:3,четыре:4,четырех:4,пять:5,пяти:5,шесть:6,шести:6,семь:7,восемь:8,девять:9,десять:10,одиннадцать:11,двенадцать:12,двенадцати:12};
 export function closedWindow(q:string,day:string){
  const s=foldSource(q);const hits=[...s.matchAll(/(?:за|по данным за|за период|в течение)\s+(?:последни[ех]\s+)?(\d{1,2}|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять|одиннадцать|двенадцать)\s+(?:завершенн\p{L}*|закрыт\p{L}*|полн\p{L}*)\s+месяц\p{L}*/gu)];

@@ -6940,10 +6940,10 @@ test('N: targeted diagnostic is loopback-only, distinct from formal authority an
   const proof={version:targetGate,completedAt:new Date().toISOString(),formalAcceptance:false,paidProviderCalls:0,method:'isolated-loopback-pg18-synthetic',releaseSha:formal.releaseSha,sourceSha256:formal.sourceSha256,manifestSha256:nativeHash(raw),rows,tests:5,testLogSha256:'d'.repeat(64)};
   const bytes=Buffer.from(JSON.stringify(proof)),{offlineSha256:_,...rest}=formal,diag=parseTargetedPermit({...rest,version:targetedVersion,targetedSha256:nativeHash(bytes)});checkTargetedProof(bytes,raw,diag,Date.now());
   const broad=JSON.parse(raw.toString()).broad,broadRows=['empty_workspace','standard_ledger','goal_history','credit_ledger'].flatMap(d=>broad[d].flatMap((c:any)=>c.turns.map((t:any,i:number)=>[d,c.id,i+1,nativeHash(t.text)])));
-  const other=Buffer.from(JSON.stringify({...proof,version:'cashneuro-advice-targeted-proof/2',tests:10,rows:broadRows})),scope={...diag,campaignCapRub:'64.60',capRub:'64.60',targetedSha256:nativeHash(other)};
+  const other=Buffer.from(JSON.stringify({...proof,version:'cashneuro-advice-targeted-proof/3',tests:14,rows:broadRows})),scope={...diag,campaignCapRub:'54.14',capRub:'54.14',targetedSha256:nativeHash(other)};
   assert.throws(()=>checkTargetedProof(other,raw,scope,Date.now())); // smoke question vs advice proof
   const req={...scope.requests[0]!,questionSha256:broadRows[0]![3]};checkTargetedProof(other,raw,{...scope,requests:[req]},Date.now());
-  assert.throws(()=>checkTargetedProof(other,raw,{...scope,requests:[req],campaignCapRub:'64.61'},Date.now()));
+  assert.throws(()=>checkTargetedProof(other,raw,{...scope,requests:[req],campaignCapRub:'54.15'},Date.now()));
   assert.throws(()=>checkTargetedProof(other,raw,{...scope,dataset:'credit_ledger',requests:[req]},Date.now()));
   for(const patch of [{rows:rows.slice(1)},{formalAcceptance:true},{releaseSha:'9'.repeat(40)},{paidProviderCalls:1},{tests:2220},{completedAt:'2000-01-01T00:00:00.000Z'}]){
    const v=Buffer.from(JSON.stringify({...proof,...patch}));assert.throws(()=>checkTargetedProof(v,raw,{...diag,targetedSha256:nativeHash(v)},Date.now()));}
@@ -7269,6 +7269,11 @@ test('A10: read-only recovery proves old two-slot length incident without releas
   const previousAdvice={...previous,releaseSha:'664ec89440368aefd6c69d5a6bd90b7b86393687',campaignCapRub:'74.06',campaignId:randomUUID(),runId:randomUUID()};
   const nextAdvice={...scope,campaignCapRub:'64.60'},newCert={...record10,predecessor:previousAdvice.releaseSha,priorRun:previousAdvice.runId,spentAtoms:'9457697714',capRub:'64.60'};
   checkCompletedSuccessor(newCert,nextAdvice,previousAdvice,hash,prior);
+  const previous02={...previous,releaseSha:'172d14d4be84d32994ee8ea7e094db6a9ddfbf5d',campaignCapRub:'64.60',campaignId:randomUUID(),runId:randomUUID()};
+  const cap03={...scope,campaignCapRub:'54.14'},cert03={...record10,predecessor:previous02.releaseSha,priorRun:previous02.runId,spentAtoms:'10452655539',capRub:'54.14'};
+  checkCompletedSuccessor(cert03,cap03,previous02,hash,prior);
+  assert.throws(()=>checkCompletedSuccessor({...cert03,capRub:'54.15'},{...cap03,campaignCapRub:'54.15'},previous02,hash,prior));
+  assert.throws(()=>checkCompletedSuccessor({...cert03,spentAtoms:'9457697714'},cap03,previous02,hash,prior));
   assert.throws(()=>checkCompletedSuccessor({...newCert,capRub:'64.61'},{...nextAdvice,campaignCapRub:'64.61'},previousAdvice,hash,prior));
   assert.throws(()=>checkCompletedSuccessor({...newCert,spentAtoms:'0'},nextAdvice,previousAdvice,hash,prior));
   assert.throws(()=>checkCompletedSuccessor({...newCert,priorRun:randomUUID()},nextAdvice,previousAdvice,hash,prior));
@@ -7384,6 +7389,65 @@ for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledg
   assert.ok(wires.length>0&&wires.every(w=>w.ledgerScopes.every((r:any)=>/кафе/iu.test(r.label)&&/т.банк/iu.test(r.label))));
   const [unresolved]=await turn('А если посмотреть только Крокозябру?');
   assert.ok(wires.every(w=>!w.evidenceState.canReadScopedLedger));assert.match(unresolved.answer.text,/категори|банк/iu);
+ }
+ }finally{await app.close();}
+});
+
+// Replay only synthetic, previously observed PROVIDER actions (no receipts,
+// owner IDs, personal rows or keys). Separate fresh dynamic scopes from old
+// handle indices. Missing/invalid handles are never treated as authority.
+for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledger'] as const)test('B3: publication and scope contract with prior live actions: '+ds,async()=>{
+ const {readFileSync}=await import('node:fs'),{seedAnalyzerGoalHistory,seedAnalyzerCreditLedger}=await import('../src/analyzer-standard-ledger.ts');
+ const raw=readFileSync(new URL('./fixtures/agent/advice02-synthetic-actions.json',import.meta.url));
+ assert.equal(createHash('sha256').update(raw).digest('hex'),'3d652f24e37ef5ad5216f72fd4733724dd61e7683251bf929e5f029d4840bd60');const rows=JSON.parse(raw.toString()) as {case:string;turn:number;actions:any[]}[];
+ const suites=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8')).broad;
+ if(ds==='standard_ledger')await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ if(ds==='credit_ledger')await within(db=>seedAnalyzerCreditLedger(db,'first'));
+ if(ds==='goal_history')await within(async db=>{await db.query('DELETE FROM finance.transaction WHERE user_id=$1',['first']);await seedAnalyzerGoalHistory(db,'first',new Date(),account);});
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
+ try{for(const scenario of suites[ds]){
+  const picks=rows.filter(r=>r.case===scenario.id);if(!picks.length)continue;
+  const chat=await body();
+  for(const row of picks.sort((a,b)=>a.turn-b.turn)){
+   const t=scenario.turns[row.turn-1],wires:any[]=[];
+   agentResponder=wire=>{const action=row.actions[wires.length];wires.push(wire);return action??{kind:'finish',parts:[{type:'answer',text:'Новый результат не подтверждён.'}]};};
+   const b={...chat,id:randomUUID(),text:t.text},start=calls,r=await run(b,app);
+   assert.equal(r.statusCode,200,r.body);const y=r.json(),txt=y.answer.text as string;
+   assert.ok(txt&&!y.answer.proposal);const count=calls-start;assert.ok(count<=Math.max(1,row.actions.length));
+   const memo=(await saved(b)).agentLast,wire=wires[0];
+   if(row.case==='six-million-no-history'&&row.turn===1)assert.match(txt,/2[–-]3 месяца/);
+   if(row.case==='six-million-no-history'&&row.turn===2){assert.equal(count,0);assert.match(txt,/95 мес\./);assert.doesNotMatch(txt,/мес\.\./);}
+   if(row.case==='income-options'&&row.turn===2){assert.match(txt,/2[–-]3/);assert.match(txt,/субподряд/);}
+   if(row.case==='ambiguous-amount'){assert.equal(memo?.field,'amount_role');assert.match(txt,/Сумма 600\s?000[,.]00 ₽ уже накоплена/);assert.doesNotMatch(txt,/Часть дополнительных/);}
+   if(row.case==='mortgage-reserve'){assert.equal(count,1);assert.match(txt,/обычный и минимальный|свободный остаток/iu);
+    assert.ok(wire.results.some((v:any)=>v.tool==='obligations.read'));assert.ok(wire.confirmed.some((v:any)=>v.label==='Платежи по кредиту'&&v.value==='40000.00'));assert.match(txt.replace(/\s/gu,''),/40000,00₽/);}
+   if(row.case==='current-reference'){assert.ok(y.answer.advice.nextSteps.length);assert.match(txt,/точной ставки[^.]*нет/iu);
+    assert.doesNotMatch(txt,/Условия сценария|Это сценарий при указанных условиях/);}
+   if(row.case==='overlap-scope'){
+    const all=wire.confirmed,tot=all.find((f:any)=>f.method==='sum'&&f.scopeLabel.includes('Рестораны и кафе'));assert.ok(tot);
+    const amounts=[['2026-10-11',1000],['2026-11-23',1200]].filter(([d])=>tot.period.from<=d!&&d!<=tot.period.through).map(([,n])=>Number(n));
+    assert.equal(tot.value,amounts.reduce((x,v)=>x+v,0).toFixed(2));assert.match(txt,/Выборка:[^\n]*Рестораны и кафе/);
+    assert.ok(txt.includes(tot.period.from)&&txt.includes(tot.period.through));assert.ok(all.some((f:any)=>f.method==='count'&&f.value===String(amounts.length)));
+   }
+   if(row.case==='year-vs-quarter'&&row.turn===2){assert.equal(count,1);assert.ok(!wire.confirmed.some((f:any)=>f.sourceKind==='ledger'&&['flow','reserve_target'].includes(f.meaning)));assert.match(txt,/не подтвержд/iu);assert.doesNotMatch(txt,/174\s?500|169\s?500/);}
+   console.log('ADVICE_CONTRACT_REPLAY '+JSON.stringify([row.case,row.turn,row.actions.length,count]));
+   const replay=await run(b,app);assert.deepEqual(replay.json().answer,y.answer);assert.equal(calls-start,count);
+  }
+ }
+ if(ds==='standard_ledger'){
+  // Fixed global period and explicit leaf selection must intersect. The
+  // second purchase in November must not reappear under October's label.
+  const before=await body(),save=await request('/finance/analyzer-context',{generation,change:{id:randomUUID(),revision:before.globalRevision,filter:{from:'2026-10-01',through:'2026-10-31'},touched:[]}});
+  assert.equal(save.statusCode,200,save.body);const b={...await body(),text:'Хочу уменьшить траты в «Рестораны и кафе». Посмотри доступные операции.'};
+  let seen:any;agentResponder=w=>{seen=w;const ref=w.confirmed.find((f:any)=>f.method==='sum')?.ref;return {kind:'finish',parts:[{type:'answer',text:'Вот сумма выбранных операций.'},...(ref?[{type:'fact',ref}]:[])]};};
+  const r=await run(b,app);assert.equal(r.statusCode,200,r.body);assert.ok(seen.confirmed.some((f:any)=>f.method==='sum'&&f.value==='1000.00'&&f.period.from==='2026-10-01'&&f.period.through==='2026-10-31'&&f.scopeLabel.includes('Рестораны и кафе')));assert.match(r.json().answer.text,/1\s?000,00 ₽/);
+ }
+
+ if(ds==='credit_ledger'){
+  const b={...await body(),text:'Мы уже платим другой кредит. Не используй мои операции. Какие цифры нужны для оценки посильного платежа?'};
+  let wire:any;agentResponder=w=>{wire=w;return {kind:'finish',parts:[{type:'answer',text:'Для оценки нужны доход, текущие обязательства и доступный резерв.'}]};};
+  const r=await run(b,app);assert.equal(r.statusCode,200);assert.ok(wire);assert.equal(wire.evidenceState.canReadScopedLedger,false);
+  assert.ok(wire.confirmed.every((f:any)=>f.sourceKind!=='ledger'));assert.ok(!wire.schemas.some((v:any)=>['ledger.query','ledger.details','analytics.cashflow','obligations.read','history.read'].includes(v.tool)));
  }
  }finally{await app.close();}
 });

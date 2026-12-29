@@ -18,14 +18,14 @@ export function permittedFrames(f:AgentFact,dated:(s:string)=>boolean=()=>false,
  for(const k of ['mean','minimum','maximum'] as const)if(f.method===k&&f.scenarioMonths===undefined)result.push(k);
  if((m==='stock'||m==='reserve_stock')&&f.unit==='money'&&f.coverage==='exact'&&['ledger','user'].includes(f.sourceKind)&&!!date&&(f.reserveBasis?.asOf===date||f.period?.from===date&&f.period.through===date))result.push('available');
  if(m==='reserve_target'||m==='goal')result.push('target');
- if(scenarioFact(f)||f.coverage==='conditional'&&['calculation','assumption','public'].includes(f.sourceKind))result.push('scenario');
+ if(scenarioFact(f))result.push('scenario');
  if(f.sourceKind==='calculation'&&f.method==='ratio'&&f.unit==='percent'&&f.dependencies.length===2&&get&&get(f.dependencies[0]!).wholeRef===f.dependencies[1]&&get(f.dependencies[1]!).method==='sum')result.push('share');
  if(f.sourceKind==='public'&&f.sourceRefs.length&&f.sourceRefs.every(dated))result.push('source');
  return result;
 }
 const fold=(s:string)=>s.toLocaleLowerCase('ru').replace(/ё/gu,'е').replace(/[\s\u202f]+/gu,' ').replace(/[«»"]/gu,'').replace(/[.!]$/u,'').trim();
 function frameText(f:AgentFact,frame:Frame){
- const prefix=frame==='mean'?'Среднее ('+f.label+'): ':frame==='minimum'?'Наблюдаемый минимум ('+f.label+'): ':frame==='maximum'?'Наблюдаемый максимум ('+f.label+'): ':frame==='spending'?'По учтённым операциям на «'+f.label+'» ушло ':frame==='available'?'Подтверждённый остаток ('+f.label+'): ':frame==='target'?'Целевой ориентир ('+f.label+'): ':frame==='scenario'?'При указанных условиях, '+f.label+': ':frame==='share'?f.label+': ':frame==='source'?'По проверенному источнику, '+f.label+': ':f.label+': ';
+ const prefix=frame==='mean'?'Среднее ('+f.label+'): ':frame==='minimum'?'Наблюдаемый минимум ('+f.label+'): ':frame==='maximum'?'Наблюдаемый максимум ('+f.label+'): ':frame==='spending'?(f.scopeLabel?.includes(' · ')?'В выбранных операциях сумма по группе «'+f.label+'»: ':'По учтённым операциям на «'+f.label+'» ушло '):frame==='available'?'Подтверждённый остаток ('+f.label+'): ':frame==='target'?'Целевой ориентир ('+f.label+'): ':frame==='scenario'?'При указанных условиях, '+f.label+': ':frame==='share'?f.label+': ':frame==='source'?'По проверенному источнику, '+f.label+': ':f.label+': ';
  return {prefix,token:'{'+f.ref+'}',suffix:'.'};
 }
 const boundaries={
@@ -38,7 +38,7 @@ export function claimBoundaries(facts:readonly AgentFact[],concept:boolean){
  const b:Boundary[]=[];
  if(concept||facts.some(f=>meaning(f)==='reserve_target')&&facts.some(f=>meaning(f)==='flow'))b.push('period_not_position');
  if(facts.some(f=>f.coverage==='partial'||f.coverage==='unknown'))b.push('partial_not_complete');
- if(facts.some(f=>f.coverage==='conditional'))b.push('scenario_not_actual');return b;
+ if(facts.some(f=>f.coverage==='conditional'&&f.sourceKind!=='public'))b.push('scenario_not_actual');return b;
 }
 export type ClaimRelation={id:string;kind:'part_of'|'compare'|'reserve_coverage'|'applied';left:string;right:string};
 // Only server-established edges are selectable. Equality of scalar values or
@@ -69,23 +69,32 @@ const relationText=(r:ClaimRelation,left:AgentFact,right:AgentFact):TrustedSegme
 };
 const en=(...v:string[])=>({type:'string',enum:v});
 const str={type:'string',minLength:1,maxLength:2400};
-export function claimsSchema(refs:readonly string[],missing:readonly string[],consultation:boolean,prepared:readonly string[]=[],frames?:ReadonlyMap<string,readonly string[]>,relations:readonly ClaimRelation[]=[],limits:readonly Boundary[]=[],scenarioOptions:readonly string[]=[]){
+export function claimsSchema(refs:readonly string[],missing:readonly string[],consultation:boolean,prepared:readonly string[]=[],frames?:ReadonlyMap<string,readonly string[]>,relations:readonly ClaimRelation[]=[],limits:readonly Boundary[]=[],scenarioOptions:readonly string[]=[],subjectRefs:readonly string[]=[],citableUserRefs:readonly string[]=[]){
  const obj=(p:O,required:string[])=>({type:'object',properties:p,required,additionalProperties:false});
  const after={type:'array',items:{type:'integer',minimum:1,maximum:12},uniqueItems:true,maxItems:8},r=en(...refs);
  const factForms=refs.length?[obj({type:en('fact'),ref:r,after},['type','ref']),...frameNames.flatMap(type=>{
   const available=frames?refs.filter(r=>frames.get(r)?.includes(type)):refs;return available.length?[obj({type:en('fact'),ref:en(...available),as:en(type),after},['type','ref','as'])]:[];
  })]:[];
  const options=scenarioOptions.filter(r=>refs.includes(r)&&frames?.get(r)?.includes('scenario'));
- const kinds=[...factForms,...(options.length?[obj({type:en('option'),ref:en(...options),after},['type','ref'])]:[]),...(limits.length?[obj({type:en('boundary'),id:en(...limits),after},['type','id'])]:[]),...(relations.length?[obj({type:en('relation'),id:en(...relations.map(r=>r.id)),after},['type','id'])]:[]),
+ const quantity={type:'integer',minimum:1,maximum:366};
+ const procedure=obj({type:en('procedure'),text:str,measure:en('sample_count','days_of_observation','months_of_observation'),from:quantity,through:quantity,after},['type','text','measure','from']);
+ const kinds=[procedure,...factForms,...(options.length?[obj({type:en('option'),ref:en(...options),after},['type','ref'])]:[]),...(limits.length?[obj({type:en('boundary'),id:en(...limits),after},['type','id'])]:[]),...(relations.length?[obj({type:en('relation'),id:en(...relations.map(r=>r.id)),after},['type','id'])]:[]),
  obj({type:en('answer','recommendation','assumption','limit'),text:str,after,...(refs.length?{evidence:obj({ref:r},['ref'])}:{})},['type','text'])];
  const role=(...v:string[])=>({required:['type'],properties:{type:en(...v)}});
- const must=[{contains:role('fact','relation','boundary','answer')},...(consultation?[{contains:role('recommendation','option')}]:[])];
+ const must=[{contains:role('fact','relation','boundary','answer')}]; // recommendation is a communicative role, not a financial invariant
  const props={kind:en('finish'),parts:{type:'array',minItems:1,maxItems:12,items:{anyOf:kinds},allOf:must},
  ...(prepared.length&&prepared.every(r=>refs.includes(r))?{show:en('prepared')}:{}),next:{...str,maxLength:200}};
  const ordinary=obj(props,['kind','parts']);
  if(!missing.length)return ordinary;
  const {next:_,...others}=props;
- return {anyOf:[ordinary,obj({...others,ask:obj({field:en(...missing),question:{...str,maxLength:200}},['field','question'])},['kind','parts','ask'])]};
+ const literal=obj({field:en(...missing),question:{...str,maxLength:200}},['field','question']);
+ // A handle identifies the subject, not a user-facing amount to retype.
+ const accepted:unknown[]=[literal];
+ if(missing.includes('amount_role')&&subjectRefs.length===1&&refs.includes(subjectRefs[0]!))accepted.push(obj({field:en('amount_role'),subjectRef:en(...subjectRefs)},['field','subjectRef']));
+ const other=missing.filter(v=>v!=='amount_role'),citable=citableUserRefs.filter(ref=>refs.includes(ref));
+ if(other.length&&citable.length)accepted.push(obj({field:en(...other),subjectRef:en(...citable),question:{...str,maxLength:160}},['field','subjectRef','question']));
+ const subjects=accepted.length===1?literal:{anyOf:accepted};
+ return {anyOf:[ordinary,obj({...others,ask:subjects},['kind','parts','ask'])]};
 }
 export type ClaimScope={noIntake?:boolean;limits?:readonly Boundary[];relations?:readonly ClaimRelation[];date?:string;getFact:(ref:string)=>AgentFact;dated:(ref:string)=>boolean;incompatible:(s:string)=>string|undefined;required:readonly string[]};
 // True dependence, not the first verb, decides whether a surviving claim
@@ -97,6 +106,10 @@ export const legacyIndependentStep=(s:string)=>independentlyUseful(s)&&/^(?:пр
 // Only layout may be stripped. A numeral inside a sentence remains a claim.
 // Never split a conditional or negative lead-in away from the list it governs.
 function statements(s:string):string[]{
+ // Only a consecutive enumeration starting at a clause boundary; never
+ // treat a decimal, quantity, percentage or signed amount as a list mark.
+ const marks=[...s.matchAll(/(?:^|[\s:;])([1-9]\d?)[)]\s+(?=[\p{L}])/gu)];
+ if(marks.length>=2&&marks.every((m,i)=>Number(m[1])===i+1&&!/^(?:рубл|копей|евро|доллар|процент|тысяч|млн|миллион|годов|месяц|дн[еия])/iu.test(s.slice(m.index!+m[0].length)))&&(marks[0]!.index===0||/[:;\n]\s*$/u.test(s.slice(0,marks[0]!.index!+1))))s=s.replace(/(^|[\s:;])([1-9]\d?)[)]\s+(?=[\p{L}])/gu,'$1• ');
  const lines=s.replace(/\r\n?/gu,'\n').split(/\n+/u),trimmed=lines.map(l=>l.trim()).filter(Boolean);
  const nums=trimmed.map(l=>/^(\d{1,2})[.)]\s+(?=[\p{L}«(])/u.exec(l)).filter(x=>x!==null);
  const numbered=nums.length>=2&&nums.every((m,i)=>Number(m[1])===i+1);
@@ -124,10 +137,12 @@ function inlineStatement(t:string,scope:AgentActionScope,c:ClaimScope):TrustedSe
 }
 function textIssue(t:string,c:ClaimScope,role:SpeechRole='answer'){
  if(/(?:\{?f[1-9]\d*\}?|ledger\.|calculator\.|analytics\.|scenario\.|sources\.|src[1-9]\d*)/iu.test(t))return 'AGENT_USE_TYPED_CLAIM';
- if(unsupportedFormula(t))return 'AGENT_UNVERIFIED_FORMULA';
- if(isIntakeForm(t)||c.noIntake&&personalIntake(t,role))return 'AGENT_OPTIONAL_INTAKE_REMOVED';
+ if(unsupportedFormula(t)&&/[\p{N}%₽]/u.test(t))return 'AGENT_UNVERIFIED_FORMULA';
+ // Explicitly asking a person to disclose an input the current task cannot accept
+ // is a collection boundary; wording and generic checklists are NOT.
+ if(c.noIntake&&personalIntake(t,role))return 'AGENT_OPTIONAL_INTAKE_REMOVED';
  if(assertedGuarantee(t))return 'AGENT_EXTERNAL_CLAIM_UNPROVEN';
- return c.incompatible(t);
+ const issue=c.incompatible(t);return issue==='AGENT_CONCEPT_NEEDS_NO_BALANCE'?undefined:issue;
 }
 // Read a bounded set of complete statements, never delete an offending
 // numeral from within a statement. Retained statements cannot depend on a
@@ -136,7 +151,7 @@ export function decodeClaims(raw:O,scope:AgentActionScope,c:ClaimScope){
  check(only(raw,['kind','parts','show','next','ask'])&&raw.kind==='finish'&&Array.isArray(raw.parts)&&raw.parts.length>0&&raw.parts.length<=12,'AGENT_CLAIM_ENVELOPE');
  check((raw.parts as unknown[]).reduce<number>((n,p)=>n+(object(p)&&typeof p.text==='string'?p.text.length:0),0)<=8000,'AGENT_CLAIM_ENVELOPE');
  let normalizedAsk:{field:string;question:string}|undefined;
- const usedBoundaries:Boundary[]=[],parts=raw.parts as unknown[],issues:ClaimIssue[]=[],ok=new Set<number>(),dropped=new Set<number>(),decoded:{i:number;b:Block;after:number[];rawText?:string}[]=[];
+ const review=new Set<string>();const usedBoundaries:Boundary[]=[],parts=raw.parts as unknown[],issues:ClaimIssue[]=[],ok=new Set<number>(),dropped=new Set<number>(),decoded:{i:number;b:Block;after:number[];rawText?:string}[]=[];
  const block=(b:Block)=>{parseAgentAction({version:agentVersion,kind:'finish',blocks:[b],sourceRefs:[],unresolved:[],nextSteps:[]},scope);return b;};
  for(let i=0;i<parts.length;i++){
   const p=parts[i];try{
@@ -162,6 +177,15 @@ export function decodeClaims(raw:O,scope:AgentActionScope,c:ClaimScope){
     else{const x=frameText(f,frame);b={kind:'explanation',segments:[{text:x.prefix},{factRef:f.ref},{text:x.suffix}]};}
     // Text in a fact block is generated here and never supplied by the model.
     scope.fact(f.ref);
+   }else if(p.type==='procedure'){
+    check(only(p,['type','text','after','measure','from','through'])&&typeof p.text==='string'&&p.text.trim()&&p.text.length<=2400&&['sample_count','days_of_observation','months_of_observation'].includes(String(p.measure)),'AGENT_CLAIM_SHAPE');
+    const lo=p.from,hi=p.through??lo;check(typeof lo==='number'&&typeof hi==='number'&&Number.isInteger(lo)&&Number.isInteger(hi)&&lo>=1&&lo<=hi&&hi<=366,'AGENT_PROCEDURE_RANGE');
+    const t=(p.text as string).trim();const code=textIssue(t,c,'recommendation');if(code)throw new TypeError(code);validateAgentNarrative([t],scope);
+    const name=p.measure==='sample_count'?'Число примеров для проверки':p.measure==='days_of_observation'?'Период для сбора данных, дней':'Период для сбора данных, месяцев';
+    // The integer cannot be attached to a financial noun, used in a
+    // calculation, restored as a user input, or confused with observed history.
+    const body=t+(t.match(/[.!?]$/u)?' ':'. ')+name+': '+lo+(hi===lo?'':'–'+hi)+'.';
+    b={kind:'recommendation',segments:(body.match(/[\s\S]{1,400}/gu)??[]).map(text=>({text}))};rawText=t;
    }else{
     check(only(p,['type','text','after','evidence'])&&['answer','recommendation','assumption','limit'].includes(String(p.type))&&typeof p.text==='string'&&p.text.trim()&&p.text.length<=2400,'AGENT_CLAIM_SHAPE');
     const role=p.type==='answer'?'conclusion':p.type==='recommendation'?'recommendation':'limitation';
@@ -177,7 +201,9 @@ export function decodeClaims(raw:O,scope:AgentActionScope,c:ClaimScope){
        if(match.length===1){const field=match[0]![0],question=field==='amount_role'?'Указанная сумма уже накоплена или её ещё предстоит собрать?':t;
         if(!textIssue(question,c,'ask')){validateAgentNarrative([question],scope);normalizedAsk={field,question};continue;}}
       }
-      const inline=inlineStatement(t,scope,c);
+      if(isIntakeForm(t)||c.noIntake&&personalIntake(t,p.type as SpeechRole))review.add('REVIEW_OPTIONAL_INTAKE');
+       if(unsupportedFormula(t))review.add('REVIEW_METHOD_EXPLANATION');
+       const inline=inlineStatement(t,scope,c);
       const code=inline?undefined:reliesOnScenario&&scenarioOverclaim(t,true)?'AGENT_SCENARIO_NOT_NORM':textIssue(t,c,p.type as SpeechRole);if(code)throw new TypeError(code);
       check(p.type!=='answer'||!t.endsWith('?'),'AGENT_ANSWER_BEFORE_QUESTION');
       if(dropped.size&&!independentlyUseful(t))throw new TypeError('AGENT_CLAIM_DEPENDENCY_UNPROVEN');
@@ -239,7 +265,16 @@ export function decodeClaims(raw:O,scope:AgentActionScope,c:ClaimScope){
  };
  let next:string[]=normalizedAsk?[normalizedAsk.question]:[];let pending:{field:string;question:string}|undefined=normalizedAsk;
  if(Object.hasOwn(raw,'ask')){
-  const a=raw.ask;if(!Object.hasOwn(raw,'next')&&object(a)&&typeof a.field==='string'&&scope.missingField(a.field)&&only(a,['field','question'])&&validFollow(a.question,'ask')){pending=a as {field:string;question:string};next=[pending.question];}else issues.push({code:'AGENT_INVALID_PENDING',path:'ask'});
+  const a=raw.ask;
+   let anchored:string|undefined;
+   if(!Object.hasOwn(raw,'next')&&object(a)&&typeof a.field==='string'&&scope.missingField(a.field)){
+    if(only(a,['field','question'])&&typeof a.question==='string'&&a.question.length<=200)anchored=scope.roleQuestion?.(a.field,a.question);
+    else if(only(a,['field','subjectRef','question'])&&typeof a.subjectRef==='string'){
+     if(!Object.hasOwn(a,'question'))anchored=scope.roleQuestion?.(a.field,'',a.subjectRef);
+     else if(a.field!=='amount_role'&&validFollow(a.question,'ask')&&a.question.length<=160)anchored=scope.roleQuestion?.(a.field,a.question,a.subjectRef);
+    }
+   }
+   if(anchored&&object(a)&&typeof a.field==='string'){pending={field:a.field,question:anchored};next=[anchored];}else if(!Object.hasOwn(raw,'next')&&object(a)&&typeof a.field==='string'&&scope.missingField(a.field)&&only(a,['field','question'])&&validFollow(a.question,'ask')){pending=a as {field:string;question:string};next=[pending.question];}else issues.push({code:'AGENT_INVALID_PENDING',path:'ask'});
  }else if(!pending&&Object.hasOwn(raw,'next')&&raw.next!==''&&raw.next!=='end'){
   if(validFollow(raw.next,'next')&&(!issues.length||independentlyUseful(raw.next)))next=[raw.next.trim()];
   else issues.push({code:'AGENT_OPTIONAL_NEXT_REMOVED',path:'next'});
@@ -253,5 +288,5 @@ export function decodeClaims(raw:O,scope:AgentActionScope,c:ClaimScope){
  }
  if(pending&&!blocks.some(b=>b.kind==='limitation'))blocks.push({kind:'limitation',segments:[{text:'Точный расчёт зависит от ответа на уточнение.'}]});
  const action:Extract<AgentAction,{kind:'finish'}>={kind:'finish',version:agentVersion,blocks,sourceRefs:[],unresolved:[],nextSteps:next};
- return {action,errors:[] as ClaimIssue[],pending,claimMeta:{issues,authored,prose,factual,appended,usedBoundaries}};
+ return {action,errors:[] as ClaimIssue[],pending,claimMeta:{issues,authored,prose,factual,appended,usedBoundaries,review:[...review]}};
 }

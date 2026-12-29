@@ -5,13 +5,13 @@ phase=arguments
 trap 'rc=$?; echo "ADVICE_CYCLE_STOP phase=$phase line=$LINENO exit=$rc" >&2' ERR
 echo ADVICE_CYCLE_CHECKING_RELEASE
 [[ $# == 7 && $4 == --max-rub && $6 == --confirm && $7 == retain-unknown-and-targeted-advice-v1 ]]
-repo=$1; sha=$2; tree=$3; cap=$5; trial=diag-advice-02
+repo=$1; sha=$2; tree=$3; cap=$5; trial=diag-advice-03
 [[ $sha =~ ^[0-9a-f]{40}$ && $tree =~ ^[0-9a-f]{40}$ && $cap =~ ^(0|[1-9][0-9]?)(\.[0-9]{1,2})?$ ]]
-python3 -I -c 'import sys;from decimal import Decimal as D;sys.exit(0 if 0<D(sys.argv[1])<=D("64.60") else 2)' "$cap"
+python3 -I -c 'import sys;from decimal import Decimal as D;sys.exit(0 if 0<D(sys.argv[1])<=D("54.14") else 2)' "$cap"
 test "$(git -C "$repo" rev-parse "$sha^{tree}")" = "$tree";git -C "$repo" merge-base --is-ancestor bbe1b647f908c090a21fa55324695a8d21983238 "$sha"
 stage(){ local mode=$1; shift; git -C "$repo" show "$sha:tools/financial-agent-native/staging.sh" | bash -s -- "$mode" "$repo" "$sha" "$tree" --package advice-v1 --trial "$trial" --slots 3 --max-rub "$cap" "$@"; }
 wd=$(systemctl show --no-pager -p WorkingDirectory --value cashneuro-staging-api@finance.service)
-before=664ec89440368aefd6c69d5a6bd90b7b86393687
+before=172d14d4be84d32994ee8ea7e094db6a9ddfbf5d
 [[ $wd == "/srv/cashneuro/staging/backend-releases/$before/apps/api" || $wd == "/srv/cashneuro/staging/backend-releases/$sha/apps/api" ]] || { echo STAGING_BASE_CHANGED;exit 2; }
 state="/var/lib/cashneuro-agent-native/$sha/advice-v1/$trial/campaign.json"
 present=$(sudo /usr/bin/python3 -IB -c 'import os,sys;print(int(os.path.lexists(sys.argv[1])))' "$state")
