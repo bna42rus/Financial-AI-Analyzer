@@ -5,23 +5,34 @@ from pathlib import Path
 TARGET='cashneuro-agent-targeted-diagnostic/1'
 def adapter(m,a):
  m.need(m.q==m.RELEASES/a.sha/'tools/financial-agent-native/staging_owner.py' and not m.hotfix and not m.installed,'TARGET_CURRENT_RELEASE_REQUIRED')
- gate=m.load(m.q.with_name('target_gate.py'))
+ broad=a.package=='advice-v1'
+ gate=m.load(m.q.with_name('registered_target_gate.py' if broad else 'target_gate.py'))
+ version=gate.BROAD_VERSION if broad else gate.VERSION
+ expected_tests=6 if broad else 5
+ def verify(tap,cases):
+    return gate.verify(tap,cases,'advice-v1') if broad else gate.verify(tap,cases)
  class Target(m.Native):
     def node(self,mode,obj):
         return super().node({'draft':'targeted-draft','report':'targeted-report'}.get(mode,mode),obj)
+    def capacity(self,ds,remaining):
+        base=super().capacity(ds,remaining)
+        if not broad:return base
+        # A diagnostic grant binds at most four requests. Constrain planning
+        # as well as root publication without changing the historical executor.
+        return min(base,4*a.slots*int(self.node('unit',dict(price=self.price))['quoteAtoms']))
     def inventory(self,ds,**scope):
         if ds=='empty_workspace' and getattr(self,'retainedCampaign',None):scope['retainedCampaign']=self.retainedCampaign
         return super().inventory(ds,**scope)
     def check_proof(self,h):
         m.need(type(h)is str and re.fullmatch('[a-f0-9]{64}',h),'AGENT_TARGETED_PROOF_REQUIRED')
         raw=m.read(m.PERMITS/('agent-targeted-proof-'+h+'.json'),16384);p=json.loads(raw)
-        m.need(m.sha(raw)==h and p['version']==gate.VERSION and p['releaseSha']==self.a.sha and p['sourceSha256']==self.source and p['manifestSha256']==self.meta['manifestSha256'] and p['tests']==5 and p['paidProviderCalls']==0 and p['formalAcceptance'] is False and p['method']=='isolated-loopback-pg18-synthetic' and re.fullmatch('[a-f0-9]{64}',p['testLogSha256']),'AGENT_TARGETED_PROOF_INVALID')
+        m.need(m.sha(raw)==h and p['version']==version and p['releaseSha']==self.a.sha and p['sourceSha256']==self.source and p['manifestSha256']==self.meta['manifestSha256'] and p['tests']==expected_tests and p['paidProviderCalls']==0 and p['formalAcceptance'] is False and p['method']=='isolated-loopback-pg18-synthetic' and re.fullmatch('[a-f0-9]{64}',p['testLogSha256']),'AGENT_TARGETED_PROOF_INVALID')
         age=dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(p['completedAt']);m.need(dt.timedelta()<=age<dt.timedelta(days=1),'AGENT_TARGETED_PROOF_EXPIRED')
         log=m.read(m.STATE/a.sha/('targeted-log-'+p['testLogSha256']+'.json'));tap=json.loads(log)['tap'].encode()
-        m.need(m.sha(tap)==p['testLogSha256'] and gate.verify(tap,self.cases)==p['rows'],'AGENT_TARGETED_TRANSCRIPT_INVALID')
+        m.need(m.sha(tap)==p['testLogSha256'] and verify(tap,self.cases)==p['rows'],'AGENT_TARGETED_TRANSCRIPT_INVALID')
         return h
     def evidence(self,preferred=None):
-        self.active();directory=m.private(m.private(m.STATE)/a.sha);marker=directory/'targeted-proof-index.json'
+        self.active();directory=m.private(m.private(m.STATE)/a.sha);marker=directory/('targeted-proof-index.json' if a.package=='smoke-v1' else 'targeted-advice-proof-index.json')
         fd=os.open(directory/'targeted-proof.lock',os.O_CREAT|os.O_NOFOLLOW|os.O_RDWR,0o600)
         try:
             try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -33,7 +44,7 @@ def adapter(m,a):
                 except ValueError as e:
                     if str(e)!='AGENT_TARGETED_PROOF_EXPIRED' or a.mode!='prepare-fixtures':raise
             m.need(a.mode=='prepare-fixtures','AGENT_TARGETED_PROOF_REQUIRED')
-            m.show({'phase':'RUNNING_ISOLATED_TARGETED_TESTS','registeredTurns':14,'paidCalls':0,'formalAcceptance':False})
+            m.show({'phase':'RUNNING_ISOLATED_TARGETED_TESTS','package':a.package,'registeredTurns':(28 if broad else 14),'paidCalls':0,'formalAcceptance':False})
             tap,p=gate.isolated(self);self.active()
             m.write(directory/('targeted-log-'+p['testLogSha256']+'.json'),{'tap':tap.decode()},True)
             raw=(json.dumps(p,ensure_ascii=False,sort_keys=True,separators=(',',':'))+'\n').encode();h=m.sha(raw)
@@ -49,7 +60,7 @@ def adapter(m,a):
         m.write(m.PERMITS/('agent-targeted-authorization-'+j['run']+'.json'),p,True,True)
     def http(self,j,path,body=None):
         if path!='/finance/analyzer-task':return super().http(j,path,body)
-        m.need(self.a.mode=='run' and self.a.confirm=='targeted-smoke-v1' and j['state']=='approved' and self.state['jobs'] and j in self.state['jobs'] and body['id'] in j['turns'] and j['turns'][body['id']]=={'status':'send_requested'} and j['permit']['version']==TARGET,'AGENT_TARGETED_REQUEST_NOT_AUTHORIZED')
+        m.need(self.a.mode=='run' and self.a.confirm=='targeted-'+self.a.package and j['state']=='approved' and self.state['jobs'] and j in self.state['jobs'] and body['id'] in j['turns'] and j['turns'][body['id']]=={'status':'send_requested'} and j['permit']['version']==TARGET,'AGENT_TARGETED_REQUEST_NOT_AUTHORIZED')
         ds=j['ds'];self.resolve(ds);acc=self.accounts[ds];jar=self.cookies.setdefault(ds,{})
         if not jar:
             def req(path,method):return self.bridge.bridge_http({'op':'http','method':method,'path':path},j['run'],set(),acc,jar,lambda _:m.need(False,'AGENT_SYNTHETIC_LOGIN_ONLY'))

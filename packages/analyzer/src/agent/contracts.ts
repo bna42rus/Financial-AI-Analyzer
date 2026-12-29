@@ -38,7 +38,7 @@ export function parseAgentAction(raw:unknown,scope:AgentActionScope):AgentAction
  if(!Number.isSafeInteger(scope.maxCalls)||scope.maxCalls<1||scope.maxCalls>16)err('AGENT_ACTION_LIMIT');
  if(raw.kind==='clarify'){
   assertClosedSchema(raw,clarify);const a=raw as Extract<AgentAction,{kind:'clarify'}>;
-  if(!scope.missingField(a.field))err('AGENT_FIELD_NOT_MISSING');return structuredClone(a);
+  if(!scope.missingField(a.field))err('AGENT_FIELD_NOT_MISSING');validateAgentNarrative([a.question,...a.options],scope);return structuredClone(a);
  }
  if(raw.kind==='finish'){
   assertClosedSchema(raw,finish);const a=raw as Extract<AgentAction,{kind:'finish'}>;

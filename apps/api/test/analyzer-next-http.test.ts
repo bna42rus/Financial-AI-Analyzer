@@ -6939,6 +6939,12 @@ test('N: targeted diagnostic is loopback-only, distinct from formal authority an
   const rows=['empty_workspace','standard_ledger','goal_history','credit_ledger'].flatMap(d=>sets[d].flatMap((c:any)=>c.turns.map((t:any,i:number)=>[d,c.id,i+1,nativeHash(t.text)])));
   const proof={version:targetGate,completedAt:new Date().toISOString(),formalAcceptance:false,paidProviderCalls:0,method:'isolated-loopback-pg18-synthetic',releaseSha:formal.releaseSha,sourceSha256:formal.sourceSha256,manifestSha256:nativeHash(raw),rows,tests:5,testLogSha256:'d'.repeat(64)};
   const bytes=Buffer.from(JSON.stringify(proof)),{offlineSha256:_,...rest}=formal,diag=parseTargetedPermit({...rest,version:targetedVersion,targetedSha256:nativeHash(bytes)});checkTargetedProof(bytes,raw,diag,Date.now());
+  const broad=JSON.parse(raw.toString()).broad,broadRows=['empty_workspace','standard_ledger','goal_history','credit_ledger'].flatMap(d=>broad[d].flatMap((c:any)=>c.turns.map((t:any,i:number)=>[d,c.id,i+1,nativeHash(t.text)])));
+  const other=Buffer.from(JSON.stringify({...proof,version:'cashneuro-advice-targeted-proof/1',tests:6,rows:broadRows})),scope={...diag,campaignCapRub:'74.06',capRub:'74.06',targetedSha256:nativeHash(other)};
+  assert.throws(()=>checkTargetedProof(other,raw,scope,Date.now())); // smoke question vs advice proof
+  const req={...scope.requests[0]!,questionSha256:broadRows[0]![3]};checkTargetedProof(other,raw,{...scope,requests:[req]},Date.now());
+  assert.throws(()=>checkTargetedProof(other,raw,{...scope,requests:[req],campaignCapRub:'74.07'},Date.now()));
+  assert.throws(()=>checkTargetedProof(other,raw,{...scope,dataset:'credit_ledger',requests:[req]},Date.now()));
   for(const patch of [{rows:rows.slice(1)},{formalAcceptance:true},{releaseSha:'9'.repeat(40)},{paidProviderCalls:1},{tests:2220},{completedAt:'2000-01-01T00:00:00.000Z'}]){
    const v=Buffer.from(JSON.stringify({...proof,...patch}));assert.throws(()=>checkTargetedProof(v,raw,{...diag,targetedSha256:nativeHash(v)},Date.now()));}
   assert.throws(()=>parseNativeAgentPermit(diag));assert.throws(()=>parseTargetedPermit(formal));assert.throws(()=>parseTargetedPermit({...diag,campaignCapRub:'101'}));
@@ -7257,8 +7263,53 @@ test('A10: read-only recovery proves old two-slot length incident without releas
   const completedSha='9e6b70e32c58b154fd6e673fd62c81b681cd135a',previous={...p,releaseSha:completedSha,campaignCapRub:'84.47',campaignId:randomUUID(),runId:randomUUID()};
   const nextScope={...scope,campaignCapRub:'79.33'},record10={version:'cashneuro-completed-successor/1',predecessor:completedSha,priorRun:previous.runId,spentAtoms:'5139613274',oldPermitSha256:hash,priorCertificateHash:prior,successor:nextScope.campaignId,nextSha:nextScope.releaseSha,capRub:nextScope.campaignCapRub};
   const {checkCompletedSuccessor}=await import('../src/analyzer-targeted-retained-liability.ts');checkCompletedSuccessor(record10,nextScope,previous,hash,prior);
+  const previous10={...previous,releaseSha:'00f11e74e926e08a2e28a57400e741f8b9461572',campaignCapRub:'79.33',campaignId:randomUUID(),runId:randomUUID()};
+  const broadScope={...scope,campaignCapRub:'74.06'},broadCert={...record10,predecessor:previous10.releaseSha,priorRun:previous10.runId,spentAtoms:'5263185927',capRub:'74.06'};
+  checkCompletedSuccessor(broadCert,broadScope,previous10,hash,prior);
+  assert.throws(()=>checkCompletedSuccessor({...broadCert,capRub:'74.07'},{...broadScope,campaignCapRub:'74.07'},previous10,hash,prior));
+  assert.throws(()=>checkCompletedSuccessor({...broadCert,spentAtoms:'5139613274'},broadScope,previous10,hash,prior));
   for(const [cert,next] of [[{...record10,spentAtoms:'0'},nextScope],[record10,{...nextScope,campaignCapRub:'79.34'}],[record10,{...nextScope,budgetCohort:'3'.repeat(64)}],[{...record10,priorCertificateHash:'other'},nextScope]] as const)assert.throws(()=>checkCompletedSuccessor(cert,next,previous,hash,prior));
   for(const [cert,next] of [[{...record,spentAtoms:'0'},scope],[record,{...scope,campaignCapRub:'84.48'}],[record,{...scope,budgetCohort:'3'.repeat(64)}],[{...record,priorCertificateHash:'other'},scope]] as const)assert.throws(()=>checkLengthSuccessor(cert,next,p,hash,prior));
   assert.equal((await pg.owner.query('SELECT reply FROM finance.analyzer_task_request WHERE id=$1',[b.id])).rows[0].reply,null);
  }finally{await x.app.close();}
+});
+
+test('B1: archived Flash continuation with a confirmed month goes from API to publication unchanged',async()=>{
+ const {readFileSync}=await import('node:fs');const file=(s:string)=>JSON.parse(readFileSync(new URL(s,import.meta.url),'utf8'));
+ const action=file('./fixtures/agent/smoke10-next-action.json'),sc=file('../../../tools/financial-agent-native/suites.json').datasets.standard_ledger.find((c:any)=>c.id==='trim-expense');
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
+ try{const b={...await body(),text:sc.turns[0].text};agentResponder=()=>structuredClone(action);const start=calls;
+  const r=await run(b,app);assert.equal(r.statusCode,200);const a=r.json().answer;
+  const meta=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt.result.timings.agent;assert.deepEqual(meta.actionIssues,[]);assert.equal(meta.claimStats.rejected,0);assert.equal(meta.answerOrigin,'model_with_server_facts');assert.deepEqual(a.advice.nextSteps,[action.next]);assert.match(a.text,/за октябрь 2026 или сравнить/u);assert.equal(calls-start,1);
+  assert.equal((await run(b,app)).json().answer.text,a.text);assert.equal(calls-start,1);
+ }finally{await app.close();}
+});
+
+// These exact public texts existed in the registered broad corpus before this fix.
+// This gate verifies transport, fixture ownership, replay and charging, not a
+// real provider's reasoning. Content grading is a separate live observation.
+for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledger'] as const)test('B1: registered advice conversations through isolated HTTP and PostgreSQL: '+ds,async()=>{
+ const {readFileSync}=await import('node:fs'),{seedAnalyzerGoalHistory,seedAnalyzerCreditLedger}=await import('../src/analyzer-standard-ledger.ts');
+ const suites=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8'));
+ const scenarios=suites.broad[ds] as {id:string;turns:{text:string;expect:string}[]}[];
+ const originals=new Set(Object.values(suites.datasets).flatMap((cs:any)=>cs.flatMap((c:any)=>c.turns.map((t:any)=>t.text))));
+ if(ds==='standard_ledger')await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ if(ds==='credit_ledger')await within(db=>seedAnalyzerCreditLedger(db,'first'));
+ if(ds==='goal_history')await within(async db=>{await db.query('DELETE FROM finance.transaction WHERE user_id=$1',['first']);await seedAnalyzerGoalHistory(db,'first',new Date(),account);});
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
+ try{for(const sc of scenarios){const chat=await body();
+  for(const [idx,v] of sc.turns.entries()){
+   assert.ok(!originals.has(v.text));const b={...chat,id:randomUUID(),text:v.text},before=calls;
+   agentResponder=ctx=>{const f=ctx.confirmed.find((x:any)=>x.sourceKind==='ledger')??ctx.confirmed[0];
+    return {kind:'finish',parts:[{type:'answer',text:'Отделите наблюдения от предположений.'},...(f?[{type:'fact',ref:f.ref}]:[]),{type:'recommendation',text:'Проверьте условия и сопоставьте варианты на одинаковом сроке.'}]};};
+   const r=await run(b,app);assert.equal(r.statusCode,200,ds+'/'+sc.id+': '+r.body);const y=r.json();
+   assert.ok(['completed','ambiguous'].includes(y.result?.status)&&y.answer?.text,ds+'/'+sc.id+': '+r.body);assert.ok(!y.answer.proposal);
+   const count=calls-before;assert.ok(count<=3);const slots=(await pg.owner.query('SELECT state,settled_atoms::text,quoted_model_version,reported_input_tokens,reported_output_tokens,price FROM commerce.ai_cost_reservation WHERE request_id=$1',[b.id])).rows;
+   assert.equal(slots.length,count);const {tokenCost}=await import('../../../packages/analyzer/src/cost.ts');const {flashPrice,flashModel}=await import('../../../packages/analyzer/src/cloud-model-prices.ts');
+   for(const c of slots){assert.equal(c.state,'settled');assert.equal(c.quoted_model_version,flashModel);assert.deepEqual(c.price,flashPrice);assert.equal(c.settled_atoms,tokenCost(flashPrice,c.reported_input_tokens,c.reported_output_tokens).toString());}
+   const replay=await run(b,app);assert.equal(replay.statusCode,200);assert.deepEqual(replay.json().answer,y.answer);assert.equal(calls-before,count);
+   console.log('AGENT_TARGETED_ROW '+JSON.stringify([ds,sc.id,idx+1,createHash('sha256').update(v.text).digest('hex')]));
+  }
+ }}finally{await app.close();}
 });

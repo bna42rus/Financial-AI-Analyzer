@@ -28,7 +28,7 @@ async function main(){
  if(mode==='manifest'){const rows=Object.fromEntries(Object.entries(suites).map(([k,cs])=>[k,{scenarios:cs.length,turns:cs.flatMap(c=>c.turns).length}]));
   return {version:nativeAgentVersion,manifestSha256,rows,bound,...(x.runtime?{sourceSha256:(await assistantRuntimeManifest()).sourceSha256}:{})};}
  if(mode==='draft'||mode==='targeted-draft'){
-  const diag=mode==='targeted-draft';if(diag&&x.package!=='smoke-v1')return fail('AGENT_TARGETED_SUITE_REQUIRED');
+  const diag=mode==='targeted-draft';if(diag&&!(x.package==='smoke-v1'||x.package==='advice-v1'&&rubAmount(x.campaignCapRub)<=74060000000n&&!x.webPolicySha256))return fail('AGENT_TARGETED_SUITE_REQUIRED');
   const all=suites[x.dataset]??fail('AGENT_REGISTERED_SUITE_REQUIRED');const cs=all.filter(c=>x.ids?.includes(c.id));if(!cs.length||!Array.isArray(x.ids)||x.ids.length!==cs.length||!Array.isArray(x.chats)||cs.length!==x.chats.length)return fail('AGENT_REGISTERED_SUITE_REQUIRED');
   const req=cs.flatMap((c,i)=>c.turns.map((t,j)=>({id:x.chats[i].ids[j],chatId:x.chats[i].id,chatEpoch:x.chats[i].epoch,questionSha256:acceptanceQuestionHash(t.text),publicResearch:!!x.webPolicySha256&&t.expect==='source_or_explicit_limitation'})));
   const webPolicySha256=req.some(r=>r.publicResearch)?x.webPolicySha256:null,policy={...defaultNativeLimits(x.slots),maxExternalRequests:webPolicySha256?2:0},price=tokenPrice(x.price),quoteAtoms=String(nativeAgentQuote(req.length,x.slots,bound,price));
@@ -76,7 +76,7 @@ async function main(){
    const n=selected.flatMap(c=>c.turns).length,price=tokenPrice(x.price),quote=nativeAgentQuote(x.ids?n:Math.max(...cs.map(c=>c.turns.length)),x.slots,bound,price);
    let terminalId:string|null=null;const dormant=new Set<string>();
    if(x.retainedCampaign){
-    if(mode!=='preflight'||x.dataset!=='empty_workspace'||x.package!=='smoke-v1')return fail('AGENT_RETAINED_SCOPE_DENIED');
+    if(mode!=='preflight'||x.dataset!=='empty_workspace'||!['smoke-v1','advice-v1'].includes(x.package))return fail('AGENT_RETAINED_SCOPE_DENIED');
     const {releaseSha}=await (await import('./analyzer-native-agent-grant.ts')).releaseAgentIdentity();
     terminalId=await (await import('./analyzer-targeted-retained-liability.ts')).retainedSlot(db,{campaignId:x.retainedCampaign,userId:x.userId,releaseSha,campaignCapRub:x.capRub},[],dormant);
     if(!terminalId)return fail('AGENT_RETAINED_SCOPE_DENIED');

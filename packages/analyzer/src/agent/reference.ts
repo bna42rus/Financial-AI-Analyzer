@@ -26,7 +26,7 @@ export class SourceBook{
 export function referenceAdapter(basis:AgentBasis,sources:SourceBook,read:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>):ToolAdapter{
  // readReference does not implement bank_offers. Do not expose that schema here.
  const input={anyOf:[...financialSourceSchema.anyOf,marketReferenceSchema]};
- return {descriptor:{id:'sources.reference',version:'1',effect:'read',title:'Проверенные справочные данные',description:'Даты, официальные рыночные ориентиры, курс и информация из действующего справочника.',inputSchema:input,outputSchema:resultSummary},
+ return {descriptor:{id:'sources.reference',version:'1',effect:'read',title:'Проверенные справочные данные',description:'Проверка конкретного актуального факта: ставка, курс, условие или правило. Для общего объяснения без таких утверждений не требуется.',inputSchema:input,outputSchema:resultSummary},
   parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)throw new TypeError('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,input);return parseFinancialSourceRequest(c.args);},
   async execute(raw,x){
    const request=raw as FinancialSourceRequest;const result=await read(request);

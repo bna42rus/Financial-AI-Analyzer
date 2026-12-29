@@ -129,3 +129,12 @@ test('a product class alone cannot establish withdrawal terms; a conditional act
  const {scope,c}=fixture();const r=decodeClaims({kind:'finish',parts:[{type:'answer',text:'Важен доступ к деньгам.'},{type:'recommendation',text:'Средства доступны в любой момент. Проверьте, предусмотрено ли снятие без потери процентов.'}]},scope,c);
  assert.match(JSON.stringify(r.action),/Проверьте/);assert.doesNotMatch(JSON.stringify(r.action),/Средства доступны/);assert.equal(r.claimMeta.issues[0]?.code,'AGENT_EXTERNAL_CLAIM_UNPROVEN');
 });
+
+test('follow-up roles use the same verified calendar boundary as body text; a calendar is never a monetary operand',()=>{
+ const {scope,c}=fixture(),parts=[{type:'answer',text:'Для сравнения важен период.'},{type:'recommendation',text:'Сверьте состав операций.'}];
+ const step=(next:string)=>decodeClaims({kind:'finish',parts,next},scope,c);
+ for(const s of ['Сравнить траты за март 2026 года?', 'Сверить расходы на 2026-03-31?','Рассчитать вариант с другим доходом?'])assert.deepEqual(step(s).action.nextSteps,[s]);
+ for(const s of ['Сравнить апрель 2026?', 'Эта мера сэкономит 2026 ₽.', 'За март 2026 рублей получите доход.', 'Сравнить март 2026 и прибыль 5%?', 'Обещаю пять процентов.', 'См. https://example.org','Используй {f1}.'])assert.deepEqual(step(s).action.nextSteps,[],s);
+ const ask=(q:string)=>decodeClaims({kind:'finish',parts,ask:{field:'horizon',question:q}},{...scope,missingField:(k:string)=>k==='horizon'},c);
+ assert.ok(ask('Продлить период после 2026-03-31?').pending);assert.ok(!ask('Продлить после 2026-04-30?').pending);
+});

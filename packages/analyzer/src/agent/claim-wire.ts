@@ -224,12 +224,17 @@ export function decodeClaims(raw:O,scope:AgentActionScope,c:ClaimScope){
   else if(issues.length){blocks.unshift({kind:'conclusion',segments:[{text:'Основной вывод не подтверждён; ниже только независимые шаги для проверки.'}]});appended++;}
   else throw new TypeError('AGENT_CONCLUSION_MISSING');
  }
+ // Share the narrative evidence gate with the published body. Bare figures,
+ // URLs and placeholders remain invalid; authorized calendar dates survive.
+ const validFollow=(t:unknown,role:'ask'|'next'):t is string=>{
+  if(typeof t!=='string'||!t.trim()||t.length>200||textIssue(t,c,role))return false;
+  try{validateAgentNarrative([t],scope);return true;}catch{return false;}
+ };
  let next:string[]=[];let pending:{field:string;question:string}|undefined;
  if(Object.hasOwn(raw,'ask')){
-  const a=raw.ask;if(!Object.hasOwn(raw,'next')&&object(a)&&typeof a.field==='string'&&scope.missingField(a.field)&&typeof a.question==='string'&&a.question.length<=200&&a.question.trim()&&only(a,['field','question'])&&!textIssue(a.question,c,'ask')&&!/[0-9{}<>]/u.test(a.question)){pending=a as {field:string;question:string};next=[pending.question];}else issues.push({code:'AGENT_INVALID_PENDING',path:'ask'});
+  const a=raw.ask;if(!Object.hasOwn(raw,'next')&&object(a)&&typeof a.field==='string'&&scope.missingField(a.field)&&only(a,['field','question'])&&validFollow(a.question,'ask')){pending=a as {field:string;question:string};next=[pending.question];}else issues.push({code:'AGENT_INVALID_PENDING',path:'ask'});
  }else if(Object.hasOwn(raw,'next')&&raw.next!==''&&raw.next!=='end'){
-  const validNext=typeof raw.next==='string'&&(()=>{try{validateAgentNarrative([raw.next as string],scope);return true;}catch{return false;}})();
-  if(validNext&&typeof raw.next==='string'&&raw.next.trim()&&raw.next.length<=200&&!textIssue(raw.next,c,'next')&&!/[0-9{}<>]/u.test(raw.next)&&(!issues.length||independentlyUseful(raw.next)))next=[raw.next.trim()];
+  if(validFollow(raw.next,'next')&&(!issues.length||independentlyUseful(raw.next)))next=[raw.next.trim()];
   else issues.push({code:'AGENT_OPTIONAL_NEXT_REMOVED',path:'next'});
  }
  if(pending)block({kind:'limitation',segments:[{text:pending.question}]});

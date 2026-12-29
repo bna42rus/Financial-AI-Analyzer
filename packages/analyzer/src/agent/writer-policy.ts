@@ -8,7 +8,7 @@ export function writerPolicy(facts:readonly AgentFact[]){
  const periods=new Set(facts.filter(f=>f.period&&f.period.from.slice(0,7)===f.period.through.slice(0,7)).map(f=>f.period!.from.slice(0,7)));
  const months=['январ','феврал','март','апрел','ма','июн','июл','август','сентябр','октябр','ноябр','декабр'];
  const maskDates=(s:string)=>s.replace(/(?<![\p{L}\d.-])\d{4}-\d\d-\d\d(?![\d.%-])/gu,d=>days.has(d)?'дата':d)
- .replace(/(?<![\p{L}\d])((?:январ|феврал|март|апрел|ма[йея]|июн|июл|август|сентябр|октябр|ноябр|декабр)[а-яё]*)\s+(20\d\d|19\d\d)(?![\d%₽])/giu,(all,m:string,y:string)=>{
+ .replace(/(?<![\p{L}\d])((?:январ|феврал|март|апрел|ма[йея]|июн|июл|август|сентябр|октябр|ноябр|декабр)[а-яё]*)\s+(20\d\d|19\d\d)(?![.,]\d|[\p{L}\d]|\s*(?:[%₽$€]|рубл|копей|процент|миллион|тысяч))/giu,(all,m:string,y:string)=>{
   const month=months.findIndex(n=>fold(m).startsWith(n));
   return periods.has(y+'-'+String(month+1).padStart(2,'0'))?'месяц отчётного периода':all;
  });

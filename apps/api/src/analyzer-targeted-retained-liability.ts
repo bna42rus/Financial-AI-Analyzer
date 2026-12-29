@@ -91,7 +91,9 @@ export function checkLengthSuccessor(raw:unknown,scope:Scope,old:TargetedPermit,
 }
 const completedRelease='9e6b70e32c58b154fd6e673fd62c81b681cd135a';
 export function checkCompletedSuccessor(raw:unknown,scope:Scope,parent:TargetedPermit,hash:string,certHash:string){
- if(parent.releaseSha!==completedRelease||parent.version!==targetedVersion||parent.dataset!=='empty_workspace'||parent.campaignCapRub!=='84.47'||parent.userId!==scope.userId||('budgetCohort' in scope&&!cohortFields.every(k=>parent[k]===scope[k]))||parent.bound.modelVersion!==flashModel||!isDeepStrictEqual(parent.price,flashPrice)||!validUUID(scope.campaignId)||[parent.runId,parent.campaignId,priorFlashIncident.priorRun,settledLengthIncident.priorRun].includes(scope.campaignId)||!/^[a-f0-9]{40}$/u.test(scope.releaseSha)||[completedRelease,priorFlashIncident.previousRelease,settledLengthIncident.previousRelease].includes(scope.releaseSha)||!/^(?:0|[1-9]\d?)(?:\.\d{1,2})?$/u.test(scope.campaignCapRub)||rubAmount(scope.campaignCapRub)<=0n||rubAmount(scope.campaignCapRub)>79330000000n||!isDeepStrictEqual(raw,{version:'cashneuro-completed-successor/1',predecessor:completedRelease,priorRun:parent.runId,spentAtoms:'5139613274',oldPermitSha256:hash,priorCertificateHash:certHash,successor:scope.campaignId,nextSha:scope.releaseSha,capRub:scope.campaignCapRub}))return deny();
+ const diag10='00f11e74e926e08a2e28a57400e741f8b9461572',broad=parent.releaseSha===diag10;
+ const priorCap=broad?'79.33':'84.47',cap=broad?74060000000n:79330000000n,cost=broad?'5263185927':'5139613274';
+ if(![completedRelease,diag10].includes(parent.releaseSha)||parent.version!==targetedVersion||parent.dataset!=='empty_workspace'||parent.campaignCapRub!==priorCap||parent.userId!==scope.userId||('budgetCohort' in scope&&!cohortFields.every(k=>parent[k]===scope[k]))||parent.bound.modelVersion!==flashModel||!isDeepStrictEqual(parent.price,flashPrice)||!validUUID(scope.campaignId)||[parent.runId,parent.campaignId,priorFlashIncident.priorRun,settledLengthIncident.priorRun].includes(scope.campaignId)||!/^[a-f0-9]{40}$/u.test(scope.releaseSha)||[parent.releaseSha,completedRelease,priorFlashIncident.previousRelease,settledLengthIncident.previousRelease].includes(scope.releaseSha)||!/^(?:0|[1-9]\d?)(?:\.\d{1,2})?$/u.test(scope.campaignCapRub)||rubAmount(scope.campaignCapRub)<=0n||rubAmount(scope.campaignCapRub)>cap||!isDeepStrictEqual(raw,{version:'cashneuro-completed-successor/1',predecessor:parent.releaseSha,priorRun:parent.runId,spentAtoms:cost,oldPermitSha256:hash,priorCertificateHash:certHash,successor:scope.campaignId,nextSha:scope.releaseSha,capRub:scope.campaignCapRub}))return deny();
 }
 export async function retainedSlot(db:PoolClient,scope:Scope,requests:TargetedPermit['requests']=[],verifiedDormant?:Set<string>){
  if(!validUUID(scope.campaignId))return deny();
@@ -100,13 +102,19 @@ export async function retainedSlot(db:PoolClient,scope:Scope,requests:TargetedPe
  if(!oldRaw||JSON.parse((await rootFile('paused-'+p.priorRun))!.toString())!==1)return deny();
  const old=parseTargetedPermit(JSON.parse(oldRaw.toString()));
  let cert=JSON.parse(raw.toString()),lengthScope=scope;
- if(cert?.version==='cashneuro-completed-successor/1'){
-  if(!validUUID(String(cert.priorRun)))return deny();
-  const raw09=await rootFile('agent-targeted-authorization-'+cert.priorRun+'.json');if(!raw09||JSON.parse((await rootFile('paused-'+cert.priorRun))!.toString())!==1)return deny();
-  const completed=parseTargetedPermit(JSON.parse(raw09.toString())),prior=await rootFile('agent-retained-liability-'+completed.campaignId+'.json');
-  if(!prior||completed.runId!==cert.priorRun||scope.campaignId===old.campaignId||requests.some(n=>completed.requests.some(o=>o.id===n.id||o.chatId===n.chatId)))return deny();
-  checkCompletedSuccessor(cert,scope,completed,nativeHash(raw09),nativeHash(prior));
-  cert=JSON.parse(prior.toString());if(cert.version!==settledLengthIncident.version)return deny();lengthScope=completed;
+ // Only the two deployed, fully reconciled diagnostic predecessors may be
+ // traversed, in reverse order. No open-ended or circular grant chain.
+ let visited=0;const ids=new Set([scope.campaignId,old.campaignId]);
+ while(cert?.version==='cashneuro-completed-successor/1'){
+  if(++visited>2||!validUUID(String(cert.priorRun)))return deny();
+  const rawParent=await rootFile('agent-targeted-authorization-'+cert.priorRun+'.json');if(!rawParent||JSON.parse((await rootFile('paused-'+cert.priorRun))!.toString())!==1)return deny();
+  const parent=parseTargetedPermit(JSON.parse(rawParent.toString())),prior=await rootFile('agent-retained-liability-'+parent.campaignId+'.json');
+  if(!prior||parent.runId!==cert.priorRun||ids.has(parent.campaignId)||requests.some(n=>parent.requests.some(o=>o.id===n.id||o.chatId===n.chatId)))return deny();
+  ids.add(parent.campaignId);
+  checkCompletedSuccessor(cert,lengthScope,parent,nativeHash(rawParent),nativeHash(prior));
+  cert=JSON.parse(prior.toString());
+  if(parent.releaseSha===completedRelease?cert.version!==settledLengthIncident.version:cert.version!=='cashneuro-completed-successor/1'||cert.predecessor!==completedRelease)return deny();
+  lengthScope=parent;
  }
  if(cert?.version===settledLengthIncident.version){
   const f=settledLengthIncident,raw08=await rootFile('agent-targeted-authorization-'+f.priorRun+'.json');
