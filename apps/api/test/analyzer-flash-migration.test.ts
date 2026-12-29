@@ -42,12 +42,12 @@ test('wrong provider price, metadata pin, capabilities or model never opens anal
  const changed=await start({...s,analyzerPrimary:{...s.analyzerPrimary,modelMetadataSha256:'0'.repeat(64)}});assert.notEqual(changed.readiness?.weak,'ready');assert.equal(classifierProvider(changed)?.readiness?.weak,'ready');
 });
 const input={phase:'agent_action',protocol:'cashneuro-agent/1',prompt:'Сформируй ответ по данным',input:{facts:['Категория'],history:['учти срок'],schemas:[{tool:'calculate',kind:'deposit'}]},schema:{type:'object',properties:{}}} as CompletionInput;
-const bound={modelVersion:flashModel,outputTokens:2400};
+const bound={modelVersion:flashModel,outputTokens:8192};
 const reply=(model=flashModel,provider='Cloud.ru',i=100,o=50)=>({model,provider,usage:{prompt_tokens:i,completion_tokens:o,total_tokens:i+o,prompt_tokens_details:{cached_tokens:30},completion_tokens_details:{reasoning_tokens:20}},choices:[{finish_reason:'stop',message:{role:'assistant',content:'{"ok":true}',reasoning_content:'never expose thinking'}}]});
 async function roundtrip(payload:any,override:CompletionInput=input){
  let posts=0,holds=0;
  const model=createCloudAssistantModel(key,async(url,o)=>{assert.equal(holds,1);assert.equal(String(url),'https://foundation-models.api.cloud.ru/v1/chat/completions');assert.equal(o?.redirect,'error');
-  const b=JSON.parse(String(o!.body));assert.equal(b.model,flashModel);assert.deepEqual(b.provider,flashRoute);assert.equal(b.truncate_prompt_tokens,flashInputBound);assert.equal(b.max_completion_tokens,2400);assert.equal(b.models,undefined);posts++;return Response.json(payload);},'assistant','cashneuro-intent-prototype/1',true);
+  const b=JSON.parse(String(o!.body));assert.equal(b.model,flashModel);assert.deepEqual(b.provider,flashRoute);assert.equal(b.truncate_prompt_tokens,flashInputBound);assert.equal(b.max_completion_tokens,8192);assert.equal(b.models,undefined);posts++;return Response.json(payload);},'assistant','cashneuro-intent-prototype/1',true);
  try{return {value:await model.complete(override,async()=>{holds++}),posts,holds};}catch(e){return {error:e as any,posts,holds};}
 }
 test('candidate sees identical instructions, facts, schemas and history; only model, provider restriction and input ceiling change',async()=>{
@@ -58,7 +58,7 @@ test('candidate sees identical instructions, facts, schemas and history; only mo
 });
 test('overlong context rejected before any hold/POST; no truncation as success, no retry, no foreign-model settlement',async()=>{
  const r=await roundtrip(reply(),{...input,prompt:'п'.repeat(52000)});assert.equal(r.posts,0);assert.equal(r.holds,0);assert.ok(r.error);
- for(const x of [reply(cloudOssModel),reply(flashModel,'External'),reply(flashModel,'Cloud.ru',131073),reply(flashModel,'Cloud.ru',100,2401)]){
+ for(const x of [reply(cloudOssModel),reply(flashModel,'External'),reply(flashModel,'Cloud.ru',131073),reply(flashModel,'Cloud.ru',100,8193)]){
   const q=await roundtrip(x);assert.ok(q.error);assert.equal(q.error.usage,undefined);assert.equal(q.posts,1);assert.equal(q.holds,1);
  }
  for(const x of [reply(flashModel,'Cloud.ru',131072),{...reply(),choices:[{finish_reason:'length',message:{role:'assistant',content:'{}'}}]}]){
@@ -74,7 +74,7 @@ test('exact observed family alias is recognized only for the fixed 1214 route; a
   assert.deepEqual(r.value,{value:{ok:true},usage:{inputTokens:41,outputTokens:26,modelVersion:flashModel,wireModel:alias}});
   assert.equal(tokenCost(flashPrice,41,26),4172901n);assert.equal(r.posts,1);assert.equal(r.holds,1);
  }
- for(const v of [reply('deepseek-flash'),reply('DeepSeek-V4.1-Flash'),reply(alias+'-1017'),reply(alias.toLowerCase()),reply(alias,'external'),reply(alias,'Cloud.ru',131073),reply(alias,'Cloud.ru',10,2401)]){
+ for(const v of [reply('deepseek-flash'),reply('DeepSeek-V4.1-Flash'),reply(alias+'-1017'),reply(alias.toLowerCase()),reply(alias,'external'),reply(alias,'Cloud.ru',131073),reply(alias,'Cloud.ru',10,8193)]){
   const r=await roundtrip(v);assert.equal(r.posts,1);assert.equal(r.holds,1);assert.ok(r.error);assert.equal(r.error.usage,undefined);
  }
  const invalid=await roundtrip({...reply(alias),choices:[{finish_reason:'length'}]});

@@ -157,7 +157,19 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
    const schema=actionSchema(step.schemas,step.missing,consultationIntent(e.question)||!!shifted||!!task,step.canUseTools,Math.min(16,step.toolBudget),step.confirmed.map(f=>f.ref),step.requiredFactRefs,true,new Map(step.confirmed.map(f=>[f.ref,f.frames])),new Map(step.schemas.flatMap(e=>e.tool==='calculator.run'&&e.kind?[[e.kind,availableOperands(tools.facts.list(basis).filter(f=>step.confirmed.some(c=>c.ref===f.ref)),e.kind)] as const]:[])),step.relations,step.boundaries);
    const call={phase:'agent_action' as const,protocol:agentVersion,prompt,input:wire,schema};
    if(Buffer.byteLength(assistantWireBody(call,model.bound,'cashneuro-intent-prototype/1'))>policy.maxContextBytes)throw new Error('AGENT_CONTEXT_LIMIT');
-   return (await agentModelCall(model,journal,call,i,deadline)).value;
+   try{return (await agentModelCall(model,journal,call,i,deadline)).value;}
+   catch(error){
+    // A provider reply can be unusable yet fully billed. Publication is safe only
+    // after atomic settlement has committed, never on a bare transport exception.
+    const slot=journal.receipt.calls[i],u=slot?.usage;
+    if(error instanceof Error&&['ASSISTANT_MODEL_ERROR','ASSISTANT_RESPONSE_INVALID'].includes(error.message)&&
+      slot?.phase==='agent_action'&&slot.state==='failed'&&slot.code==='ASSISTANT_RESPONSE_INVALID'&&
+      slot.transport?.code==='BENCH_RESPONSE_INVALID'&&u?.modelVersion===model.bound.modelVersion&&
+      Number.isSafeInteger(u.inputTokens)&&u.inputTokens>=0&&u.inputTokens<=model.bound.inputTokens&&
+      Number.isSafeInteger(u.outputTokens)&&u.outputTokens>=0&&u.outputTokens<=model.bound.outputTokens)
+     throw new Error(slot.transport.responsePhase==='FINISH'&&slot.transport.finishReason==='length'?'AGENT_PAID_COMPLETION_LENGTH':'AGENT_PAID_COMPLETION_INVALID');
+    throw error;
+   }
   }});
  const advice=result.advice,text=adviceText(advice),recentFacts=tools.facts.list(basis).slice(0,32),
   citationIds=[...new Set(recentFacts.flatMap(f=>f.sourceRefs))],memo:AgentMemo={version:agentVersion,requestId:e.requestId,question:e.question,answer:text,date:e.date,

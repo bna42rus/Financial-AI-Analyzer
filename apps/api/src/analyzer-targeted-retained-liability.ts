@@ -65,13 +65,46 @@ export async function assertRetainedRows(db:PoolClient,old:TargetedPermit){
   old.requests.find(r=>r.id===p.priorRequest)!.chatId,old.requests.find(r=>r.id===p.priorRequest)!.chatEpoch]);
  if(r.rowCount!==1)return deny();
 }
-export async function retainedSlot(db:PoolClient,scope:Scope,requests:TargetedPermit['requests']=[]){
+export const settledLengthIncident=Object.freeze({
+ previousRelease:'5537abb326db14b49d5f09da329d007cd14be494',priorRun:'6055f0ed-4a4b-4ad0-8088-e9df56e34311',priorRequest:'936608cd-4aaa-4e8f-a27c-103346baaf54',
+ spentAtoms:'607245326',version:'cashneuro-targeted-length-successor/1',trial:'diag-smoke-09'
+});
+/** Prove this one old call has settled both network slots, has no live lease,
+ * and never published an answer. Do not write a false answer or adjust any money. */
+export async function assertSettledLength(db:PoolClient,old:TargetedPermit){
+ const f=settledLengthIncident;
+ if(old.releaseSha!==f.previousRelease||old.runId!==f.priorRun||old.dataset!=='empty_workspace'||old.campaignCapRub!=='85.07'||old.bound.modelVersion!==flashModel||old.bound.outputTokens!==2400||!isDeepStrictEqual(old.price,flashPrice)||old.requests.length!==4||!old.requests.some(r=>r.id===f.priorRequest))return deny();
+ const {reconcileAgentJob}=await import('./analyzer-native-agent-reconcile.ts'),report=await reconcileAgentJob(db,old);
+ const row=report.results.find(r=>r.id===f.priorRequest);
+ if(report.modelCalls!==2||report.spentAtoms!==f.spentAtoms||report.projectSpentAtoms!==f.spentAtoms||report.heldAtoms!=='0'||report.projectHeldAtoms!=='0'||row?.state!=='uncertain'||row.calls!==2||!('spentAtoms' in row)||row.spentAtoms!==f.spentAtoms||row.heldAtoms!=='0'||report.results.filter(x=>x.state==='unseen').length!==2||report.results.filter(x=>x.state==='reconciled'&&x.calls===0).length!==1)return deny();
+ const data=await db.query(`SELECT t.id FROM finance.analyzer_task_request t JOIN finance.assistant_run s ON (t.user_id,t.id)=(s.user_id,s.request_id)
+ WHERE current_setting('app.user_id',true)=$1 AND t.user_id=$1 AND t.id=$2 AND t.state='pending' AND t.reply IS NULL AND (t.execution_until IS NULL OR t.execution_until<=clock_timestamp())
+ AND NOT EXISTS(SELECT 1 FROM finance.analyzer_message m WHERE m.user_id=t.user_id AND m.id=t.id)
+ AND (s.receipt->>'result') IS NULL AND jsonb_array_length(s.receipt->'calls')=2
+ AND s.receipt#>>'{calls,0,state}'='received' AND s.receipt#>>'{calls,0,usage,inputTokens}'='4950' AND s.receipt#>>'{calls,0,usage,outputTokens}'='535'
+ AND s.receipt#>>'{calls,1,state}'='failed' AND s.receipt#>>'{calls,1,usage,inputTokens}'='5257' AND s.receipt#>>'{calls,1,usage,outputTokens}'='2400'
+ AND s.receipt#>>'{calls,1,code}'='ASSISTANT_RESPONSE_INVALID' AND s.receipt#>>'{calls,1,transport,code}'='BENCH_RESPONSE_INVALID'
+ AND s.receipt#>>'{calls,1,transport,responsePhase}'='FINISH' AND s.receipt#>>'{calls,1,transport,finishReason}'='length'`,[old.userId,f.priorRequest]);if(data.rowCount!==1)return deny();
+}
+export function checkLengthSuccessor(raw:unknown,scope:Scope,old:TargetedPermit,oldHash:string,previousHash:string){
+ const f=settledLengthIncident,p=priorFlashIncident;if(old.releaseSha!==f.previousRelease||old.runId!==f.priorRun||old.dataset!=='empty_workspace'||old.userId!==scope.userId||('budgetCohort' in scope&&!cohortFields.every(k=>old[k]===scope[k]))||old.campaignCapRub!=='85.07'||!validUUID(scope.campaignId)||[old.runId,old.campaignId,p.priorRun].includes(scope.campaignId)||!/^[a-f0-9]{40}$/u.test(scope.releaseSha)||(scope.releaseSha===p.previousRelease||scope.releaseSha===f.previousRelease)||!/^(?:0|[1-9]\d?)(?:\.\d{1,2})?$/u.test(scope.campaignCapRub)||rubAmount(scope.campaignCapRub)<=0n||rubAmount(scope.campaignCapRub)>84470000000n||BigInt(p.retainedAtoms)+BigInt(p.previousSpentAtoms)+BigInt(p.probeCeilingAtoms)+BigInt(f.spentAtoms)+rubAmount(scope.campaignCapRub)>100000000000n||!isDeepStrictEqual(raw,{...f,oldPermitSha256:oldHash,priorCertificateHash:previousHash,successor:scope.campaignId,nextSha:scope.releaseSha,capRub:scope.campaignCapRub}))return deny();
+}
+export async function retainedSlot(db:PoolClient,scope:Scope,requests:TargetedPermit['requests']=[],verifiedDormant?:Set<string>){
  if(!validUUID(scope.campaignId))return deny();
  const raw=await rootFile('agent-retained-liability-'+scope.campaignId+'.json',true);if(!raw)return null;
  const p=priorFlashIncident,oldRaw=await rootFile('agent-targeted-authorization-'+p.priorRun+'.json');
  if(!oldRaw||JSON.parse((await rootFile('paused-'+p.priorRun))!.toString())!==1)return deny();
  const old=parseTargetedPermit(JSON.parse(oldRaw.toString()));
- checkRetainedAuthority(JSON.parse(raw.toString()),scope,old,nativeHash(oldRaw));
+ const cert=JSON.parse(raw.toString());
+ if(cert?.version===settledLengthIncident.version){
+  const f=settledLengthIncident,raw08=await rootFile('agent-targeted-authorization-'+f.priorRun+'.json');
+  if(!raw08||JSON.parse((await rootFile('paused-'+f.priorRun))!.toString())!==1)return deny();
+  const paid=parseTargetedPermit(JSON.parse(raw08.toString())),priorCert=await rootFile('agent-retained-liability-'+paid.campaignId+'.json');
+  if(!priorCert||old.userId!==scope.userId||scope.campaignId===old.campaignId||requests.some(n=>paid.requests.some(o=>o.id===n.id||o.chatId===n.chatId)))return deny();
+  checkRetainedAuthority(JSON.parse(priorCert.toString()),paid,old,nativeHash(oldRaw));
+  checkLengthSuccessor(cert,scope,paid,nativeHash(raw08),nativeHash(priorCert));
+  await assertSettledLength(db,paid);verifiedDormant?.add(f.priorRequest);
+ }else checkRetainedAuthority(cert,scope,old,nativeHash(oldRaw));
  if(requests.some(n=>old.requests.some(o=>o.id===n.id||o.chatId===n.chatId)))return deny();
  const role=(await db.query("SELECT current_database()='finance_staging' AND current_user='finance_api' AS ok")).rows[0];if(!role?.ok)return deny();
  await assertRetainedRows(db,old);return p.priorRequest;

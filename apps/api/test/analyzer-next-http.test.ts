@@ -61,6 +61,10 @@ const fetcher: typeof fetch = async (_url, options) => {
   await onDispatch?.();
   if (behavior === 'timeout') throw Error('synthetic-timeout');
   if (behavior === 'unavailable') return new Response(null,{status:503});
+  if((behavior==='flash-length-second'&&calls===2)||(behavior==='historic-length-second'&&calls===2)){
+   const b=JSON.parse(body),output=behavior==='historic-length-second'?2400:8192;assert.equal(b.max_completion_tokens,output);
+   return new Response(JSON.stringify({model:'deepseek-ai/DeepSeek-V4.1-Flash',usage:{prompt_tokens:5257,completion_tokens:output,total_tokens:5257+output},choices:[{finish_reason:'length',message:{role:'assistant',content:'{"kind":"finish","answer":"RAW_TRUNCATED',tool_calls:[]}}]}));
+  }
   let value: any;
   if(input.protocol==='cashneuro-agent/1'&&agentResponder){value=agentResponder(input);}
   else if(input.version===nextReviewVersion){value={version:nextReviewVersion,decision:reviewAccepted?'accept':'reject',conditions:(reviewEvidence??[input.question]).map(quote=>({quote,covered:reviewAccepted})),...(input.mode==='cashneuro-open-concept/1'?{explanation:conceptAnswer??''}:{})};}
@@ -72,7 +76,7 @@ const fetcher: typeof fetch = async (_url, options) => {
     value = outputs.shift();
     if (value?.version) activePlan = value;
   }
-  return new Response(JSON.stringify({ model: behavior==='wrong-wire-model'?'other/revision':JSON.parse(String(options?.body)).model==='deepseek-ai/DeepSeek-V4.1-Flash-1214'?'deepseek-ai/DeepSeek-V4.1-Flash':JSON.parse(String(options?.body)).model, usage: { prompt_tokens: 500, completion_tokens: 50, total_tokens: 550 },
+  return new Response(JSON.stringify({ model: behavior==='wrong-wire-model'?'other/revision':JSON.parse(String(options?.body)).model==='deepseek-ai/DeepSeek-V4.1-Flash-1214'?'deepseek-ai/DeepSeek-V4.1-Flash':JSON.parse(String(options?.body)).model, usage: behavior==='historic-length-second'? {prompt_tokens:4950,completion_tokens:535,total_tokens:5485}:{ prompt_tokens: 500, completion_tokens: 50, total_tokens: 550 },
     choices: [{ finish_reason: 'stop', message: { role: 'assistant', tool_calls: [], content: behavior === 'invalid-json' ? '{broken' : JSON.stringify(value) } }] }));
 };
 function provider(flash=false) { return createTestAssistantProvider(pg.finance, fetcher, { projectId: 'test/analyzer-next-http', projectPeriodStart: '2020-01-01T00:00:00Z', projectPeriodEnd: '2100-01-01T00:00:00Z', projectLimitRub: '45' },undefined,undefined,'ready',false,flash); }
@@ -6687,7 +6691,7 @@ test('F: legacy unlimited staging project is not monetary authorization for an a
  }finally{await app.close();}
 });
 
-async function localNativeAgent(targeted=false,releaseSha='a'.repeat(40)){
+async function localNativeAgent(targeted=false,releaseSha='a'.repeat(40),historical=false){
  const {createNativeAgentLocalHarness,syntheticStrongWorkspace}=await import('../src/analyzer-assistant-provider.ts');
  const {defaultNativeLimits}=await import('../src/analyzer-native-agent-inventory.ts');
  const {parseNativeAgentPermit,nativeAgentQuote,nativeAgentVersion,nativeHash}=await import('../../../packages/analyzer/src/agent/native-permit.ts');
@@ -6695,7 +6699,7 @@ async function localNativeAgent(targeted=false,releaseSha='a'.repeat(40)){
  const ro=async<T>(fn:(c:PoolClient)=>Promise<T>)=>{const db=await pg.finance.connect();try{await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await db.query("SELECT set_config('app.user_id','first',true)");return await fn(db);}finally{await db.query('ROLLBACK');db.release();}};
  await pg.owner.query("TRUNCATE finance.workspace CASCADE");await within(async db=>{generation=(await financeView(db,'first')).generation;});
  await request('/finance/assistant-profile',{timezone:'Europe/Moscow'});
- const base=provider(targeted),stable={releaseSha,sourceSha256:'b'.repeat(64),manifestSha256:targeted?'5c61b470cdce4f265d860953cda768397e40637720c586fe97c32cbcf131976e':'c'.repeat(64)},permits=new Map<string,any>();
+ const base=historical?createTestAssistantProvider(pg.finance,fetcher,{projectId:'test/analyzer-next-http',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'},undefined,undefined,'ready',false,true,true):provider(targeted),stable={releaseSha,sourceSha256:'b'.repeat(64),manifestSha256:targeted?'5c61b470cdce4f265d860953cda768397e40637720c586fe97c32cbcf131976e':'c'.repeat(64)},permits=new Map<string,any>();
  let now=new Date(),stop=false,webHash:string|null=null;
  const port={...stable,now:()=>now,freeWeb:async()=>({digest:webHash??'',config:{searchEndpoint:'https://search.provider.org/search',officialHosts:['cbr.ru']}}),read:async(id:string)=>{const a=permits.get(id);return a&&!stop?{permit:a,binding:nativeHash(JSON.stringify(a))}:undefined;},synthetic:async(db:PoolClient,u:string,a:{dataset:string})=>a.dataset==='empty_workspace'&&await syntheticStrongWorkspace(db,u)};
  const harness=createNativeAgentLocalHarness(base,port,targeted?port:undefined);const app=await createServer({...config,assistantProvider:harness});
@@ -7156,7 +7160,7 @@ test('Flash retained liability: real unknown receipt stays fully booked; only ex
  const {parseTargetedPermit,targetedVersion,nativeHash}=await import('../../../packages/analyzer/src/agent/native-permit.ts');
  const {reconcileAgentJob}=await import('../src/analyzer-native-agent-reconcile.ts');
  const {assertUserDispatchCapacity}=await import('../src/assistant-db-accounting.ts');
- const x=await localNativeAgent(true,p.previousRelease);
+ const x=await localNativeAgent(true,p.previousRelease,true);
  try{
   const b={...await body(),id:p.priorRequest,text:'Помоги спланировать резерв: сравни два способа накопления.'};
   const form=await x.make(b,3,{campaignId:randomUUID(),cap:'88.61'}),{offlineSha256:_,...rest}=form;
@@ -7177,5 +7181,53 @@ test('Flash retained liability: real unknown receipt stays fully booked; only ex
   await assert.rejects(x.ro(db=>assertUserDispatchCapacity(db,'first',true,randomUUID(),'agent_0')),/RECONCILIATION_REQUIRED/);
   x.setPause(true);assert.equal((await send()).statusCode,403);assert.equal(calls,1);
   assert.deepEqual(await x.ro(db=>reconcileAgentJob(db,old)),oldReport);
+ }finally{await x.app.close();}
+});
+
+test('A10: known billed length after valid reference actions is terminal; replay never spends; fresh independent scenario proceeds',async()=>{
+ const {readFileSync}=await import('node:fs'),{targetedVersion,parseTargetedPermit}=await import('../../../packages/analyzer/src/agent/native-permit.ts');
+ const {reconcileAgentJob}=await import('../src/analyzer-native-agent-reconcile.ts');
+ const suites=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8')).datasets.empty_workspace;
+ const x=await localNativeAgent(true);try{
+  const b={...await body(),text:suites.find((s:any)=>s.id==='housing-advice').turns[0].text};
+  const form=await x.make(b,3),{offlineSha256:_,...rest}=form;
+  const permit=parseTargetedPermit({...rest,version:targetedVersion,targetedSha256:'c'.repeat(64)});x.permits.set(permit.runId,permit);
+  const post=(payload:typeof b,run:string)=>x.app.fastify.inject({method:'POST',url:'/finance/analyzer-targeted-smoke',remoteAddress:'127.0.0.1',payload,headers:{origin:config.origin,cookie,host:'127.0.0.1:3000','content-type':'application/json','x-cashneuro-agent-targeted-run':run}});
+  behavior='flash-length-second';agentResponder=()=>({kind:'tools',calls:['deposit_insurance','investment_risks'].map(topic=>({tool:'sources.reference',args:{kind:'official_guidance',topic}}))});
+  const out=await post(b,permit.runId);assert.equal(out.statusCode,200,out.body);assert.equal(out.json().result.status,'unavailable',out.body);assert.equal(calls,2);assert.doesNotMatch(out.body,/RAW_TRUNCATED/);
+  const report=await x.ro(db=>reconcileAgentJob(db,permit));assert.equal(report.results[0]!.state,'reconciled');assert.equal(report.heldAtoms,'0');assert.equal(report.modelCalls,2);
+  assert.equal(report.projectSpentAtoms,report.spentAtoms);assert.ok(BigInt(report.spentAtoms)>0n);const obs=report.results[0]!;assert.ok('answerOrigin' in obs);assert.equal(obs.answerOrigin,'server_partial');
+  assert.ok(obs.actionIssues.some((i:any)=>i.code==='AGENT_PAID_COMPLETION_LENGTH'));
+  assert.equal((await post(b,permit.runId)).statusCode,200);assert.equal(calls,2);
+  const nb={...await body(),text:suites.find((s:any)=>s.id==='local-deposit').turns[0].text},next=await x.make(nb,3),{offlineSha256:_a,...n}=next;
+  const np=parseTargetedPermit({...n,version:targetedVersion,targetedSha256:'c'.repeat(64)});x.permits.set(np.runId,np);
+  behavior='normal';const later=await post(nb,np.runId);assert.equal(later.statusCode,200,later.body);assert.equal(later.json().result.status,'completed');assert.equal(calls,2);
+ }finally{await x.app.close();}
+});
+
+test('A10: read-only recovery proves old two-slot length incident without releasing or synthesising a reply',async()=>{
+ const {readFileSync}=await import('node:fs'),{targetedVersion,parseTargetedPermit}=await import('../../../packages/analyzer/src/agent/native-permit.ts');
+ const {settledLengthIncident:f,assertSettledLength,checkLengthSuccessor}=await import('../src/analyzer-targeted-retained-liability.ts');
+ const suites=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8')).datasets.empty_workspace;
+ const x=await localNativeAgent(true,f.previousRelease,true);try{
+  const b={...await body(),id:f.priorRequest,text:suites.find((s:any)=>s.id==='housing-advice').turns[0].text};
+  const first={...await body(),text:suites.find((s:any)=>s.id==='local-deposit').turns[0].text};
+  const options={campaignId:randomUUID(),cap:'85.07'},form=await x.make(b,3,options),firstForm=await x.make(first,3,options);
+  const {offlineSha256:_,...rest}=form,requests=[...firstForm.requests,...form.requests,...[1,2].map(()=>({...form.requests[0]!,id:randomUUID(),chatId:randomUUID()}))];
+  const p=parseTargetedPermit({...rest,runId:f.priorRun,requests,quoteAtoms:String(BigInt(form.quoteAtoms)*4n),version:targetedVersion,targetedSha256:'c'.repeat(64)});x.permits.set(p.runId,p);
+  const post=(payload:Omit<typeof b,'id'>&{id:string})=>x.app.fastify.inject({method:'POST',url:'/finance/analyzer-targeted-smoke',remoteAddress:'127.0.0.1',payload,headers:{origin:config.origin,cookie,host:'127.0.0.1:3000','content-type':'application/json','x-cashneuro-agent-targeted-run':p.runId}});
+  const local=await post(first);assert.equal(local.statusCode,200,local.body);assert.equal(calls,0);
+  // Only in the isolated PG fixture: simulate the pre-fix process failing its final commit
+  // after independently committed provider receipts. Never edit historical cost/receipts.
+  await pg.owner.query(`CREATE FUNCTION finance.a10_test_abort() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='${f.priorRequest}'::uuid AND NEW.state='completed' THEN RAISE EXCEPTION 'SYNTHETIC_OLD_PUBLISH_ABORT'; END IF; RETURN NEW; END $$; CREATE TRIGGER a10_test_abort BEFORE UPDATE ON finance.analyzer_task_request FOR EACH ROW EXECUTE FUNCTION finance.a10_test_abort()`);
+  try{behavior='historic-length-second';agentResponder=()=>({kind:'tools',calls:['deposit_insurance','investment_risks'].map(topic=>({tool:'sources.reference',args:{kind:'official_guidance',topic}}))});await post(b);}
+  finally{await pg.owner.query('DROP TRIGGER a10_test_abort ON finance.analyzer_task_request; DROP FUNCTION finance.a10_test_abort()');}
+  assert.equal(calls,2);const advance=(db:PoolClient)=>({query:(sql:string,args:unknown[])=>db.query(sql.replaceAll('clock_timestamp()',"(clock_timestamp()+interval '1 day')"),args)}) as PoolClient;
+  await x.ro(db=>assertSettledLength(advance(db),p));
+  const scope={...p,releaseSha:'d'.repeat(40),campaignId:randomUUID(),campaignCapRub:'84.47'},hash='e'.repeat(64),prior='f'.repeat(64);
+  const record={...f,oldPermitSha256:hash,priorCertificateHash:prior,successor:scope.campaignId,nextSha:scope.releaseSha,capRub:scope.campaignCapRub};
+  checkLengthSuccessor(record,scope,p,hash,prior);
+  for(const [cert,next] of [[{...record,spentAtoms:'0'},scope],[record,{...scope,campaignCapRub:'84.48'}],[record,{...scope,budgetCohort:'3'.repeat(64)}],[{...record,priorCertificateHash:'other'},scope]] as const)assert.throws(()=>checkLengthSuccessor(cert,next,p,hash,prior));
+  assert.equal((await pg.owner.query('SELECT reply FROM finance.analyzer_task_request WHERE id=$1',[b.id])).rows[0].reply,null);
  }finally{await x.app.close();}
 });

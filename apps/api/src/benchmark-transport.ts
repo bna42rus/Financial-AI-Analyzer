@@ -1,4 +1,4 @@
-import {cloudOssModel,deepSeekStrongPilotProfile,flashPrice,flashContext,flashInputBound,flashModel,flashReportedAlias,flashRoute} from '../../../packages/analyzer/src/cloud-model-prices.ts';
+import {cloudOssModel,deepSeekStrongPilotProfile,flashPrice,flashContext,flashInputBound,flashModel,flashReportedAlias,flashOutputBound,flashRoute} from '../../../packages/analyzer/src/cloud-model-prices.ts';
 import { object } from '../../../packages/finance-core/src/model.ts';
 import { usageTokens } from '../../../packages/analyzer/src/cost.ts';
 import type { TokenPrice, Usage, DispatchBound } from '../../../packages/analyzer/src/cost.ts';
@@ -141,7 +141,7 @@ export function createBenchmarkTransport(candidate: Candidate, credentials: unkn
 export {deepSeekStrongPilotProfile};
 // Distinct live analyzer adapter, not an alias of the historical benchmark candidate.
 export function createFlashCompletionTransport(credentials:unknown,fetcher:typeof fetch,build:CompletionBody,maxBytes:number){
- return createCompletionTransport({provider:'cloud',model:flashModel,contextTokens:flashContext,price:flashPrice},credentials,fetcher,'empty-tools',build,90000,maxBytes,{inputTokens:flashInputBound,outputTokens:2400}).transport;
+ return createCompletionTransport({provider:'cloud',model:flashModel,contextTokens:flashContext,price:flashPrice},credentials,fetcher,'empty-tools',build,90000,maxBytes,{inputTokens:flashInputBound,outputTokens:flashOutputBound}).transport;
 }
 
 type CompletionBody=(bound:DispatchBound,prompt:string,input:unknown,schema:unknown)=>string;

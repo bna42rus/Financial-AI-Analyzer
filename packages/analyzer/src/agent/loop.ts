@@ -136,7 +136,15 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
    results:observed.map(r=>({tool:r.toolId,status:r.status,facts:r.facts.filter(f=>!hidden.has(f.ref)).map(f=>f.ref),warnings:r.warnings,...(r.web?.candidates?{candidates:r.web.candidates.map(c=>({ref:c.ref,title:c.title,host:new URL(c.url).hostname,authority:c.authority}))}:{})})),...(repair?{wireCorrection:repair}:{})};
   if(new TextEncoder().encode(agentSystemPrompt+JSON.stringify(context)).length>p.limits.maxContextBytes)return finish('AGENT_CONTEXT_LIMIT');
   let raw:unknown;try{raw=await p.ask(i,agentSystemPrompt,context);calls++;}catch(e){
-   const code=safeCode(e);if(['AGENT_CONTEXT_LIMIT','ASSISTANT_REQUEST_CONTEXT_LIMIT'].includes(code))return finish('AGENT_CONTEXT_LIMIT');
+   const code=safeCode(e);
+   if(code==='AGENT_PAID_COMPLETION_LENGTH'||code==='AGENT_PAID_COMPLETION_INVALID'){
+    // Never salvage truncated provider text or count a server template as model success.
+    // Unknown delivery, journal/authority errors and unproved usage still propagate.
+    issues.push({step:i,code,path:'provider.finish'});
+    return {origin:'server_partial',modelCalls:calls+1,toolCalls:steps,issues,
+     advice:{version:agentVersion,status:'unavailable',blocks:[{kind:'conclusion',text:code==='AGENT_PAID_COMPLETION_LENGTH'?'Модель не завершила ответ в пределах лимита длины.':'Модель не вернула пригодный ответ.'},{kind:'limitation',text:'Итог не подтверждён. Автоматического повтора не было.'}],sources:[],nextSteps:[],unresolved:[]}};
+   }
+   if(['AGENT_CONTEXT_LIMIT','ASSISTANT_REQUEST_CONTEXT_LIMIT'].includes(code))return finish('AGENT_CONTEXT_LIMIT');
    if(['ASSISTANT_TURN_DEADLINE','AGENT_DEADLINE'].includes(code))return finish('AGENT_DEADLINE');
    if(code==='ASSISTANT_MODEL_UNAVAILABLE')return finish('AGENT_MODEL_UNAVAILABLE');
    if(['AI_PROJECT_COST_EXHAUSTED','AI_USER_COST_EXHAUSTED','AI_ALLOWANCE_EXHAUSTED'].includes(code))return finish('AGENT_COST_LIMIT');throw e;

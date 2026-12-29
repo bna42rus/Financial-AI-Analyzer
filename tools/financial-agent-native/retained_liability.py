@@ -6,7 +6,7 @@ INC=dict(previousRelease='b8cddaea8ffaf7d3bf5c946cecfd4e413333b129',
  priorRun='83778d8e-795a-4421-9e15-65308f61404d',priorRequest='01440667-8c7d-4d2f-80b4-72bf130405c1',
  retainedAtoms='3492555879',previousSpentAtoms='11387666660',probeCeilingAtoms='40000000',
  version='cashneuro-targeted-retained-exposure/1',disposition='revoked_no_resend_cost_unknown',trial='diag-smoke-08')
-def handover(m,io,marker,create):
+def _historic07(m,io,marker,create):
  a=io.a;need=m.need;oldfile=m.STATE/INC['previousRelease']/'smoke-v1'/'diag-smoke-07'/'campaign.json'
  need(a.trial==INC['trial'] and a.package=='smoke-v1' and a.dataset=='all' and a.slots==3 and m.core.atoms(a.max_rub)<=85070000000 and not a.reviewed_free_public_search and not io.file.exists(),'AGENT_RETAINED_SCOPE_DENIED')
  need(json.loads(m.read(marker))=={'closed':False,'trialPath':str(oldfile)},'AGENT_RETAINED_PRIOR_MARKER_CHANGED')
@@ -35,3 +35,36 @@ def handover(m,io,marker,create):
  need(json.loads(m.read(oldfile.parent/'cancelled.json'))=={'cancelled':True} and json.loads(m.read(m.PERMITS/('paused-'+run)))==1 and json.loads(m.read(m.PERMITS/('agent-retained-liability-'+successor+'.json')))==certificate,'AGENT_RETAINED_PREPARE_REQUIRED')
  io.retainedCampaign=successor
  m.show({'priorRun':run,'priorDispatch':'revoked_no_resend','priorUsage':'unknown','priorHeldRub':'3.492555879','priorSettledRub':'11.38766666','probeCeilingRub':'0.04','newCapRub':a.max_rub,'paidCallsAdded':0})
+
+# New campaign only: first record stays unknown/held. Second incident is fully
+# billed but without a published answer. Neither former request gets resent.
+FIN=dict(previousRelease='5537abb326db14b49d5f09da329d007cd14be494',
+ priorRun='6055f0ed-4a4b-4ad0-8088-e9df56e34311',priorRequest='936608cd-4aaa-4e8f-a27c-103346baaf54',
+ spentAtoms='607245326',version='cashneuro-targeted-length-successor/1',trial='diag-smoke-09')
+def handover(m,io,marker,create):
+ a=io.a;need=m.need;run=FIN['priorRun'];rid=FIN['priorRequest']
+ olddir=m.STATE/FIN['previousRelease']/'smoke-v1'/'diag-smoke-08'
+ oldfile=olddir/'campaign.json'
+ need(a.trial==FIN['trial'] and a.package=='smoke-v1' and a.dataset=='all' and a.slots==3 and 0<m.core.atoms(a.max_rub)<=84470000000 and not a.reviewed_free_public_search and not io.file.exists(),'AGENT_RETAINED_SCOPE_DENIED')
+ need(json.loads(m.read(marker))=={'closed':False,'trialPath':str(oldfile)},'AGENT_RETAINED_PRIOR_MARKER_CHANGED')
+ st=json.loads(m.read(oldfile));need(st['sha']==FIN['previousRelease'] and st['trial']=='diag-smoke-08' and st['package']=='smoke-v1' and st['manifest']==io.meta['manifestSha256'] and st['capRub']=='85.07' and st['price']==io.price and not st['closed'] and len(st['jobs'])==1,'AGENT_RETAINED_PRIOR_PLAN_CHANGED')
+ j=st['jobs'][0];raw=m.read(m.PERMITS/('agent-targeted-authorization-'+run+'.json'),32768);p=json.loads(raw)
+ need(j['ds']=='empty_workspace' and j['run']==run and j['state']=='approved' and p==j['permit'] and p['runId']==run and p['releaseSha']==st['sha'] and p['userId']==io.resolve('empty_workspace') and p['campaignId']==st['campaignId'] and p['campaignCapRub']==st['capRub'] and len(p['requests'])==4 and p['price']==io.price,'AGENT_RETAINED_PRIOR_PERMIT_CHANGED')
+ need(len(j['turns'])==2 and j['turns'].get(rid)=={'status':'send_requested'} and sum(t.get('status')=='PASS' and t.get('case')=='local-deposit' for t in j['turns'].values())==1,'AGENT_RETAINED_PRIOR_DISPATCH_CHANGED')
+ rec=io.report(j);results=rec['results'];cost=FIN['spentAtoms']
+ need(rec['modelCalls']==2 and rec['spentAtoms']==rec['projectSpentAtoms']==cost and rec['heldAtoms']==rec['projectHeldAtoms']=='0' and len(results)==4 and sum(x['state']=='uncertain' and x['id']==rid and x['calls']==2 and x['spentAtoms']==cost and x['heldAtoms']=='0' for x in results)==1 and sum(x['state']=='unseen' for x in results)==2 and sum(x['state']=='reconciled' and x['calls']==0 for x in results)==1,'AGENT_RETAINED_PRIOR_ACCOUNTING_CHANGED')
+ first=m.PERMITS/('agent-targeted-authorization-'+INC['priorRun']+'.json');oldraw=m.read(first,32768)
+ cert=m.PERMITS/('agent-retained-liability-'+st['campaignId']+'.json');previous=json.loads(m.read(cert))
+ need(previous=={**INC,'oldPermitSha256':m.sha(oldraw),'successor':st['campaignId'],'nextSha':st['sha'],'capRub':'85.07'} and json.loads(m.read(m.PERMITS/('paused-'+INC['priorRun'])))==1,'AGENT_RETAINED_CHAIN_CHANGED')
+ need(io.node('settled-length-check',dict(dsn=io.env['DATABASE_URL'],userId=p['userId'],permit=p,previousPermit=json.loads(oldraw)))=={'held':INC['retainedAtoms'],'settled':cost},'AGENT_RETAINED_PRIOR_NOT_DORMANT')
+ path=olddir/'retained-successor.json';need(create or path.exists(),'AGENT_RETAINED_PREPARE_REQUIRED');saved=json.loads(m.read(path)) if path.exists() else None
+ successor=saved['successor'] if saved else str(uuid.uuid4());need(str(uuid.UUID(successor))==successor and successor not in (run,st['campaignId'],INC['priorRun'],json.loads(oldraw)['campaignId']),'AGENT_RETAINED_SCOPE_DENIED')
+ certificate={**FIN,'oldPermitSha256':m.sha(raw),'priorCertificateHash':m.sha(m.read(cert)),'successor':successor,'nextSha':a.sha,'capRub':a.max_rub}
+ need(saved is None or saved==certificate,'AGENT_RETAINED_SUCCESSOR_ALREADY_BOUND')
+ if create:
+    m.write(path,certificate,True);m.write(olddir/'cancelled.json',{'cancelled':True},True)
+    m.write(m.PERMITS/('paused-'+run),1,True,True)
+    m.write(m.PERMITS/('agent-retained-liability-'+successor+'.json'),certificate,True,True)
+ need(json.loads(m.read(olddir/'cancelled.json'))=={'cancelled':True} and json.loads(m.read(m.PERMITS/('paused-'+run)))==1 and json.loads(m.read(m.PERMITS/('agent-retained-liability-'+successor+'.json')))==certificate,'AGENT_RETAINED_PREPARE_REQUIRED')
+ io.retainedCampaign=successor
+ m.show({'priorRun':run,'priorDispatch':'revoked_no_resend','settledRub':'0.607245326','earlierHoldRub':'3.492555879','newCapRub':a.max_rub,'paidCallsAdded':0})

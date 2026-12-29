@@ -63,7 +63,7 @@ class Tests(unittest.TestCase):
         ch={'id':str(uuid.uuid4()),'epoch':str(uuid.uuid4()),'ids':[str(uuid.uuid4())]};j=dict(run=str(uuid.uuid4()),cases=[suite[0]['id']],chats=[ch],ds=ds,remainingCapRub='100')
         f=[owner,str(uuid.uuid4()),'3',0,None,'f'*64,'9'*64]
         price=dict(c.FLASH_PRICE)
-        bound={'modelVersion':'deepseek-ai/DeepSeek-V4.1-Flash-1214','inputTokens':131072,'outputTokens':2400}
+        bound={'modelVersion':'deepseek-ai/DeepSeek-V4.1-Flash-1214','inputTokens':131072,'outputTokens':8192}
         x=dict(package='smoke-v1',ids=j['cases'],slots=1,dataset=ds,chats=j['chats'],userId=owner,runId=j['run'],sha=s['sha'],source=s['source'],price=price,capRub='100',evidenceHash=s['evidence'],
             fixture=dict(generation=f[1],dataRevision=f[2],globalRevision=f[3],sealSha256=None,parentScope=f[5],budgetCohort=f[6]),campaignId=s['campaignId'],campaignCapRub='100',campaignStartsAt=start,campaignExpiresAt=end,startsAt=start,expiresAt=end)
         p=json.loads(subprocess.check_output(['node','--import','tsx','src/analyzer-native-agent-cli.ts','draft'],input=json.dumps(x).encode(),cwd=root/'apps/api'))

@@ -1,4 +1,4 @@
-import {flashModel,isFlashPrice} from '../cloud-model-prices.ts';
+import {flashModel,flashOutputBound,isFlashPrice} from '../cloud-model-prices.ts';
 /** Distinct operator authority, never interchangeable with legacy 1–3-slot
  * acceptance or with an ordinary paid account. Contains no password or text. */
 import {createHash} from 'node:crypto';
@@ -21,7 +21,7 @@ const keys=(a:unknown,v:string)=>!!a&&typeof a==='object'&&!Array.isArray(a)&&Ob
 const is=(r:RegExp,v:unknown)=>typeof v==='string'&&r.test(v);
 const stamp=(v:unknown)=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
 export function nativeAgentQuote(n:number,max:number,b:DispatchBound,p:TokenPrice){
- if(!Number.isSafeInteger(n)||n<1||n>25||!Number.isSafeInteger(max)||max<1||max>8||!keys(b,'modelVersion inputTokens outputTokens')||!['openai/gpt-oss-120b',flashModel].includes(b.modelVersion)||b.modelVersion===flashModel&&(!isFlashPrice(p)||b.inputTokens!==131072||b.outputTokens!==2400)||![b.inputTokens,b.outputTokens].every(v=>Number.isSafeInteger(v)&&v>0&&v<=1048576))return denyNative();
+ if(!Number.isSafeInteger(n)||n<1||n>25||!Number.isSafeInteger(max)||max<1||max>8||!keys(b,'modelVersion inputTokens outputTokens')||!['openai/gpt-oss-120b',flashModel].includes(b.modelVersion)||b.modelVersion===flashModel&&(!isFlashPrice(p)||b.inputTokens!==131072||![2400,flashOutputBound].includes(b.outputTokens))||![b.inputTokens,b.outputTokens].every(v=>Number.isSafeInteger(v)&&v>0&&v<=1048576))return denyNative();
  return BigInt(n)*BigInt(max)*tokenCost(tokenPrice(p),b.inputTokens,b.outputTokens);
 }
 function parseScope(v:unknown,diagnostic:boolean):AgentSpendScope{

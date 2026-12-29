@@ -2,7 +2,7 @@
 import hashlib,json,runpy,tempfile,types,unittest,uuid
 from pathlib import Path
 src=Path(__file__).parent
-ns=runpy.run_path(str(src/'retained_liability.py'));p=ns['INC'];handover=ns['handover']
+ns=runpy.run_path(str(src/'retained_liability.py'));p=ns['INC'];handover=ns['_historic07']
 core=types.SimpleNamespace(**{k:v for k,v in runpy.run_path(str(src/'campaign.py')).items() if not k.startswith('_')})
 N=types.SimpleNamespace
 class Retained(unittest.TestCase):
@@ -37,3 +37,31 @@ class Retained(unittest.TestCase):
    with self.assertRaisesRegex(ValueError,'SCOPE_DENIED'):handover(m,io,marker,True)
    io.a.max_rub=cap;write(marker,{'trialPath':str(state/'unknown-job'),'closed':False})
    with self.assertRaisesRegex(ValueError,'PRIOR_MARKER_CHANGED'):handover(m,io,marker,True)
+ def test_length_handover_keeps_both_old_records_and_rejects_mismatches(self):
+  f=ns['FIN'];fn=ns['handover']
+  with tempfile.TemporaryDirectory() as td:
+   root=Path(td);state=root/'s';perm=root/'p';perm.mkdir();path=state/f['previousRelease']/'smoke-v1'/'diag-smoke-08';path.mkdir(parents=True)
+   sha=lambda b:hashlib.sha256(b).hexdigest()
+   def write(path,v,exclusive=False,public=False):
+    if exclusive and path.exists():self.assertEqual(json.loads(path.read_bytes()),v)
+    else:path.write_text(json.dumps(v))
+   m=N(need=core.need,core=core,STATE=state,PERMITS=perm,read=lambda f,*_:f.read_bytes(),sha=sha,write=write,show=lambda v:None)
+   owner='isolated';run=f['priorRun'];rid=f['priorRequest'];previous=str(uuid.uuid4());old07=dict(campaignId=str(uuid.uuid4()))
+   auth07=perm/('agent-targeted-authorization-'+p['priorRun']+'.json');write(auth07,old07);write(perm/('paused-'+p['priorRun']),1)
+   chain={**p,'oldPermitSha256':sha(auth07.read_bytes()),'successor':previous,'nextSha':f['previousRelease'],'capRub':'85.07'}
+   write(perm/('agent-retained-liability-'+previous+'.json'),chain)
+   permit=dict(userId=owner,runId=run,campaignId=previous,campaignCapRub='85.07',releaseSha=f['previousRelease'],requests=[{},{},{},{}],price='P')
+   auth08=perm/('agent-targeted-authorization-'+run+'.json');write(auth08,permit)
+   j=dict(run=run,ds='empty_workspace',state='approved',permit=permit,turns={rid:{'status':'send_requested'},'local':{'status':'PASS','case':'local-deposit'}})
+   st=dict(sha=f['previousRelease'],trial='diag-smoke-08',package='smoke-v1',manifest='M',capRub='85.07',price='P',closed={},jobs=[j],campaignId=previous)
+   campaign=path/'campaign.json';write(campaign,st);before=campaign.read_bytes();marker=state/'active-trial.json';write(marker,{'closed':False,'trialPath':str(campaign)})
+   r=dict(modelCalls=2,spentAtoms=f['spentAtoms'],projectSpentAtoms=f['spentAtoms'],heldAtoms='0',projectHeldAtoms='0',results=[dict(id=rid,state='uncertain',calls=2,spentAtoms=f['spentAtoms'],heldAtoms='0'),dict(state='reconciled',calls=0),dict(state='unseen'),dict(state='unseen')])
+   io=N(a=N(trial=f['trial'],sha='f'*40,slots=3,dataset='all',package='smoke-v1',max_rub='84.47',reviewed_free_public_search=False),meta={'manifestSha256':'M'},price='P',resolve=lambda d:owner,env={'DATABASE_URL':'fake'},file=state/'new'/'campaign.json',report=lambda _:r,node=lambda mode,body:{'held':p['retainedAtoms'],'settled':f['spentAtoms']} if mode=='settled-length-check' else None)
+   r['projectHeldAtoms']='1'
+   with self.assertRaisesRegex(ValueError,'ACCOUNTING_CHANGED'):fn(m,io,marker,True)
+   self.assertFalse((path/'cancelled.json').exists());r['projectHeldAtoms']='0'
+   fn(m,io,marker,True);successor=io.retainedCampaign;fn(m,io,marker,False);self.assertEqual(successor,io.retainedCampaign)
+   self.assertEqual(campaign.read_bytes(),before);self.assertEqual(json.loads(auth08.read_bytes()),permit)
+   self.assertEqual(json.loads((perm/('paused-'+run)).read_bytes()),1);self.assertEqual(json.loads((perm/('paused-'+p['priorRun'])).read_bytes()),1)
+   io.a.max_rub='84.48'
+   with self.assertRaisesRegex(ValueError,'SCOPE_DENIED'):fn(m,io,marker,True)

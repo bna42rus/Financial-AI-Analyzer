@@ -1,4 +1,4 @@
-import {flashModel,flashRoute,flashInputBound} from '../../../packages/analyzer/src/cloud-model-prices.ts';
+import {flashModel,flashOutputBound,flashRoute,flashInputBound} from '../../../packages/analyzer/src/cloud-model-prices.ts';
 import { createBenchmarkTransport, createRecognitionHttpPort, createFlashCompletionTransport } from './benchmark-transport.ts';
 import { assistantVersion } from '../../../packages/analyzer/src/assistant-plan.ts';
 import type { AssistantJournal, AssistantModel, CompletionInput } from './assistant-workflow.ts';
@@ -40,7 +40,7 @@ export async function callRecognitionPrimary(
 
 /** Explicit credentials/fetch only. No environment key lookup or runtime
  * enablement. Reuses the existing strict HTTP/usage/unknown-delivery parser. */
-export function createCloudAssistantModel(credentials: unknown, fetcher: typeof fetch, purpose: 'assistant'|'classification' = 'assistant', experimentalProtocol?:'cashneuro-intent-prototype/1',flash=false): AssistantModel {
+export function createCloudAssistantModel(credentials: unknown, fetcher: typeof fetch, purpose: 'assistant'|'classification' = 'assistant', experimentalProtocol?:'cashneuro-intent-prototype/1',flash=false,historicalFlashFixture=false): AssistantModel {
   if(experimentalProtocol!==undefined&&(experimentalProtocol!=='cashneuro-intent-prototype/1'||purpose!=='assistant'))throw Error('ASSISTANT_TRANSPORT_CHANGED');
   let expected: CompletionInput | undefined;
   if(flash&&purpose==='classification')throw Error('CLASSIFICATION_MODEL_CHANGED');
@@ -48,11 +48,12 @@ export function createCloudAssistantModel(credentials: unknown, fetcher: typeof 
     if (!expected || prompt !== expected.prompt || input !== expected.input || schema !== expected.schema) throw Error('ASSISTANT_TRANSPORT_CHANGED');
     return assistantWireBody(expected,bound,experimentalProtocol);
   };
+  if(historicalFlashFixture&&(!flash||fetcher===globalThis.fetch||(credentials as {apiKey?:string}).apiKey!=='synthetic-assistant-key-for-tests-only'))throw Error('AGENT_TEST_PROVIDER_REQUIRED');
   const transport=flash?createFlashCompletionTransport(credentials,fetcher,build,98304):
     createBenchmarkTransport('cloud-oss',credentials,fetcher,'empty-tools',(_candidate,...args)=>build(...args),90000,purpose==='assistant'?98304:65536);
   // Reserve exactly the same output ceiling sent to HTTP. Classification
   // batches need more space than the bounded multi-step assistant plan.
-  transport.bound.outputTokens=purpose==='classification'?4096:2400;
+  transport.bound.outputTokens=purpose==='classification'?4096:flash&&!historicalFlashFixture?flashOutputBound:2400;
   Object.freeze(transport.bound);
   let running = false;
   return { bound: transport.bound, async complete(input, beforeDispatch,observeBytes,deadline) {

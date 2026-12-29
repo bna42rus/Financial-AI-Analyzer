@@ -79,9 +79,11 @@ export async function syntheticStrongWorkspace(db:PoolClient,userId:string){
 
 /** Isolated HTTP/DB acceptance only. No key loader, default fetch or live switch.
  * The explicit fetcher receives a synthetic key; it must be a test transport. */
-export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, policy: Omit<CostPolicy, 'price'>, allowedEmails?:readonly string[],strongSyntheticFetcher?:typeof fetch,weakReadiness:ModelReadiness='ready',weakRecovery=false,flash=false): AssistantProvider {
+export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, policy: Omit<CostPolicy, 'price'>, allowedEmails?:readonly string[],strongSyntheticFetcher?:typeof fetch,weakReadiness:ModelReadiness='ready',weakRecovery=false,flash=false,historicalFlashFixture=false): AssistantProvider {
   if (typeof fetcher !== 'function') throw new Error('ASSISTANT_PROVIDER_CONFIGURATION_DENIED');
-  const model = createCloudAssistantModel({ apiKey: 'synthetic-assistant-key-for-tests-only' }, fetcher,'assistant',undefined,flash);
+  if(historicalFlashFixture&&(!flash||!policy.projectId.startsWith('test/')))throw Error('AGENT_TEST_PROVIDER_REQUIRED');
+  const fixtureKey={apiKey:'synthetic-assistant-key-for-tests-only'};
+  const model = createCloudAssistantModel(fixtureKey,fetcher,'assistant',undefined,flash,historicalFlashFixture);
   const cost = costPolicy({ ...policy, price: flash?flashPrice:candidates['cloud-oss'].price });
   if(strongSyntheticFetcher&&!policy.projectId.startsWith('test/'))throw Error('STRONG_SYNTHETIC_PROJECT_REQUIRED');
   const strongSynthetic=strongSyntheticFetcher?Object.freeze({
@@ -90,7 +92,7 @@ export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, p
   }):undefined;
   const provider = Object.freeze({ pool, environment: 'test' as const, model, policy: cost,weakRecovery:weakRecovery&&!strongSynthetic,readiness:{weak:weakReadiness,strong:strongSynthetic?'ready':'disabled'} as const, allowed: (email: string) => !allowedEmails||allowedEmails.includes(email.toLowerCase()), async authorizeDispatch(_db: PoolClient) {},
     forRequest: (purpose: 'assistant'|'classification' = 'assistant') => createCloudAssistantModel({ apiKey: 'synthetic-assistant-key-for-tests-only' }, fetcher,purpose,undefined,flash),
-    forNextRequest:()=>createCloudAssistantModel({apiKey:'synthetic-assistant-key-for-tests-only'},fetcher,'assistant','cashneuro-intent-prototype/1',flash),
+    forNextRequest:()=>createCloudAssistantModel({apiKey:'synthetic-assistant-key-for-tests-only'},fetcher,'assistant','cashneuro-intent-prototype/1',flash,historicalFlashFixture),
     ...(strongSynthetic?{strongForNextRequest:()=>strongSynthetic}:{}),
     binding: { workflow: assistantWorkflowVersion, plan: assistantVersion, bound: model.bound, cost,...(weakRecovery?{weakRecovery:true}:{}),
      ...(strongSynthetic?{strongProfile:deepSeekStrongPilotProfile.version,strongPolicy:strongSynthetic.policy}:{}) } });

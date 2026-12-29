@@ -35,13 +35,21 @@ async function main(){
   return (diag?parseTargetedPermit:parseNativeAgentPermit)({version:diag?targetedVersion:nativeAgentVersion,runId:x.runId,parentScope:x.fixture.parentScope,budgetCohort:x.fixture.budgetCohort,webPolicySha256,campaignId:x.campaignId,campaignStartsAt:x.campaignStartsAt,campaignExpiresAt:x.campaignExpiresAt,campaignCapRub:x.campaignCapRub,userId:x.userId,dataset:x.dataset,releaseSha:x.sha,sourceSha256:x.source,manifestSha256,[diag?'targetedSha256':'offlineSha256']:x.evidenceHash,
     generation:x.fixture.generation,dataRevision:x.fixture.dataRevision,globalRevision:x.fixture.globalRevision,sealSha256:x.fixture.sealSha256,policy,bound,price,quoteAtoms,capRub:x.capRub,startsAt:x.startsAt,expiresAt:x.expiresAt,requests:req});
  }
- if(!['preflight','report','targeted-report','retained-prior-check','renew'].includes(mode??''))return fail('AGENT_OPERATOR_ARGUMENT_INVALID');
+ if(!['preflight','report','targeted-report','retained-prior-check','settled-length-check','renew'].includes(mode??''))return fail('AGENT_OPERATOR_ARGUMENT_INVALID');
  const url=new URL(x.dsn);
  if(!['postgres:','postgresql:'].includes(url.protocol)||!['127.0.0.1','localhost'].includes(url.hostname)||url.port!=='5411'||url.username!=='finance_api'||url.pathname!=='/finance_staging'||url.search||url.hash)return fail('AGENT_LOCAL_STAGING_DATABASE_REQUIRED');
  const pool=new Pool({connectionString:url.href,max:1,connectionTimeoutMillis:3000,options:'-c default_transaction_read_only=on -c statement_timeout=10000'});
  const db=await pool.connect();try{
   await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await db.query("SELECT set_config('app.user_id',$1,true)",[x.userId]);
   let result;
+  if(mode==='settled-length-check'){
+   const {priorFlashIncident:p,settledLengthIncident:f,assertRetainedRows,assertSettledLength}=await import('./analyzer-targeted-retained-liability.ts');
+   const old=parseTargetedPermit(x.previousPermit),paid=parseTargetedPermit(x.permit);
+   if(x.package!=='smoke-v1'||paid.userId!==x.userId||old.userId!==x.userId||old.releaseSha!==p.previousRelease||old.runId!==p.priorRun||old.manifestSha256!==manifestSha256||paid.manifestSha256!==manifestSha256)return fail('AGENT_RETAINED_SCOPE_DENIED');
+   await assertRetainedRows(db,old);await assertSettledLength(db,paid);
+   if((await db.query(`SELECT 1 WHERE EXISTS(SELECT 1 FROM commerce.ai_cost_reservation WHERE user_id=$1 AND state IN ('unknown','reserved') AND NOT(request_id=$2 AND step='agent_0')) OR EXISTS(SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND state='pending' AND id NOT IN ($2,$3))`,[x.userId,p.priorRequest,f.priorRequest])).rowCount)return fail('AGENT_ADDITIONAL_OPEN_LIABILITY');
+   return {held:p.retainedAtoms,settled:f.spentAtoms};
+  }
   if(mode==='retained-prior-check'){
    const {priorFlashIncident:p,assertRetainedRows}=await import('./analyzer-targeted-retained-liability.ts');
    const old=parseTargetedPermit(x.permit);
@@ -66,14 +74,14 @@ async function main(){
     const total=(await db.query('SELECT count(*)::int n FROM finance.analyzer_chat WHERE user_id=$1 AND id=ANY($2::uuid[])',[x.userId,x.chatIds])).rows[0].n;if(total!==existing)return fail('AGENT_FRESH_SYNTHETIC_CHAT_REQUIRED');
    }
    const n=selected.flatMap(c=>c.turns).length,price=tokenPrice(x.price),quote=nativeAgentQuote(x.ids?n:Math.max(...cs.map(c=>c.turns.length)),x.slots,bound,price);
-   let terminalId:string|null=null;
+   let terminalId:string|null=null;const dormant=new Set<string>();
    if(x.retainedCampaign){
     if(mode!=='preflight'||x.dataset!=='empty_workspace'||x.package!=='smoke-v1')return fail('AGENT_RETAINED_SCOPE_DENIED');
     const {releaseSha}=await (await import('./analyzer-native-agent-grant.ts')).releaseAgentIdentity();
-    terminalId=await (await import('./analyzer-targeted-retained-liability.ts')).retainedSlot(db,{campaignId:x.retainedCampaign,userId:x.userId,releaseSha,campaignCapRub:x.capRub});
+    terminalId=await (await import('./analyzer-targeted-retained-liability.ts')).retainedSlot(db,{campaignId:x.retainedCampaign,userId:x.userId,releaseSha,campaignCapRub:x.capRub},[],dormant);
     if(!terminalId)return fail('AGENT_RETAINED_SCOPE_DENIED');
    }
-   result=await inspectAgentDataset(db,x.userId,x.dataset,x.source,selected.length-existing,n,quote,undefined,terminalId);
+   result=await inspectAgentDataset(db,x.userId,x.dataset,x.source,selected.length-existing,n,quote,undefined,terminalId,[...dormant]);
    const monthly=monthlyPolicy(costPolicy(x.cost),x.monthly,new Date()),budget=await monthlyBudgetState(db,monthly);
    await assertNativeParentHeadroom(db,monthly,quote);
    const booked=(await db.query(`SELECT coalesce(sum(spent_atoms+reserved_atoms),0)::text AS n FROM commerce.ai_user_budget WHERE user_id=$1 AND anchor_at=$2 AND period_start=$2`,[x.userId,monthly.projectPeriodStart])).rows[0].n;
