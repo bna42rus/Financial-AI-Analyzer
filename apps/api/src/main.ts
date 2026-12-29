@@ -1,3 +1,4 @@
+import {classifierProvider} from './analyzer-assistant-provider.ts';
 import {nextEmailSetting,nextAllSetting} from './analyzer-next-config.ts';
 import { setTimeout } from 'node:timers/promises';
 import { Pool } from 'pg';
@@ -49,7 +50,8 @@ const config:Config={ profile, pool, baseURL: process.env.API_BASE_URL!, origin:
 const server=applicationSource?await (await import('./analyzer-recognition-application-startup.ts')).createRecognitionApplicationServer(config):
  await createServer(config);
 await server.app.listen(Number(process.env.PORT ?? (profile === 'control' ? 3001 : 3000)), '127.0.0.1');
-const classification=classificationEnabled&&(!assistantProvider?.readiness||assistantProvider.readiness.weak==='ready')?await import('./classification-store.ts'):undefined;
+const classifier=classifierProvider(assistantProvider);
+const classification=classificationEnabled&&(!classifier?.readiness||classifier.readiness.weak==='ready')?await import('./classification-store.ts'):undefined;
 let stopping=false;
 // This loop uses the control DB role, a static registry and no user/model credentials.
 const stopReferences=new AbortController();
@@ -60,7 +62,7 @@ const referenceLoop=environment==='staging'&&profile==='control'?(async()=>{
   if(!stopping)await setTimeout(10000,undefined,{signal:stopReferences.signal}).catch(()=>{});
  }
 })():Promise.resolve();
-const classificationLoop=classification?(async()=>{while(!stopping){try{await classification!.runClassificationStage(pool,assistantProvider!);}catch{/* No financial or provider text in logs. */}if(!stopping)await setTimeout(1000);}})():Promise.resolve();
+const classificationLoop=classification?(async()=>{while(!stopping){try{await classification!.runClassificationStage(pool,classifier!);}catch{/* No financial or provider text in logs. */}if(!stopping)await setTimeout(1000);}})():Promise.resolve();
 const paymentSeal=accessPayments?envelope(key.bytes):undefined;
 const billingLoop=accessPayments&&paymentSeal?(async()=>{
  let nextRefunds=0,cursor:string|undefined;

@@ -2,8 +2,8 @@
 // numerical value all come from the same authorized fact, not adjacent prose.
 import {provenRelation} from './scenarios.ts';
 import {meaning,reserveCoverage,type AgentFact} from './facts.ts';
-import {agentVersion,parseAgentAction,type AgentAction,type AgentActionScope} from './contracts.ts';
-import {isIntakeForm,unsupportedFormula} from './writer-policy.ts';
+import {agentVersion,parseAgentAction,validateAgentNarrative,type AgentAction,type AgentActionScope} from './contracts.ts';
+import {isIntakeForm,personalIntake,unsupportedFormula} from './writer-policy.ts';
 type O=Record<string,unknown>;
 type Block=Extract<AgentAction,{kind:'finish'}>['blocks'][number];
 export type ClaimIssue={code:string;path:string};
@@ -68,7 +68,7 @@ const relationText=(r:ClaimRelation,left:AgentFact,right:AgentFact):TrustedSegme
  return [t(left.label+' ('),L,t(') '+(BigInt(left.value)>BigInt(right.value)?'больше':BigInt(left.value)<BigInt(right.value)?'меньше':'равно значению')+' «'+right.label+'» ('),R,t(') при сопоставимых условиях.')];
 };
 const en=(...v:string[])=>({type:'string',enum:v});
-const str={type:'string',minLength:1,maxLength:420};
+const str={type:'string',minLength:1,maxLength:2400};
 export function claimsSchema(refs:readonly string[],missing:readonly string[],consultation:boolean,prepared:readonly string[]=[],frames?:ReadonlyMap<string,readonly string[]>,relations:readonly ClaimRelation[]=[],limits:readonly Boundary[]=[]){
  const obj=(p:O,required:string[])=>({type:'object',properties:p,required,additionalProperties:false});
  const after={type:'array',items:{type:'integer',minimum:1,maximum:12},uniqueItems:true,maxItems:8},r=en(...refs);
@@ -76,7 +76,7 @@ export function claimsSchema(refs:readonly string[],missing:readonly string[],co
   const available=frames?refs.filter(r=>frames.get(r)?.includes(type)):refs;return available.length?[obj({type:en('fact'),ref:en(...available),as:en(type),after},['type','ref','as'])]:[];
  })]:[];
  const kinds=[...factForms,...(limits.length?[obj({type:en('boundary'),id:en(...limits),after},['type','id'])]:[]),...(relations.length?[obj({type:en('relation'),id:en(...relations.map(r=>r.id)),after},['type','id'])]:[]),
- obj({type:en('answer','recommendation','assumption','limit'),text:str,after},['type','text'])];
+ obj({type:en('answer','recommendation','assumption','limit'),text:str,after,...(refs.length?{evidence:obj({ref:r},['ref'])}:{})},['type','text'])];
  const role=(...v:string[])=>({required:['type'],properties:{type:en(...v)}});
  const must=[{contains:role('fact','relation','boundary','answer')},...(consultation?[{contains:role('recommendation')}]:[])];
  const props={kind:en('finish'),parts:{type:'array',minItems:1,maxItems:12,items:{anyOf:kinds},allOf:must},
@@ -86,15 +86,45 @@ export function claimsSchema(refs:readonly string[],missing:readonly string[],co
  const {next:_,...others}=props;
  return {anyOf:[ordinary,obj({...others,ask:obj({field:en(...missing),question:{...str,maxLength:200}},['field','question'])},['kind','parts','ask'])]};
 }
-export type ClaimScope={limits?:readonly Boundary[];relations?:readonly ClaimRelation[];date?:string;getFact:(ref:string)=>AgentFact;dated:(ref:string)=>boolean;incompatible:(s:string)=>string|undefined;required:readonly string[]};
-// Conservative salvage policy for prose when a sibling premise was discarded:
-// only retain a standalone information-gathering/conditional planning step.
-// No imperative to buy, sell, borrow or reallocate on an invalid premise.
-export const independentlyUseful=(s:string)=>/^(?:проверьте|сравните|сопоставьте|сверьте|уточните у|изучите|попросите|обратите внимание|разделите|отделите|посмотрите|планируйте|составьте|начните с проверки|проверить|сравнить|сопоставить)(?:\s|,)/iu.test(s.trim())&&!/(?:поэтому|следовательно|исходя из этого|эту сумму|этот остаток|эту разницу|гарантир|обязательно получите|без риска|точно получите|возьмите|оформите|инвестируйте|переведите|погасите|внесите|отправьте)/iu.test(s);
+export type ClaimScope={noIntake?:boolean;limits?:readonly Boundary[];relations?:readonly ClaimRelation[];date?:string;getFact:(ref:string)=>AgentFact;dated:(ref:string)=>boolean;incompatible:(s:string)=>string|undefined;required:readonly string[]};
+// True dependence, not the first verb, decides whether a surviving claim
+// can stand alone. For unstructured legacy recovery keep a narrower policy.
+const dependent=(s:string)=>/(?:поэтому|следовательно|исходя из этого|в результате этого|при таком раскладе|эту сумму|этот остаток|эту разницу|за сч[её]т этого|значит[, ]|таким образом|тогда вы|эти данные позволят|это достижимо)/iu.test(s);
+const intervention=(s:string)=>/(?:^|[^а-яё])(?:возьмите кредит|оформите|инвестируйте|переведите|погасите|внесите|отправьте|вложите|направьте|закройте долг|распределите остаток|гарантир|обязательно получите|без риска|точно получите)/iu.test(s);
+export const independentlyUseful=(s:string)=>!dependent(s)&&!intervention(s);
+export const legacyIndependentStep=(s:string)=>independentlyUseful(s)&&/^(?:проверьте|сравните|сопоставьте|сверьте|уточните у|изучите|попросите|обратите внимание|разделите|отделите|посмотрите|планируйте|составьте|начните с проверки|проверить|сравнить|сопоставить)(?:\s|,)/iu.test(s.trim());
+// Only layout may be stripped. A numeral inside a sentence remains a claim.
+// Never split a conditional or negative lead-in away from the list it governs.
+function statements(s:string):string[]{
+ const lines=s.replace(/\r\n?/gu,'\n').split(/\n+/u),trimmed=lines.map(l=>l.trim()).filter(Boolean);
+ const nums=trimmed.map(l=>/^(\d{1,2})[.)]\s+(?=[\p{L}«(])/u.exec(l)).filter(x=>x!==null);
+ const numbered=nums.length>=2&&nums.every((m,i)=>Number(m[1])===i+1);
+ if(trimmed.some(l=>/:$/u.test(l)&&/(?:если|при условии|не |нельзя|кроме|исключ|только)/iu.test(l)))return [s];
+ return trimmed.map(l=>numbered?l.replace(/^\d{1,2}[.)]\s+(?=[\p{L}«(])/u,''):l)
+  .flatMap(l=>l.split(/(?<=[.!?;])\s+(?=[А-ЯЁ«])/u)).map(t=>t.trim()).filter(Boolean);
+}
+// An inline reference is always a whole attributed observation. An open
+// numeric slot after an arbitrary noun would allow a flow to become a balance.
+function inlineStatement(t:string,scope:AgentActionScope,c:ClaimScope):TrustedSegments|undefined{
+ const matches=[...t.matchAll(/\{(f[1-9]\d{0,3})\}/gu)];if(!matches.length)return;
+ check(matches.length===1,'AGENT_CLAIM_MEANING_MISMATCH');
+ const ref=matches[0]![1]!,f=c.getFact(ref),tok='{'+ref+'}',at=t.indexOf(tok);
+ scope.fact(ref);
+ const lhs=t.slice(0,at),rhs=t.slice(at+tok.length);
+ // A neutral usage of the entire labelled fact. No label copying, agreement
+ // about a financial role, new implication or numerical comparison required.
+ if(/^(?:(?:учтите|учитывайте|ориентир для сравнения|для сравнения|по имеющимся данным|по доступным данным|по расч[её]ту|подтверждено|ориентир)(?:\s*[:—–,]\s*|\s+)|)$/iu.test(lhs)&&/^[.!]?$/u.test(rhs)){
+  return [...(lhs?[{text:lhs}]:[]),{text:'«'+f.label+'» — '},{factRef:ref},{text:rhs||'.'}];
+ }
+ const spend=permittedFrames(f,c.dated,c.getFact,c.date).includes('spending');
+ const valid=[f.label+': '+tok,...(spend?['На '+f.label+' ушло '+tok,'По учтённым операциям на '+f.label+' ушло '+tok]:[])];
+ check(valid.some(v=>fold(v)===fold(t)),'AGENT_CLAIM_MEANING_MISMATCH');
+ return [{text:lhs},{factRef:ref},...(rhs?[{text:rhs}]:[])];
+}
 function textIssue(t:string,c:ClaimScope){
  if(/(?:\{?f[1-9]\d*\}?|ledger\.|calculator\.|analytics\.|scenario\.|sources\.|src[1-9]\d*)/iu.test(t))return 'AGENT_USE_TYPED_CLAIM';
  if(unsupportedFormula(t))return 'AGENT_UNVERIFIED_FORMULA';
- if(isIntakeForm(t))return 'AGENT_OPTIONAL_INTAKE_REMOVED';
+ if(isIntakeForm(t)||c.noIntake&&personalIntake(t))return 'AGENT_OPTIONAL_INTAKE_REMOVED';
  if(/(?:гарантиру(?:ет|ют|ется)|полностью защищен|безусловно получите|потери ограничены)/iu.test(t))return 'AGENT_EXTERNAL_CLAIM_UNPROVEN';
  return c.incompatible(t);
 }
@@ -103,6 +133,7 @@ function textIssue(t:string,c:ClaimScope){
 // rejected one, including through another surviving statement.
 export function decodeClaims(raw:O,scope:AgentActionScope,c:ClaimScope){
  check(only(raw,['kind','parts','show','next','ask'])&&raw.kind==='finish'&&Array.isArray(raw.parts)&&raw.parts.length>0&&raw.parts.length<=12,'AGENT_CLAIM_ENVELOPE');
+ check((raw.parts as unknown[]).reduce<number>((n,p)=>n+(object(p)&&typeof p.text==='string'?p.text.length:0),0)<=8000,'AGENT_CLAIM_ENVELOPE');
  const usedBoundaries:Boundary[]=[],parts=raw.parts as unknown[],issues:ClaimIssue[]=[],ok=new Set<number>(),dropped=new Set<number>(),decoded:{i:number;b:Block;after:number[];rawText?:string}[]=[];
  const block=(b:Block)=>{parseAgentAction({version:agentVersion,kind:'finish',blocks:[b],sourceRefs:[],unresolved:[],nextSteps:[]},scope);return b;};
  for(let i=0;i<parts.length;i++){
@@ -126,31 +157,46 @@ export function decodeClaims(raw:O,scope:AgentActionScope,c:ClaimScope){
     // Text in a fact block is generated here and never supplied by the model.
     scope.fact(f.ref);
    }else{
-    check(only(p,['type','text','after'])&&['answer','recommendation','assumption','limit'].includes(String(p.type))&&typeof p.text==='string'&&p.text.trim()&&p.text.length<=420,'AGENT_CLAIM_SHAPE');
-    rawText=(p.text as string).trim();
-    // Optional literal inline slot. Accept a complete, verified statement:
-    // unknown subject, negation, changed units or extra inference cannot
-    // be silently turned into a true claim. A typed fact needs no wording.
-    const ms=[...rawText.matchAll(/\{(f[1-9]\d{0,3})\}/gu)];
-    if(ms.length===1&&p.type==='answer'){
-     const f=c.getFact(ms[0]![1]!),tok='{'+f.ref+'}',hasSpend=permittedFrames(f,c.dated,c.getFact,c.date).includes('spending');
-     const expected=[f.label+': '+tok,...(hasSpend?['На '+f.label+' ушло '+tok,'По учтённым операциям на '+f.label+' ушло '+tok]:[])];
-     check(expected.some(v=>fold(v)===fold(rawText!)),'AGENT_CLAIM_MEANING_MISMATCH');
-     const off=rawText.indexOf(tok);b={kind:'conclusion',segments:[{text:rawText.slice(0,off)},{factRef:f.ref},...(rawText.slice(off+tok.length)?[{text:rawText.slice(off+tok.length)}]:[])]};
-     scope.fact(f.ref);ok.add(i+1);decoded.push({i:i+1,b,after});continue;
+    check(only(p,['type','text','after','evidence'])&&['answer','recommendation','assumption','limit'].includes(String(p.type))&&typeof p.text==='string'&&p.text.trim()&&p.text.length<=2400,'AGENT_CLAIM_SHAPE');
+    const role=p.type==='answer'?'conclusion':p.type==='recommendation'?'recommendation':'limitation';
+    const rows=statements((p.text as string).trim());
+    check(rows.length>0&&rows.length<=24,'AGENT_CLAIM_SHAPE');
+    const good:{segments:TrustedSegments;t:string}[]=[];
+    for(const [k,t] of rows.entries()){
+     try{
+      const inline=inlineStatement(t,scope,c);
+      const code=inline?undefined:textIssue(t,c);if(code)throw new TypeError(code);
+      check(p.type!=='answer'||!t.endsWith('?'),'AGENT_ANSWER_BEFORE_QUESTION');
+      if(dropped.size&&!independentlyUseful(t))throw new TypeError('AGENT_CLAIM_DEPENDENCY_UNPROVEN');
+      if(!inline)validateAgentNarrative([t],scope);
+      // Validate the WHOLE statement above. Chunk only storage segments; no splitting
+      // or dropping words to pass validation (including numbers written in words).
+      const segments=inline??(t.match(/[\s\S]{1,400}/gu)??[]).map(text=>({text}));
+      good.push({segments,t});
+     }catch(e){dropped.add(i+1);issues.push({code:e instanceof Error&&/^[A-Z_0-9]+$/u.test(e.message)?e.message:'AGENT_INVALID_CLAIM',path:'parts['+i+'].statements['+k+']'});}
     }
-    const code=textIssue(rawText,c);if(code)throw new TypeError(code);
-    check(p.type!=='answer'||!rawText.endsWith('?'),'AGENT_ANSWER_BEFORE_QUESTION');
-    b=block({kind:p.type==='answer'?'conclusion':p.type==='recommendation'?'recommendation':'limitation',segments:[{text:(p.type==='assumption'?'Допущение: ':'')+rawText}]});
+    const kept=good.filter(({t})=>!(dropped.has(i+1)&&!independentlyUseful(t)));
+    if(!kept.some(v=>!v.t.endsWith(':'))){if(!dropped.has(i+1))throw new TypeError('AGENT_NO_SUPPORTED_CLAIMS');continue;}
+    const segments=kept.flatMap(({segments},n)=>[...(n?[{text:' '}]:[]),...segments]);if(p.type==='assumption')segments.unshift({text:'Допущение: '});
+    if(Object.hasOwn(p,'evidence')){
+     const e=p.evidence;check(object(e)&&only(e,['ref'])&&typeof e.ref==='string','AGENT_CLAIM_SHAPE');
+     const f=c.getFact((e as O).ref as string);scope.fact(f.ref);
+     // A source note, not a licence to reinterpret it. The model never supplies
+     // the predicate beside a naked amount, category label, currency or sign.
+     segments.push({text:' По данным: «'+f.label+'» — '},{factRef:f.ref},{text:'.'});
+    }
+    check(segments.length<=32,'AGENT_CLAIM_SHAPE');
+    rawText=kept.map(x=>x.t).join(' ');b={kind:role,segments};
+
    }
-   ok.add(i+1);decoded.push({i:i+1,b,after,rawText});
+   if(!dropped.has(i+1))ok.add(i+1);decoded.push({i:i+1,b,after,rawText});
   }catch(e){dropped.add(i+1);issues.push({code:e instanceof Error&&/^[A-Z_0-9]+$/u.test(e.message)?e.message:'AGENT_INVALID_CLAIM',path:'parts['+i+']'});}
  }
  const refs=new Set<string>(),blocks:Block[]=[];let authored=0,prose=0,factual=0;
  for(const x of decoded){
   // If a premise failed, disconnect even undeclared textual dependence.
   // An unrelated independently validated evidence fact may still be shown.
-  if(x.after.some(d=>dropped.has(d))||issues.length&&x.rawText&&!independentlyUseful(x.rawText)){
+  if(x.after.some(d=>dropped.has(d))){
    dropped.add(x.i);issues.push({code:'AGENT_CLAIM_DEPENDENCY_UNPROVEN',path:'parts['+(x.i-1)+']'});continue;
   }
   blocks.push(x.b);authored++;if(x.rawText)prose++;else factual++;
@@ -171,7 +217,7 @@ export function decodeClaims(raw:O,scope:AgentActionScope,c:ClaimScope){
  let next:string[]=[];let pending:{field:string;question:string}|undefined;
  if(Object.hasOwn(raw,'ask')){
   const a=raw.ask;if(!Object.hasOwn(raw,'next')&&object(a)&&typeof a.field==='string'&&scope.missingField(a.field)&&typeof a.question==='string'&&a.question.length<=200&&a.question.trim()&&only(a,['field','question'])&&!textIssue(a.question,c)&&!/[0-9{}<>]/u.test(a.question)){pending=a as {field:string;question:string};next=[pending.question];}else issues.push({code:'AGENT_INVALID_PENDING',path:'ask'});
- }else if(Object.hasOwn(raw,'next')){
+ }else if(Object.hasOwn(raw,'next')&&raw.next!==''&&raw.next!=='end'){
   if(typeof raw.next==='string'&&raw.next.trim()&&raw.next.length<=200&&!textIssue(raw.next,c)&&!/[0-9{}<>]/u.test(raw.next)&&(!issues.length||independentlyUseful(raw.next)))next=[raw.next.trim()];
   else issues.push({code:'AGENT_OPTIONAL_NEXT_REMOVED',path:'next'});
  }

@@ -1,3 +1,4 @@
+import {classifierProvider} from './analyzer-assistant-provider.ts';
 import {validateNextConfiguration,nextRequestRoute,nextAccountEnabled,guardLegacyAnalyzerTaskResume} from './analyzer-next-config.ts';
 import {maintenanceStatus,changeMaintenance} from './maintenance.ts';
 import {maintenanceBlocks} from '../../../packages/access/src/maintenance.ts';
@@ -101,7 +102,8 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
   }
   const financialProfile = config.profile === 'finance' ? await import('./finance-profile.ts') : null;
   const analyzer = config.profile === 'finance' ? await import('./analyzer.ts') : null;
-  const readyAssistant=config.assistantProvider?.readiness&&config.assistantProvider.readiness.weak!=='ready'?undefined:config.assistantProvider;
+  const classifier=classifierProvider(config.assistantProvider);
+  const readyAssistant=classifier?.readiness&&classifier.readiness.weak!=='ready'?undefined:classifier;
   const assistant = config.assistantProvider ? await import('./analyzer-assistant-store.ts') : null;
   const assistantProfileStore=assistant??(deterministicRuntime?await import('./analyzer-assistant-store.ts'):null);
   const nextEngine=nextEmails?await import('./analyzer-next-engine.ts'):null;
@@ -184,7 +186,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
        typeof request.headers['x-cashneuro-diagnostic-run']!=='string')||
        !diagnostic&&request.headers['x-cashneuro-diagnostic-run']!==undefined)return reply.code(403).send({code:'STAGING_DIAGNOSTIC_DENIED'});
     const path=(diagnostic||targeted)?'/finance/analyzer-task':diagnosticChat?'/finance/analyzer-chat':rawPath;
-    if (path === '/health' && request.method === 'GET') return { status: 'ok', profile: config.profile, ...(config.assistantProvider?{assistant:assistantWorkflowVersion,models:config.assistantProvider.readiness}:{}),...(config.analyzerNextAll?{analyzerNext:'all-staging'}:{}) };
+    if (path === '/health' && request.method === 'GET') return { status: 'ok', profile: config.profile, ...(config.assistantProvider?{assistant:assistantWorkflowVersion,models:config.assistantProvider.readiness,...(classifier&&classifier!==config.assistantProvider?{modelRoles:{analyzer:config.assistantProvider.model.bound.modelVersion,classifier:classifier.forRequest('classification').bound.modelVersion},classifierReady:classifier.readiness?.weak==='ready'}:{})}:{}),...(config.analyzerNextAll?{analyzerNext:'all-staging'}:{}) };
     let db: PoolClient | undefined;
     try {
       if(config.profile==='finance'&&['/public/maintenance','/access/maintenance'].includes(path)&&request.method==='GET')return reply.send(await maintenanceStatus(config.pool));

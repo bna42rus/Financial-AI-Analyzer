@@ -20,6 +20,7 @@ export async function loadAssistantProvider(environment: string, profile: string
       process.env.AI_ENABLED === '1' || process.env.ASSISTANT_API_KEY || process.env.ASSISTANT_ENDPOINT) throw new AssistantError('ASSISTANT_STAGING_CONFIGURATION_DENIED');
   stagingDatabase(environment,databaseUrl);
   const settings = await privateJson(join(process.env.CREDENTIALS_DIRECTORY,'assistant-cloud.json'));
+  if(!settings.analyzerPrimary)throw new AssistantError('ASSISTANT_PRIMARY_MIGRATION_REQUIRED');
   const manifest = await assistantRuntimeManifest();
   let strongEnabled=false,invalidStrongConfig=false;
   try{strongEnabled=stagingStrongEnabled(process.env);}

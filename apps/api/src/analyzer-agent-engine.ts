@@ -1,3 +1,4 @@
+import {flashModel} from '../../../packages/analyzer/src/cloud-model-prices.ts';
 import {availableOperands} from '../../../packages/analyzer/src/agent/registry.ts';
 import {provenRelation} from '../../../packages/analyzer/src/agent/scenarios.ts';
 import {explicitAdvisoryProposal} from './analyzer-agent-explicit-proposal.ts';
@@ -37,7 +38,7 @@ export function handOffToAgent(q:string,local:Intent|undefined,ctx:NextStoreCont
 export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefined,scoped:Intent|undefined,model:AssistantModel,deadline:number,web?:import('./analyzer-agent-web.ts').WebConfig):Promise<NextExecution>{
  const started=performance.now();
  const {environment:e,session,journal}=ctx,policy=journal.receipt.agent;
- if(!policy||!journal.recordToolStep||model.bound.modelVersion!=='openai/gpt-oss-120b')throw new Error('AGENT_CONFIGURATION_DENIED');
+ if(!policy||!journal.recordToolStep||!['openai/gpt-oss-120b',flashModel].includes(model.bound.modelVersion))throw new Error('AGENT_CONFIGURATION_DENIED');
  const state=session.snapshot(),basis={...e.scope,requestId:e.requestId,dataRevision:e.dataRevision,accessRevision:e.accessRevision,globalRevision:e.global.revision};
  let lockedQuery:Query|undefined;
  for(const i of [local,scoped])if(i?.action==='read')try{const p=compileTask(state,e,i).preparation;if(p.status==='ready'&&p.task.kind==='read'){lockedQuery=p.task.node.query;break;}}catch{/* An unresolved scope is never silently used as a confirmed read. */}

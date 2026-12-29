@@ -1,6 +1,6 @@
-import {claimBoundaries,claimRelations,permittedFrames,independentlyUseful} from './claim-wire.ts';
+import {claimBoundaries,claimRelations,permittedFrames,legacyIndependentStep} from './claim-wire.ts';
 import {currentDerivation} from './scenarios.ts';
-import {writerPolicy,incompatibleClaim,isIntakeForm,unsupportedFormula} from './writer-policy.ts';
+import {writerPolicy,incompatibleClaim,isIntakeForm,personalIntake,unsupportedFormula} from './writer-policy.ts';
 import {operandField} from './context.ts';
 import {compareTargetYield} from './advice-basis.ts';
 import {materialFacts,qualifiedGuidance} from './guidance.ts';
@@ -146,7 +146,7 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
     const desc=p.registry.describe(c.tool,String(c.args.kind)).inputSchema;
     for(const [field,ref] of Object.entries(lockedSlots(desc)))if(Object.hasOwn(c.args,field)||!c.bindings.some(b=>b.targetField===field&&b.factRef===ref))throw new Error('AGENT_APPLIED_OPERAND_CHANGED');
    };const checkVisible=(c:ToolCall)=>{pin(c);if(c.tool==='scenario.compare'||c.tool==='scenario.compose')for(const v of [c.args.left,c.args.right]){if(typeof v!=='string'||hidden.has(v)||!publicFacts.some(f=>f.ref===v))throw new Error('AGENT_FACT_REF_UNKNOWN');}p.registry.validate(c);};
-   const claimScope={limits,relations,date:p.date,getFact:(r:string)=>{if(!publicFacts.some(f=>f.ref===r))throw new TypeError('AGENT_FACT_REF_UNKNOWN');return p.facts.get(p.basis,r);},dated,incompatible:(t:string)=>incompatibleClaim(t,publicFacts,gap,p.stockConcept),required:requiredFacts.map(f=>f.ref)};
+   const claimScope={noIntake:!!p.stockConcept||p.consultation&&!missing.length,limits,relations,date:p.date,getFact:(r:string)=>{if(!publicFacts.some(f=>f.ref===r))throw new TypeError('AGENT_FACT_REF_UNKNOWN');return p.facts.get(p.basis,r);},dated,incompatible:(t:string)=>incompatibleClaim(t,publicFacts,gap,p.stockConcept),required:requiredFacts.map(f=>f.ref)};
    const decode=(v:unknown)=>modelAction(v,{...prose,preparedRefs:requiredFacts.map(f=>f.ref),maxCalls:Math.min(16,p.limits.maxToolActions),admitted:p.registry.admitted,checkArgs:checkVisible,checkDeferred:c=>{pin(c);p.registry.validateDeferred(c);},
     fact:r=>{if(hidden.has(r))throw new Error('AGENT_FACT_IN_PARTITION');if(!publicFacts.some(f=>f.ref===r))throw new Error('AGENT_FACT_REF_UNKNOWN');return p.facts.get(p.basis,r);},source:r=>p.sources.get(p.basis,r),missingField:f=>missing.includes(f)},p.registry.catalog(),(id,k)=>{if(p.scopedDerivations&&id==='calculator.run'&&!schemaIndex.some(e=>e.tool===id&&('kind' in e?e.kind:undefined)===k))throw new WireIssue({code:'AGENT_TOOL_NOT_OFFERED_ON_STEP',path:'calls.args',tool:id});return p.registry.describe(id,k).inputSchema;},claimScope);
    let decoded:ReturnType<typeof modelAction>;let trimmed=false;let composed=false;let serverConclusion=false;
@@ -174,10 +174,12 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
     if(action.blocks.some(b=>b.segments.some(seg=>'factRef' in seg)))composed=true;
     const advice=renderAdvice(action,p.basis,p.facts,p.sources,!cm);if(trimmed){advice.status='partial';advice.blocks.push({kind:'limitation',text:'Часть дополнительных условий не подтверждена.'});}
     if(p.consultation&&!('pending' in decoded&&decoded.pending)&&missing.length===0){
-     const filtered=advice.blocks.filter(b=>b.kind==='conclusion'||!isIntakeForm(b.text));
-     const next=advice.nextSteps.filter(q=>!isIntakeForm(q));
+     const intake=(s:string)=>isIntakeForm(s)||personalIntake(s);
+     const filtered=advice.blocks.filter(b=>!intake(b.text));
+     const next=advice.nextSteps.filter(q=>!intake(q));
      if(filtered.length!==advice.blocks.length||next.length!==advice.nextSteps.length){
       issues.push({step:i,path:'next',code:'AGENT_OPTIONAL_INTAKE_REMOVED'});trimmed=true;
+      if(!filtered.some(b=>b.kind==='conclusion'))return finish('AGENT_FIELD_NOT_MISSING');
       if(!filtered.some(b=>b.kind==='recommendation'))filtered.push({kind:'recommendation',text:'Для персонального решения сначала проверьте условие, от которого зависит выбор.'});
       advice.blocks=filtered;advice.nextSteps=next.filter(t=>!/перечисленн|вышеуказанн|указанные выше/iu.test(t));
      }
@@ -210,7 +212,7 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
    }
   }catch(e){const detail=e instanceof WireIssue?e.issue:{code:safeCode(e),path:'action'};issues.push({step:i,...detail});if(fatal(detail.code)&&detail.code!=='AGENT_PERSONAL_BASIS_MISSING'&&detail.code!=='AGENT_BINDING_BASIS_REQUIRED')throw e;if(detail.code==='AGENT_UNVERIFIED_NARRATIVE'&&typeof raw==='object'&&raw&&'kind'in raw&&raw.kind==='finish'&&'advice'in raw&&typeof raw.advice==='string'&&raw.advice.length<=2400){
     const base=finish('AGENT_INVALID_ACTION');
-    const parts=raw.advice.split(/(?:\r?\n|\\n)+|(?<=[.!?;])\s+(?=[А-ЯЁ])/u).map(s=>s.trim()).filter(s=>s.length>10&&s.length<=300&&independentlyUseful(s)&&!isIntakeForm(s)&&!incompatibleClaim(s,publicFacts,gap,p.stockConcept)&&!/[{}<>\d]|https?:|(?:\w+\.)+(?:read|run|details)|(?:кредит|долг)\s+под/iu.test(s));
+    const parts=raw.advice.split(/(?:\r?\n|\\n)+|(?<=[.!?;])\s+(?=[А-ЯЁ])/u).map(s=>s.trim()).filter(s=>s.length>10&&s.length<=300&&legacyIndependentStep(s)&&!isIntakeForm(s)&&!incompatibleClaim(s,publicFacts,gap,p.stockConcept)&&!/[{}<>\d]|https?:|(?:\w+\.)+(?:read|run|details)|(?:кредит|долг)\s+под/iu.test(s));
     const safe:string[]=[];for(const t of parts){try{modelAction({kind:'finish',answer:t},{...prose,maxCalls:1,admitted:()=>false,checkArgs:()=>{},fact:()=>{throw Error();},source:()=>{throw Error();},missingField:()=>false},[],()=>null);if(!safe.includes(t))safe.push(t);}catch{/* No safe standalone claim. */}}
     if(safe.length){base.advice.blocks.push(...safe.slice(0,2).map(text=>({kind:'recommendation' as const,text})));base.advice.status='partial';return {...base,origin:'server_conclusion',claimStats:{accepted:Math.min(2,safe.length),rejected:1,serverAppended:base.advice.blocks.length-Math.min(2,safe.length),format:'legacy_partial'}};}
    }

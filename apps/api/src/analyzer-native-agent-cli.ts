@@ -16,7 +16,7 @@ import {loadPublicAcceptanceFixtures} from '../../../scripts/analyzer-v2-coverag
 import {verifyOfflineAcceptanceEvidence} from '../../../scripts/analyzer-offline-evidence.mjs';
 const root=new URL('../../../',import.meta.url),file=await readFile(new URL('tools/financial-agent-native/suites.json',root));
 type Cases=Record<string,{id:string;turns:{text:string;expect:string}[]}[]>;const definition=JSON.parse(file.toString()),manifestSha256=nativeHash(file);
-const model=createCloudAssistantModel({apiKey:'synthetic-operator-quote-never-dispatch'},async()=>{throw Error('AGENT_QUOTE_NEVER_SENDS');});
+const model=createCloudAssistantModel({apiKey:'synthetic-operator-quote-never-dispatch'},async()=>{throw Error('AGENT_QUOTE_NEVER_SENDS');},'assistant',undefined,true);
 const bound=model.bound;
 const fail=(s:string):never=>{throw Error(s);};
 async function input(){const chunks:Buffer[]=[];let size=0;for await(const c of process.stdin){size+=c.length;if(size>18000000)fail('AGENT_INPUT_LIMIT');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString());}

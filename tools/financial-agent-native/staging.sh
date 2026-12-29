@@ -45,7 +45,8 @@ if [[ $mode == update-and-run || $mode == update-and-preflight || $mode == updat
   admin=$(sudo /usr/bin/python3 -B "$b/scripts/update-staging-release.py" --inspect-control-origin)
   (cd "$b";pnpm install --frozen-lockfile --ignore-scripts;VITE_API_ORIGIN="$api" node scripts/build-connected-web.mjs finance "$sha";VITE_API_ORIGIN="$admin" VITE_FINANCE_ORIGIN="$api" node scripts/build-connected-web.mjs control "$sha")
   [[ "$(systemctl show --no-pager -p WorkingDirectory --value cashneuro-staging-api@finance.service)" == "$root/$from/apps/api" ]]
-  sudo /usr/bin/python3 -B "$b/scripts/update-staging-release.py" --source "$b" --sha "$sha" --full-staging --preserve-active-ai --analyzer-next-all
+  flash_switch=(); if [[ $mode == update-and-targeted-prepare && $trial == diag-smoke-07 && $from == 195272f64a1e59854dd3f1a74184a321dd8fd2a3 ]];then flash_switch=(--switch-analyzer-flash);fi
+  sudo /usr/bin/python3 -B "$b/scripts/update-staging-release.py" --source "$b" --sha "$sha" --full-staging --preserve-active-ai --analyzer-next-all ${flash_switch[@]}
  fi
  case "$mode" in update-and-targeted-prepare)mode=targeted-prepare;;update-and-run)mode=run;;update-and-prepare)mode=prepare-fixtures;;*)mode=preflight;;esac
 fi

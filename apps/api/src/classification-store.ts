@@ -1,3 +1,4 @@
+import {classifierProvider} from './analyzer-assistant-provider.ts';
 import {awaitDispatchAdmission,dispatchLimits,dispatchTransaction,assertDispatchTime} from './analyzer-dispatch-admission.ts';
 import {assertUserDispatchCapacity} from './assistant-db-accounting.ts';
 import {refreshMerchantDictionary} from './merchant-dictionary.ts';
@@ -29,6 +30,7 @@ export async function enqueueClassification(db:PoolClient,userId:string){
 type ClassificationDiagnostic={blockers:string[];candidates:number;scopeCandidates:number;dependencyIds:string[]};
 type ClassificationObserver={scope?:{from:string;through:string};report:(value:ClassificationDiagnostic)=>void};
 export async function classificationStatus(db:PoolClient,userId:string,input:unknown,provider?:AssistantProvider,observer?:ClassificationObserver){
+ provider=classifierProvider(provider);
  const r=object(input,['start']);if(r.start!==undefined&&r.start!==true)throw new TypeError('INVALID_INPUT');
  const workspace=await prepareFinance(db,userId);
  const email=(await db.query('SELECT email FROM identity.auth_user WHERE id=$1',[userId])).rows[0]?.email;
@@ -139,6 +141,7 @@ async function applyCached(db:PoolClient,userId:string,plan:ClassificationPlan){
 /** One bounded model call, no transaction across HTTP and no automatic POST retry.
  * A durable lease excludes conflicting workers without a held connection. */
 export async function runClassificationStage(pool:Pool,provider:AssistantProvider,sharedCostGrant?:SyntheticSharedMonthlyCostGrant){
+ provider=classifierProvider(provider)!;
  if(!isAssistantProvider(provider)||provider.pool!==pool)throw Error('CLASSIFICATION_PROVIDER_DENIED');
  const synthetic=syntheticSharedBudgetTestProviderScope(provider);
  const shared=provider.environment==='test'?await import('./analyzer-synthetic-shared-monthly-cost.ts'):undefined;

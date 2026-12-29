@@ -55,6 +55,14 @@ export function incompatibleClaim(text:string,facts:AgentFact[],gap:'unknown'|'c
  const s=fold(text),hasTarget=facts.some(f=>meaning(f)==='reserve_target');
  if(hasTarget&&gap==='unknown'&&/(?:резерв|запас|подушк)[^.!?\n]{0,40}(?:уже (?:накоплен|сформирован|покры|собран|достаточ)|(?:полностью |не )?(?:накоплен|сформирован|покрыт|собран)(?![а-я])|уже покрывает)|(?:у вас (?:уже )?(?:есть|накоплен)|вы уже (?:накопили|сформировали))[^.!?\n]{0,40}(?:резерв|запас|подушк)/u.test(s))return 'AGENT_RESERVE_POSITION_UNPROVEN';
  if(facts.some(f=>f.parts?.length)&&/(?:без|нет|отсутств|недостаточ|не хватает|не указан)[^.!?\n]{0,75}(?:разбивк|процент|комисси)|(?:процент|комисси|разбивк)[^.!?\n]{0,50}(?:неизвестн|нет данных|не указан)/u.test(s))return 'AGENT_PARTITION_ALREADY_KNOWN';
+ // A difference of flows, however well grounded, is not a spendable position.
+ if(gap==='unknown'&&facts.some(f=>meaning(f)==='flow')&&/(?:свободн\p{L}* (?:средств|денег)|деньги (?:уже )?доступны)[^.!?]{0,40}(?:у вас|в распоряжении|на счет)|(?:у вас (?:оста[её]тся|есть)|можно (?:сейчас |сразу )?(?:вложить|перевести))[^.!?]{0,75}(?:свободн\p{L}* (?:средств|денег)|остаток)/u.test(s))return 'AGENT_RESERVE_POSITION_UNPROVEN';
+ if(facts.some(f=>f.parts?.length)&&/(?:бюджет|нагрузк|отток|бремен)[^.!?]{0,100}(?:учитыва\p{L}*|включа\p{L}*) только (?:процент|стоимост|комисси)|(?:для (?:бюджет|нагрузк|денежного потока)[^.!?]{0,60})(?:тело|основной долг)[^.!?]{0,15}не (?:важ|учитыва)/u.test(s))return 'AGENT_OUTFLOW_COST_DISTINCT';
+ // Product availability, withdrawal terms and market returns are not implicit
+ // properties of a product class. Conditional checks are advice; an asserted
+ // commercial term needs a dated source, not a free-standing sentence.
+ if(/(?:вклад|депозит|сч[её]т|фонд|инструмент|облигаци|перевод|банк|средств|деньги)[^.!?]{0,130}(?:мгновенн\p{L}* (?:перевод|снят|доступ)|доступн\p{L}* в любой момент|без потери процент|с ежедневной ликвидностью|гарантированн\p{L}* (?:возврат|прибыль|доход|доходность)|обычно сохраняют капитал)/u.test(s)&&
+    !/^(?:провер(?:ьте|ить)|сравнит[ье]|сверьте|уточните|ищите|выбирайте|важно провер|убедитесь|если|при условии|не все|не любой|не гарантиру)/u.test(s)&&!/(?:услови[ея]м? (?:договора|досрочного снятия)|уточн(?:ите|ить), (?:можно|предусмотр)|проверьте, (?:можно|предусмотр))/u.test(s))return 'AGENT_EXTERNAL_CLAIM_UNPROVEN';
  if(stockConcept&&/(?:укажите|предоставьте|соберите|не хватает|невозможно (?:сказать|утверждать)|без данных)[^.!?\n]{0,100}(?:поступлен|баланс|остат)/u.test(s))return 'AGENT_CONCEPT_NEEDS_NO_BALANCE';
  return undefined;
 }
@@ -67,4 +75,10 @@ export function isIntakeForm(s:string){
 // comparison is not a formula.
 export function unsupportedFormula(t:string){
  return /[\p{L})]\s*(?:[+×÷=]|[−–-]\s)\s*[\p{L}(][^.!?\n]{0,80}(?:[+×÷=]|\s[−–-]\s)\s*[\p{L}(]/u.test(t)&&/[+×÷=]/u.test(t);
+}
+
+// An optional personal intake is different from a suggestion to verify terms.
+// When no input is needed for this answer, remove it across all answer formats.
+export function personalIntake(s:string){
+ const t=fold(s);return /(?:(?:уточните|укажите|назовите|сообщите|перечислите|пришлите|расскажите|предоставьте|напишите|введите|како[йв]а?|сколько)[^.!?]{0,80}(?:ваш|вы |у вас|пожалуйста|баланс|текущ.{0,6} остат|общую сумму|доход|зарплат|сумму долга|расход)|сколько[^!?]{0,70}(?:зарабатываете|тратите|накопили))/iu.test(t)&&!/(?:у банка|в банке|по договору|в своей выписке|в выписке|у работодателя|у страховщика)/iu.test(t);
 }

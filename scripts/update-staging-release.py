@@ -210,6 +210,20 @@ def rebind_classification_settings(previous, installed_sha, next_sha):
     return rebound
 
 
+def switched_analyzer_profile(previous, rebound, primary):
+    """Pure staging overlay; no secret, accounting datum or old price gets rewritten."""
+    if previous.get('realm')!='staging/finance' or previous.get('monthly',{}).get('version')!='cashneuro-staging-monthly/3' or 'analyzerPrimary' in previous:
+        raise m.InstallationError('ANALYZER_FLASH_UNEXPECTED_BASE')
+    if not isinstance(primary,dict) or set(primary)!={'version','model','price','modelMetadataSha256'} or (
+          primary['version']!='cashneuro-staging-model/1' or primary['model']!='deepseek-ai/DeepSeek-V4.1-Flash-1214'
+          or primary['price']!={'version':'cloud-internal-261229-flash1214','currency':'RUB','inputRubPerMillion':'24.4122','outputRubPerMillion':'122'}
+          or not isinstance(primary['modelMetadataSha256'],str) or not re.fullmatch('[a-f0-9]{64}',primary['modelMetadataSha256'])):
+        raise m.InstallationError('ANALYZER_FLASH_CATALOG_INVALID')
+    if {k:v for k,v in rebound.items() if k!='sourceSha256'}!={k:v for k,v in previous.items() if k!='sourceSha256'}:
+        raise m.InstallationError('ANALYZER_FLASH_LEGACY_AUTHORITY_CHANGED')
+    return {**rebound,'analyzerPrimary':primary}
+
+
 def admission_expired(previous, now=None):
     if previous.get('monthly', {}).get('version') == 'cashneuro-staging-monthly/1':
         return False
@@ -484,7 +498,9 @@ def ensure_structured_preview_retirement(source, sql):
         raise m.InstallationError('STRUCTURED_PREVIEW_SCHEMA_UNVERIFIED')
 
 
-def install(source, sha, enable_classification=False, evidence=None, tested_sha=None, keep_ai_paused=False, resume_ai=False, monthly_budget=None, preserve_active_ai=False, full_staging=False, restore_default_tariffs=False, analyzer_next_all=False, restart_monthly_ai_150=False):
+def install(source, sha, enable_classification=False, evidence=None, tested_sha=None, keep_ai_paused=False, resume_ai=False, monthly_budget=None, preserve_active_ai=False, full_staging=False, restore_default_tariffs=False, analyzer_next_all=False, restart_monthly_ai_150=False, switch_analyzer_flash=False):
+    if switch_analyzer_flash and (not full_staging or not preserve_active_ai or not analyzer_next_all or restart_monthly_ai_150):
+        raise m.InstallationError("ANALYZER_FLASH_SWITCH_SCOPE_INVALID")
     if restart_monthly_ai_150 and not preserve_active_ai:
         raise m.InstallationError('ACTIVE_MONTHLY_AI_REQUIRED')
     if analyzer_next_all and not preserve_active_ai:
@@ -534,6 +550,15 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
         installed = json.loads(m.run(['/usr/bin/node', '--experimental-transform-types', current / 'apps/api/src/assistant-staging-main.ts', '--prepare']))
         rebind_classification_settings(original_settings, installed['sourceSha256'], identity['sourceSha256'])
     rebound = rebind_classification_settings(original_settings, binding, identity['sourceSha256'])
+    if switch_analyzer_flash:
+        if current.name != '195272f64a1e59854dd3f1a74184a321dd8fd2a3' or 'analyzerPrimary' in original_settings or original_settings.get('monthly',{}).get('version') != 'cashneuro-staging-monthly/3':
+            raise m.InstallationError('ANALYZER_FLASH_UNEXPECTED_BASE')
+        # GET only. Never pass the key on argv, log the settings, or alter the
+        # preceding authorization. Classifier continues to use its original cost and pin.
+        js='import {inspectCloudTaskModel} from '+json.dumps((source/'apps/api/src/task-trial.ts').as_uri())+';import {flashModel,flashPrice} from '+json.dumps((source/'packages/analyzer/src/cloud-model-prices.ts').as_uri())+';import {readFileSync} from "node:fs";try{const key=JSON.parse(readFileSync(0,"utf8")).apiKey;const card=await inspectCloudTaskModel({apiKey:key},fetch,flashModel);console.log(JSON.stringify({version:"cashneuro-staging-model/1",model:flashModel,price:flashPrice,modelMetadataSha256:card.modelMetadataSha256}));}catch{console.error("ANALYZER_FLASH_CATALOG_DENIED_NO_DISPATCH");process.exitCode=2;}'
+        primary=json.loads(m.run(['/usr/bin/node','--experimental-transform-types','--input-type=module','-e',js],data=json.dumps({'apiKey':original_settings['apiKey']}).encode(),timeout=30))
+        rebound=switched_analyzer_profile(original_settings,rebound,primary)
+        print(json.dumps({'preflight':'ANALYZER_MODEL_CARD_VERIFIED','analyzer':primary['model'],'classifier':'openai/gpt-oss-120b','price':primary['price'],'paidCalls':0}),flush=True)
     if (enable_classification and not evidence) or preserve_active_ai:
         # Explicit feature opt-in changes only source identity. No new key,
         # ceiling, accounting period, tariff or expiration is manufactured.
@@ -703,6 +728,8 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
                 continue
             os.chown(path, 0, 0)
             os.chmod(path, stat.S_IMODE(path.stat().st_mode) & ~0o022 | (0o555 if path.is_dir() else 0o444))
+    if sql("SELECT position('deepseek-ai/DeepSeek-V4.1-Flash-1214' IN pg_get_functiondef('control.analyzer_diagnostics(integer,boolean)'::regprocedure))>0")!='t':
+        sql('BEGIN;\n'+(source/'packages/database/migrations/0086_analyzer_flash_diagnostic_label.sql').read_text()+'\nCOMMIT;')
     verify_release_loader(release, identity['sourceSha256'])
     print('Проверен запуск TypeScript в новом релизе.', flush=True)
     new_root = release / 'apps/web/dist'
@@ -736,6 +763,16 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
             m.atomic_replace(backup / 'assistantConfig', fallback_path.read_bytes(), 0o600)
     print('2/3: подключение собранного интерфейса к API и проверка обработчика импорта.', flush=True)
     try:
+        if switch_analyzer_flash:
+            # Do not change model during an open/maybe-paid request. Stop staging
+            # Finance before the final immutable reconciliation check, never settle
+            # or delete incomplete records here. Existing restore() restarts old unit.
+            marker=Path('/var/lib/cashneuro-agent-native/active-trial.json')
+            if marker.exists() and json.loads(marker.read_text()).get('closed') is not True:
+                raise m.InstallationError('ANALYZER_FLASH_ACTIVE_CAMPAIGN')
+            m.run(['systemctl','stop',m.UNIT])
+            if sql("SELECT current_database()='finance_staging' AND NOT EXISTS(SELECT 1 FROM commerce.ai_cost_reservation WHERE state IN ('unknown','reserved')) AND NOT EXISTS(SELECT 1 FROM finance.analyzer_task_request WHERE state='pending')")!='t':
+                raise m.InstallationError('ANALYZER_FLASH_RECONCILIATION_REQUIRED')
         new_dropin = (paused_dropin if keep_ai_paused else old_dropin).replace(str(current).encode(), str(release).encode())
         if keep_ai_paused or preserve_active_ai:
             if restart_monthly_ai_150:
@@ -774,7 +811,10 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
         wait_release_health(release, keep_ai_paused)
         if analyzer_next_all:
             with urllib.request.urlopen('http://127.0.0.1:3000/health', timeout=5) as response:
-                if json.load(response).get('analyzerNext') != 'all-staging':
+                health=json.load(response)
+                if switch_analyzer_flash and (health.get('modelRoles')!={'analyzer':'deepseek-ai/DeepSeek-V4.1-Flash-1214','classifier':'openai/gpt-oss-120b'} or health.get('models',{}).get('weak')!='ready' or health.get('classifierReady') is not True):
+                    raise m.InstallationError('ANALYZER_FLASH_HEALTH_DENIED')
+                if health.get('analyzerNext') != 'all-staging':
                     raise m.InstallationError('ANALYZER_NEXT_HEALTH_CHANGED')
         if metadata['workerManaged']:
             m.run(['systemctl', 'enable', WORKER])
@@ -792,7 +832,10 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
         wait_release_health(release, keep_ai_paused)
         if analyzer_next_all:
             with urllib.request.urlopen('http://127.0.0.1:3000/health', timeout=5) as response:
-                if json.load(response).get('analyzerNext') != 'all-staging':
+                health=json.load(response)
+                if switch_analyzer_flash and (health.get('modelRoles')!={'analyzer':'deepseek-ai/DeepSeek-V4.1-Flash-1214','classifier':'openai/gpt-oss-120b'} or health.get('models',{}).get('weak')!='ready' or health.get('classifierReady') is not True):
+                    raise m.InstallationError('ANALYZER_FLASH_HEALTH_DENIED')
+                if health.get('analyzerNext') != 'all-staging':
                     raise m.InstallationError('ANALYZER_NEXT_HEALTH_CHANGED')
         m.run(['/usr/bin/python3', str(release / 'scripts/sync-merchant-dictionary.py'), '--install', str(release)])
         if payment_webhook:
@@ -853,6 +896,7 @@ def main():
     parser.add_argument('--enable-classification', action='store_true')
     parser.add_argument('--keep-ai-paused', action='store_true')
     parser.add_argument('--preserve-active-ai', action='store_true')
+    parser.add_argument('--switch-analyzer-flash', action='store_true')
     parser.add_argument('--resume-ai', action='store_true')
     parser.add_argument('--monthly-ai-budget', choices=['100'])
     parser.add_argument('--restart-monthly-ai-150', action='store_true')
@@ -882,7 +926,7 @@ def main():
                     and inspect_next_release(args.sha)):
                 print(json.dumps({'status':'ALREADY_INSTALLED','analyzerNext':'all-staging','paidCalls':0}))
                 return
-            install(Path(args.source).resolve(), args.sha, args.enable_classification, args.classification_evidence, args.tested_runtime_sha, args.keep_ai_paused, args.resume_ai, args.monthly_ai_budget, args.preserve_active_ai, args.full_staging, args.restore_default_tariffs, args.analyzer_next_all, args.restart_monthly_ai_150)
+            install(Path(args.source).resolve(), args.sha, args.enable_classification, args.classification_evidence, args.tested_runtime_sha, args.keep_ai_paused, args.resume_ai, args.monthly_ai_budget, args.preserve_active_ai, args.full_staging, args.restore_default_tariffs, args.analyzer_next_all, args.restart_monthly_ai_150,args.switch_analyzer_flash)
         else:
             raise m.InstallationError('ARGUMENTS_REQUIRED')
     finally:

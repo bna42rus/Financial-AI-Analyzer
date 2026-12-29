@@ -1,6 +1,15 @@
 import {tokenCost} from './cost.ts';
 import type {DispatchBound,TokenPrice} from './cost.ts';
 export const cloudOssModel='openai/gpt-oss-120b';
+// Classifier/old receipts keep their original price. New analyzer dispatches
+// have an independent, immutable, dated internal provider+tariff identity.
+export const flashModel='deepseek-ai/DeepSeek-V4.1-Flash-1214';
+export const flashPrice=Object.freeze({version:'cloud-internal-261229-flash1214',currency:'RUB',inputRubPerMillion:'24.4122',outputRubPerMillion:'122'} as const);
+export const flashContext=1048576;
+export const flashInputBound=131072; // also sent as the Cloud.ru prompt-token cap
+export const flashRoute=Object.freeze({only:Object.freeze(['Cloud.ru']),allow_fallbacks:false,max_price:Object.freeze({prompt:24.4122,completion:122})});
+export const isFlashPrice=(p:TokenPrice)=>p.version===flashPrice.version&&p.currency==='RUB'&&p.inputRubPerMillion===flashPrice.inputRubPerMillion&&p.outputRubPerMillion===flashPrice.outputRubPerMillion;
+
 
 export const deepSeekStrongPilotProfile=Object.freeze({
   version:'cashneuro-deepseek-v4-pro-synthetic/1',

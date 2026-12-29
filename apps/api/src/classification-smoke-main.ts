@@ -1,3 +1,4 @@
+import {classifierProvider} from './analyzer-assistant-provider.ts';
 /** Explicit operator-only synthetic acceptance. No customer operations are read
  * or written. Both calls use the existing pilot admission and durable ledger. */
 import {readFile} from 'node:fs/promises';
@@ -58,7 +59,7 @@ async function main(){
    console.log(JSON.stringify({phase:'synthetic_answer',case:expected?.name,answer:value}));
   },()=>expected);
   phase='provider_preflight';
-  const provider=await createStagingAssistantProvider(pool,settings,fetcher,sourceSha256);
+  const provider=classifierProvider(await createStagingAssistantProvider(pool,settings,fetcher,sourceSha256))!;
   phase='test_account';
   const user=(await pool.query('SELECT id FROM identity.auth_user WHERE email=ANY($1::text[]) AND email_verified ORDER BY id LIMIT 1',[(settings as {allowedEmails:string[]}).allowedEmails])).rows[0];if(!user)throw Error('TEST_ACCOUNT_REQUIRED');
   async function within<T>(action:(db:import('pg').PoolClient)=>Promise<T>){const db=await pool.connect();try{await db.query('BEGIN');await db.query("SELECT set_config('app.user_id',$1,true)",[user.id]);const result=await action(db);await db.query('COMMIT');return result;}catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}}

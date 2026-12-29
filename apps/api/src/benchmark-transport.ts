@@ -1,4 +1,4 @@
-import {cloudOssModel,deepSeekStrongPilotProfile} from '../../../packages/analyzer/src/cloud-model-prices.ts';
+import {cloudOssModel,deepSeekStrongPilotProfile,flashPrice,flashContext,flashInputBound,flashModel,flashRoute} from '../../../packages/analyzer/src/cloud-model-prices.ts';
 import { object } from '../../../packages/finance-core/src/model.ts';
 import { usageTokens } from '../../../packages/analyzer/src/cost.ts';
 import type { TokenPrice, Usage, DispatchBound } from '../../../packages/analyzer/src/cost.ts';
@@ -139,6 +139,10 @@ export function createBenchmarkTransport(candidate: Candidate, credentials: unkn
 }
 
 export {deepSeekStrongPilotProfile};
+// Distinct live analyzer adapter, not an alias of the historical benchmark candidate.
+export function createFlashCompletionTransport(credentials:unknown,fetcher:typeof fetch,build:CompletionBody,maxBytes:number){
+ return createCompletionTransport({provider:'cloud',model:flashModel,contextTokens:flashContext,price:flashPrice},credentials,fetcher,'empty-tools',build,90000,maxBytes,{inputTokens:flashInputBound,outputTokens:2400}).transport;
+}
 
 type CompletionBody=(bound:DispatchBound,prompt:string,input:unknown,schema:unknown)=>string;
 type ModelSpec={provider:'cloud'|'yandex';model:string;contextTokens:number;price:TokenPrice};
@@ -175,6 +179,15 @@ function createCompletionTransport(spec:ModelSpec,credentials:unknown,fetcher:ty
   const bound = {...limits,modelVersion:model};
   const requestBody = (prompt: string, input: unknown, schema: unknown) => bodyBuilder(bound,prompt,input,schema);
   async function completeBody(body:string,reserve:()=>Promise<void>,observeBytes?:(bytes:number)=>void,deadline?:number):Promise<BenchmarkResult> {
+      if(spec.model===flashModel){
+        const w=JSON.parse(body);
+        // Only two plain text messages, no files, tools or provider-injected payload.
+        // Preserve the serialized prompts verbatim. Reject before reservation when
+        // bytes plus the reserved template headroom would touch the transport cap.
+        if(!Array.isArray(w.messages)||w.messages.length!==2||w.messages.some((m:any,i:number)=>m?.role!==['system','user'][i]||typeof m.content!=='string')||
+           w.tools!==undefined||Buffer.byteLength(body)+32768>flashInputBound)throw new BenchmarkFailure('BENCH_CONTEXT_LIMIT');
+        if(w.model!==flashModel||JSON.stringify(w.provider)!==JSON.stringify(flashRoute)||w.truncate_prompt_tokens!==flashInputBound||w.max_completion_tokens!==bound.outputTokens||w.models!==undefined||w.fallbacks!==undefined)throw new BenchmarkFailure('BENCH_CONFIGURATION_INVALID');
+      }
       const requestBytes=Buffer.byteLength(body);
       observeBytes?.(requestBytes);
       if (requestBytes > maximumRequestBytes) throw new BenchmarkFailure('BENCH_CONTEXT_LIMIT');
@@ -232,7 +245,8 @@ function createCompletionTransport(spec:ModelSpec,credentials:unknown,fetcher:ty
         // Retain the hold for reconciliation rather than settling at the
         // pinned model's price. Verified same-model usage is still accounted
         // for even when the response cannot be interpreted.
-        if (semantic && decoded.model !== model) { phase = 'MODEL'; throw new Error(); }
+        if ((semantic || spec.model===flashModel) && decoded.model !== model) { phase = 'MODEL'; throw new Error(); }
+        if(spec.model===flashModel&&(decoded.provider!==undefined&&decoded.provider!=='Cloud.ru'&&decoded.provider!=='cloud.ru'||inputTokens>bound.inputTokens||outputTokens>bound.outputTokens))throw new Error();
         // Never persist arbitrary provider text as a model identifier.
         usage = { inputTokens, outputTokens, modelVersion: decoded.model === model ? model : null };
         if (typeof decoded.system_fingerprint === 'string' && /^[A-Za-z0-9._-]{1,160}$/.test(decoded.system_fingerprint)) fingerprint = decoded.system_fingerprint;
@@ -240,6 +254,9 @@ function createCompletionTransport(spec:ModelSpec,credentials:unknown,fetcher:ty
         phase = 'DETAILS'; const cachedTokens = detail(u.prompt_tokens_details?.cached_tokens, inputTokens);
         const reasoningTokens = detail(u.completion_tokens_details?.reasoning_tokens, outputTokens);
         // Reasoning and cached counts are subsets, not additional billable tokens.
+        // Even at the exact limit we cannot prove the provider did not truncate.
+        // Settle its known pinned usage, but never publish/action this candidate.
+        if(spec.model===flashModel&&(!inputTokens||inputTokens>=flashInputBound)){phase='USAGE';throw new Error();}
         phase = 'MODEL'; if (decoded.model !== model) throw new Error();
         phase = 'CHOICES'; if (!Array.isArray(decoded.choices) || decoded.choices.length !== 1) throw new Error();
         const c = decoded.choices[0];

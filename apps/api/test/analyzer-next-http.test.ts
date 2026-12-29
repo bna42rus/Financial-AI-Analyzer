@@ -72,10 +72,10 @@ const fetcher: typeof fetch = async (_url, options) => {
     value = outputs.shift();
     if (value?.version) activePlan = value;
   }
-  return new Response(JSON.stringify({ model: 'openai/gpt-oss-120b', usage: { prompt_tokens: 500, completion_tokens: 50, total_tokens: 550 },
+  return new Response(JSON.stringify({ model: JSON.parse(String(options?.body)).model, usage: { prompt_tokens: 500, completion_tokens: 50, total_tokens: 550 },
     choices: [{ finish_reason: 'stop', message: { role: 'assistant', tool_calls: [], content: behavior === 'invalid-json' ? '{broken' : JSON.stringify(value) } }] }));
 };
-function provider() { return createTestAssistantProvider(pg.finance, fetcher, { projectId: 'test/analyzer-next-http', projectPeriodStart: '2020-01-01T00:00:00Z', projectPeriodEnd: '2100-01-01T00:00:00Z', projectLimitRub: '45' }); }
+function provider(flash=false) { return createTestAssistantProvider(pg.finance, fetcher, { projectId: 'test/analyzer-next-http', projectPeriodStart: '2020-01-01T00:00:00Z', projectPeriodEnd: '2100-01-01T00:00:00Z', projectLimitRub: '45' },undefined,undefined,'ready',false,flash); }
 before(async () => {
   pg = await postgresFixture({ name: 'finance_staging' });
   config = { profile: 'finance', pool: pg.finance, baseURL: 'https://api.example.test', origin: 'https://app.example.test', authSecret: token(), wrappingKey: randomBytes(32), environment:'test',assistantProvider:provider(),analyzerNextEmails:['first@example.test'] };
@@ -6695,7 +6695,7 @@ async function localNativeAgent(targeted=false){
  const ro=async<T>(fn:(c:PoolClient)=>Promise<T>)=>{const db=await pg.finance.connect();try{await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await db.query("SELECT set_config('app.user_id','first',true)");return await fn(db);}finally{await db.query('ROLLBACK');db.release();}};
  await pg.owner.query("TRUNCATE finance.workspace CASCADE");await within(async db=>{generation=(await financeView(db,'first')).generation;});
  await request('/finance/assistant-profile',{timezone:'Europe/Moscow'});
- const base=provider(),stable={releaseSha:'a'.repeat(40),sourceSha256:'b'.repeat(64),manifestSha256:targeted?'5c61b470cdce4f265d860953cda768397e40637720c586fe97c32cbcf131976e':'c'.repeat(64)},permits=new Map<string,any>();
+ const base=provider(targeted),stable={releaseSha:'a'.repeat(40),sourceSha256:'b'.repeat(64),manifestSha256:targeted?'5c61b470cdce4f265d860953cda768397e40637720c586fe97c32cbcf131976e':'c'.repeat(64)},permits=new Map<string,any>();
  let now=new Date(),stop=false,webHash:string|null=null;
  const port={...stable,now:()=>now,freeWeb:async()=>({digest:webHash??'',config:{searchEndpoint:'https://search.provider.org/search',officialHosts:['cbr.ru']}}),read:async(id:string)=>{const a=permits.get(id);return a&&!stop?{permit:a,binding:nativeHash(JSON.stringify(a))}:undefined;},synthetic:async(db:PoolClient,u:string,a:{dataset:string})=>a.dataset==='empty_workspace'&&await syntheticStrongWorkspace(db,u)};
  const harness=createNativeAgentLocalHarness(base,port,targeted?port:undefined);const app=await createServer({...config,assistantProvider:harness});
@@ -6855,7 +6855,7 @@ for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledg
  if(ds==='standard_ledger'){await within(db=>seedAnalyzerStandardLedger(db,'first'));await within(db=>seedAnalyzerStandardLedger(db,'second',['2026-10-25','T','purchase',-99999,'Учебная изоляция','food']),'second');}
  if(ds==='credit_ledger')await within(db=>seedAnalyzerCreditLedger(db,'first'));
  if(ds==='goal_history')await within(async db=>{await db.query('DELETE FROM finance.transaction WHERE user_id=$1',['first']);await seedAnalyzerGoalHistory(db,'first',new Date(),account);});
- const app=await createServer({...config,...featureForFixture});
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
  try{for(const sc of scenarios){const chat=await body();
   for(const [idx,v] of sc.turns.entries()){
    const b={...chat,id:randomUUID(),text:v.text},before=calls;
@@ -6898,6 +6898,11 @@ for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledg
    if(sc.id==='saving-plan'&&idx)assert.match(tidy,/91500/);
    if(sc.id==='credit-reserve')assert.match(y.answer.text,/досрочн|погашен/iu);
    const settled=calls;const replay=await run(b,app);assert.equal(replay.statusCode,200);assert.equal(replay.json().answer.text,y.answer.text);assert.equal(calls,settled);
+   const {flashModel,flashPrice}=await import('../../../packages/analyzer/src/cloud-model-prices.ts');
+   const {tokenCost}=await import('../../../packages/analyzer/src/cost.ts');
+   const slots=(await pg.owner.query('SELECT state,price,quoted_model_version,reported_model_version,settled_atoms::text,reported_input_tokens,reported_output_tokens FROM commerce.ai_cost_reservation WHERE request_id=$1',[b.id])).rows;
+   assert.equal(slots.length,calls-before);
+   for(const c of slots){assert.equal(c.state,'settled');assert.equal(c.quoted_model_version,flashModel);assert.equal(c.reported_model_version,flashModel);assert.deepEqual(c.price,flashPrice);assert.equal(c.settled_atoms,tokenCost(flashPrice,c.reported_input_tokens,c.reported_output_tokens).toString());}
    console.log('AGENT_TARGETED_ROW '+JSON.stringify([ds,sc.id,idx+1,createHash('sha256').update(v.text).digest('hex')]));
   }
  }}finally{await app.close();}
@@ -7101,4 +7106,46 @@ test('A7: a conceptual answer can select the established boundary with one model
   const n=calls,r=await run(b,app);assert.equal(r.statusCode,200,r.body);assert.equal(calls,n+1);
   assert.match(r.json().answer.text,/за период само по себе не показывает остаток/);assert.match(r.json().answer.text,/Сверьте остаток с выпиской/u);const meta=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt.result.timings.agent;assert.deepEqual(meta.actionIssues,[]);assert.ok(!['server_recovery','server_conclusion','server_partial'].includes(meta.answerOrigin));
  }finally{await app.close();}
+});
+
+test('Flash cutover: old OSS response/receipt/reservation survive role switch and rollback; independent price for new requests',async()=>{
+ const {flashModel,flashPrice,cloudOssModel}=await import('../../../packages/analyzer/src/cloud-model-prices.ts');
+ const old=provider(),n=provider(true);const before=await createServer({...config,...featureForFixture,assistantProvider:old}),after=await createServer({...config,...featureForFixture,assistantProvider:n});
+ const stored=async(id:string)=>(await pg.owner.query('SELECT c.quoted_model_version,c.reported_model_version,c.price,c.settled_atoms::text,a.receipt,t.reply FROM commerce.ai_cost_reservation c JOIN finance.assistant_run a USING(user_id,request_id) JOIN finance.analyzer_task_request t ON t.id=c.request_id AND t.user_id=c.user_id WHERE c.request_id=$1 ORDER BY c.step',[id])).rows;
+ try{
+  agentResponder=()=>agentFinish('Сверьте условия досрочного снятия.');const text='Помоги выбрать способ накопления, если деньги могут срочно понадобиться. Не обещай доходность.';
+  const b={...await body(),text},r=await run(b,before);assert.equal(r.statusCode,200,r.body);const rows=await stored(b.id);assert.ok(rows.length>0);
+  assert.ok(rows.every(v=>v.reported_model_version===cloudOssModel&&v.quoted_model_version===cloudOssModel&&isDeepStrictEqual(v.price,old.policy.price)));
+  const c={...await body(),text},r2=await run(c,after);assert.equal(r2.statusCode,200,r2.body);const fresh=await stored(c.id);assert.ok(fresh.length>0);
+  assert.ok(fresh.every(v=>v.reported_model_version===flashModel&&v.quoted_model_version===flashModel&&isDeepStrictEqual(v.price,flashPrice)));
+  assert.deepEqual(await stored(b.id),rows);
+  const cnt=calls,oldReplay=await run(b,before);assert.equal(calls,cnt);assert.equal(oldReplay.statusCode,200);assert.deepEqual(oldReplay.json().answer,r.json().answer);
+  const repeat=await run(c,after);assert.equal(repeat.statusCode,200);assert.equal(calls,cnt);assert.deepEqual(await stored(c.id),fresh);
+ }finally{await before.close();await after.close();}
+});
+
+// Supplied synthetic diagnostic outputs, never persisted to the repository.
+// A prior run can contain fewer than 14 launched turns and a second model
+// action that the new code legitimately avoids. Replay each original independently.
+if(process.env.CN_AGENT_FLASH_REPLAY)for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledger'] as const)test('A8 offline original reply replay: '+ds,async()=>{
+ const {readFileSync}=await import('node:fs'),{seedAnalyzerGoalHistory,seedAnalyzerCreditLedger}=await import('../src/analyzer-standard-ledger.ts');
+ const cases=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8')).datasets[ds];
+ const raw=JSON.parse(readFileSync(process.env.CN_AGENT_FLASH_REPLAY!,'utf8'));assert.equal(raw.length,8);
+ if(ds==='standard_ledger')await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ if(ds==='credit_ledger')await within(db=>seedAnalyzerCreditLedger(db,'first'));
+ if(ds==='goal_history')await within(async db=>{await db.query("DELETE FROM finance.transaction WHERE user_id='first'");await seedAnalyzerGoalHistory(db,'first',new Date(),account);});
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
+ try{for(const sc of cases){const r=raw.find((x:any)=>x.case===sc.id);if(!r)continue;assert.equal(r.turn,1);
+  for(const [suffix,recorded] of r.originalCalls.entries()){
+   const b={...await body(),text:sc.turns[0].text};let n=0;agentResponder=()=>{n++;return structuredClone(recorded);};
+   const v=await run(b,app);assert.equal(v.statusCode,200,v.body);const a=v.json().answer.text;
+   assert.doesNotMatch(a,/139\s?000|≈\s?65\s?%|15[–‑-]18\s?%|3[–‑-]6\s?мес|\{f\d+\}|15[–‑-]20\s?%|экономия до\s?30\s?%/u);
+   assert.ok(n>0);
+   if(sc.id==='trim-expense')assert.match(a,/готовьте дома|планировать меню/iu);
+   if(sc.id==='credit-reserve')assert.match(a,/страхов|крупны[ех] расход|стабильност/iu);
+   if(sc.id==='cashflow-vs-assets')assert.doesNotMatch(a,/уточните.{0,30}сумму|текущий остаток на счёте, а также/iu);
+   const count=calls;assert.deepEqual((await run(b,app)).json().answer,v.json().answer);assert.equal(calls,count);
+   console.log('A8_REPLAY '+JSON.stringify({case:sc.id,action:suffix+1,syntheticCalls:n}));
+  }
+ }}finally{await app.close();}
 });

@@ -62,8 +62,8 @@ class Tests(unittest.TestCase):
         owner='registered-synthetic';ds='empty_workspace';suite=M['datasets'][ds][:1]
         ch={'id':str(uuid.uuid4()),'epoch':str(uuid.uuid4()),'ids':[str(uuid.uuid4())]};j=dict(run=str(uuid.uuid4()),cases=[suite[0]['id']],chats=[ch],ds=ds,remainingCapRub='100')
         f=[owner,str(uuid.uuid4()),'3',0,None,'f'*64,'9'*64]
-        price={'version':'synthetic-test','currency':'RUB','inputRubPerMillion':'15.86','outputRubPerMillion':'61'}
-        bound={'modelVersion':'openai/gpt-oss-120b','inputTokens':131072,'outputTokens':2400}
+        price=dict(c.FLASH_PRICE)
+        bound={'modelVersion':'deepseek-ai/DeepSeek-V4.1-Flash-1214','inputTokens':131072,'outputTokens':2400}
         x=dict(package='smoke-v1',ids=j['cases'],slots=1,dataset=ds,chats=j['chats'],userId=owner,runId=j['run'],sha=s['sha'],source=s['source'],price=price,capRub='100',evidenceHash=s['evidence'],
             fixture=dict(generation=f[1],dataRevision=f[2],globalRevision=f[3],sealSha256=None,parentScope=f[5],budgetCohort=f[6]),campaignId=s['campaignId'],campaignCapRub='100',campaignStartsAt=start,campaignExpiresAt=end,startsAt=start,expiresAt=end)
         p=json.loads(subprocess.check_output(['node','--import','tsx','src/analyzer-native-agent-cli.ts','draft'],input=json.dumps(x).encode(),cwd=root/'apps/api'))
@@ -118,7 +118,7 @@ class Tests(unittest.TestCase):
         root=Path(__file__).parent
         old=__import__('subprocess').check_output(['git','show','10c0b702da6be83b495f2447fb10068408b53677:tools/financial-agent-native/campaign.py'],cwd=root)
         self.assertEqual(hashlib.sha256(old).hexdigest(),'8b448a3da5a49abbbb45e9b6dab054c47d2f198f92282af4e96d95b2f197fb95')
-        self.assertEqual((root/'campaign.py').read_bytes().split(b'def validate_root_plan')[0],old.split(b'def validate_root_plan')[0])
+        self.assertEqual((root/'campaign.py').read_bytes().split(b'FLASH_PRICE=')[0],old.split(b'def validate_root_plan')[0])
         self.assertEqual(hashlib.sha256((root/'suites.json').read_bytes()).hexdigest(),'5c61b470cdce4f265d860953cda768397e40637720c586fe97c32cbcf131976e')
         code=(root/'staging_owner.py').read_text();cls=next(n for n in ast.parse(code).body if isinstance(n,ast.ClassDef) and n.name=='Native')
         control={n.name:hashlib.sha256(ast.get_source_segment(code,n).encode()).hexdigest() for n in cls.body if isinstance(n,ast.FunctionDef) and n.name in ('evidence','prepare','publish','send','report','retire','save','acquire')}
@@ -176,7 +176,7 @@ class Tests(unittest.TestCase):
             class Native(m.Native):
                 def __init__(self,a):
                     self.a=a;self.file=statepath/target/a.package/a.trial/'campaign.json';self.state=None;self.cases=M['datasets'];self.meta=meta;self.unit=meta['bound'];self.cookies={};self.owners={};self.snap={};self.webDigest=None
-                    self.source='e'*64;self.price=dict(version='local-mock',currency='RUB',inputRubPerMillion='15.86',outputRubPerMillion='61')
+                    self.source='e'*64;self.price=dict(c.FLASH_PRICE)
                 def active(self):pass
                 def evidence(self,preferred=None):
                     c.need(goodgate[0] and preferred in (None,'b'*64),'AGENT_EXACT_OFFLINE_GATE_REQUIRED');return 'b'*64

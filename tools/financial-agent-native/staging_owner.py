@@ -113,6 +113,8 @@ class Native:
             self.active()
             health=self.bridge.bridge_http({'op':'http','method':'GET','path':'/health'},'00000000-0000-4000-8000-000000000001',set(),{}, {},lambda _:need(False,'AGENT_HEALTH_CANNOT_SEND'))
             h=json.loads(health['body']);need(health['status']==200 and h.get('status')=='ok' and h.get('profile')=='finance' and h.get('analyzerNext')=='all-staging' and (h.get('models') or {}).get('weak')=='ready','AGENT_STAGING_FINANCE_PROFILE_NOT_READY')
+            if not (hotfix or installed):
+                need(h.get('modelRoles')=={'analyzer':'deepseek-ai/DeepSeek-V4.1-Flash-1214','classifier':'openai/gpt-oss-120b'} and h.get('classifierReady') is True,'AGENT_MODEL_ROLES_NOT_VERIFIED')
             self.nextAllVerified=True
         self.cases=json.loads(read(self.home/'tools/financial-agent-native/suites.json'))['datasets' if a.package=='smoke-v1' else 'broad']
         self.accounts={};self.owners={};self.cookies={};self.snap={};self.state=None;self.file=STATE/a.sha/a.package/a.trial/'campaign.json'
@@ -132,6 +134,10 @@ class Native:
             need(set(w)=={'version','fee','config','expiresAt'} and w['version']=='cashneuro-native-free-web/1' and w['fee']=='operator_verified_zero_external_charge' and now<dt.datetime.fromisoformat(w['expiresAt'])<=now+dt.timedelta(days=31),'AGENT_REVIEWED_FREE_WEB_REQUIRED')
             self.webDigest=sha(raw)
         self.source=settings['sourceSha256'];self.cost=settings['cost'];self.price=self.cost['price'];self.monthly=settings['monthly']
+        if not (hotfix or installed):
+            primary=settings.get('analyzerPrimary',{})
+            need(primary.get('model')=='deepseek-ai/DeepSeek-V4.1-Flash-1214' and primary.get('price')==core.FLASH_PRICE and settings['cost']['price'].get('inputRubPerMillion')=='15.86' and settings['cost']['price'].get('outputRubPerMillion')=='61','AGENT_MODEL_TARIFF_NOT_PINNED')
+            self.price=primary['price'];self.cost={**self.cost,'price':self.price}
         lines=subprocess.check_output(['/usr/bin/systemctl','show','--no-pager','-p','User','-p','Group','-p','SupplementaryGroups','-p','MainPID','-p','ActiveState','cashneuro-staging-api@finance.service'],env=ENV,timeout=10).decode().splitlines()
         props=dict(line.split('=',1) for line in lines if '=' in line);pid=props.get('MainPID','')
         need(props.get('ActiveState')=='active' and re.fullmatch('[1-9][0-9]{0,8}',pid),'AGENT_FINANCE_SERVICE_USER_REQUIRED')
@@ -267,7 +273,7 @@ class Native:
     def report(self,j):
         if self.a.mode!='status':self.active()
         p=j['permit'];return self.node('report',dict(userId=p['userId'],dsn=self.env['DATABASE_URL'],permit=p))
-    def emit(self,r):show({'case':r['case'],'turn':r['turn'],'status':r['status'],'question':r['observed']['question'],'answer':r['observed']['answer'],'checks':r['checks'],'calls':r['observed']['calls'],'spentRub':str(core.D(r['observed']['spentAtoms'])/core.ATOM),'inputTokens':r['observed']['inputTokens'],'outputTokens':r['observed']['outputTokens'],'runtimeMs':r['observed']['runtimeMs'],'quality':r['quality'],'answerOrigin':r['observed'].get('answerOrigin'),'claimStats':r['observed'].get('claimStats'),'publicWebTransfers':r['webTransfers']})
+    def emit(self,r):show({'case':r['case'],'turn':r['turn'],'status':r['status'],'question':r['observed']['question'],'answer':r['observed']['answer'],'checks':r['checks'],'calls':r['observed']['calls'],'spentRub':str(core.D(r['observed']['spentAtoms'])/core.ATOM),'inputTokens':r['observed']['inputTokens'],'outputTokens':r['observed']['outputTokens'],'runtimeMs':r['observed']['runtimeMs'],'quality':r['quality'],'answerOrigin':r['observed'].get('answerOrigin'),'modelReceipts':[{k:b.get(k) for k in ('model','priceVersion','state')} for b in r['observed'].get('slots',[])],'claimStats':r['observed'].get('claimStats'),'publicWebTransfers':r['webTransfers']})
     def retire(self,j):write(PERMITS/('paused-'+j['run']),1,True,True)
     def stop(self):
         for ds,jar in list(self.cookies.items()):

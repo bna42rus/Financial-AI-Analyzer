@@ -84,6 +84,8 @@ def execute(st,suites,unit,io):
         for s,chat in zip(picks,j['chats'],strict=True):st['closed'][s['id']]='PASS' if all(j['turns'][r]['status']=='PASS' for r in chat['ids']) else 'FAIL'
         io.save(st)
 
+FLASH_PRICE={'version':'cloud-internal-261229-flash1214','currency':'RUB','inputRubPerMillion':'24.4122','outputRubPerMillion':'122'}
+
 def validate_root_plan(p,j,st,tariff,bound,picks,fixture,owner,now,*,targeted=False):
     """Authoritative independent validation BEFORE root publishes any bytes.
     A sidecar's JSON is not itself an authorization or path component."""
@@ -93,7 +95,7 @@ def validate_root_plan(p,j,st,tariff,bound,picks,fixture,owner,now,*,targeted=Fa
     for k in ('inputRubPerMillion','outputRubPerMillion'):
         v=tariff[k];need(type(v)is str and re.fullmatch(r'(?:0|[1-9]\d{0,6})(?:\.\d{1,9})?',v) and 0<D(v)<=10000,'AGENT_TARIFF_CHANGED')
         rates.append(int(D(v)*ATOM))
-    need(bound=={'modelVersion':'openai/gpt-oss-120b','inputTokens':131072,'outputTokens':2400},'AGENT_PROVIDER_QUOTE_CHANGED')
+    need(bound=={'modelVersion':'deepseek-ai/DeepSeek-V4.1-Flash-1214','inputTokens':131072,'outputTokens':2400} and tariff==FLASH_PRICE,'AGENT_PROVIDER_QUOTE_CHANGED')
     unit=(rates[0]*bound['inputTokens']+rates[1]*bound['outputTokens']+999999)//1000000
     req=[];need(len(j['chats'])==len(picks) and [s['id'] for s in picks]==j['cases'],'AGENT_FROZEN_SUITE_CHANGED')
     for s,ch in zip(picks,j['chats'],strict=True):

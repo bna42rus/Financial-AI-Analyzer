@@ -45,11 +45,7 @@ export function parseAgentAction(raw:unknown,scope:AgentActionScope):AgentAction
   // Display quantities and URLs only from the server registry. Semantic
   // grounding of advice is a separate publication check, not inferred here.
   const textBlocks=a.blocks.flatMap(b=>b.segments.flatMap(s=>'text' in s?[s.text]:[]));
-  for(const v of [...textBlocks,...a.unresolved,...a.nextSteps])if(/[\p{N}<>{}\u0000-\u001f]|https?:|www\./iu.test(scope.maskDates?.(v)??v))err('AGENT_UNVERIFIED_NARRATIVE');
-  // Spelled-out money/rates or an affirmative guarantee are still financial
-  // claims. A conditional commercial offer is not an authoritative quote.
-  const asserted=/(?:^|[^\p{L}])(?:нол[ьяь]|од(?:ин|на|но)|дв[ае]|тр[иие]х?|четыре|пять|шесть|семь|восемь|девять|десять|\p{L}*(?:надцать|дцать|десят|сот)|сто|тысяч\p{L}*|миллион\p{L}*|миллиард\p{L}*)\s+(?:(?:тысяч|миллион|миллиард)\p{L}*\s+)?(?:рубл|копей|процент|доллар|евро|годовых)|(?:гарантированно|гарантируем|без риска)\s+(?:получите|вырастет|принес[её]т|удвоит)|(?:инвестици\p{L}*|акци\p{L}*)\s+гарантиру(?:ют|ет)\s+доход/iu;
-  for(const v of [...textBlocks,...a.unresolved,...a.nextSteps])if(asserted.test(v))err('AGENT_UNVERIFIED_NARRATIVE');
+  validateAgentNarrative([...textBlocks,...a.unresolved,...a.nextSteps],scope);
   for(const s of a.sourceRefs)scope.source(s);
   for(const b of a.blocks)for(const seg of b.segments)if('factRef'in seg)scope.fact(seg.factRef);
   return structuredClone(a);
@@ -67,4 +63,12 @@ export function parseAgentAction(raw:unknown,scope:AgentActionScope):AgentAction
  }
  const done=new Set<string>();while(done.size<calls.length){const ready=calls.filter(c=>!done.has(c.id)&&c.after.every(d=>done.has(d)));if(!ready.length)err('AGENT_DEPENDENCY_INVALID');for(const c of ready)done.add(c.id);}
  return {version:agentVersion,kind:'tools',calls:structuredClone(calls)};
+}
+
+export function validateAgentNarrative(items:readonly string[],scope:Pick<AgentActionScope,'maskDates'>){
+  for(const v of items)if(/[\p{N}<>{}\u0000-\u001f]|https?:|www\./iu.test(scope.maskDates?.(v)??v))err('AGENT_UNVERIFIED_NARRATIVE');
+  // Spelled-out money/rates or an affirmative guarantee are still financial
+  // claims. A conditional commercial offer is not an authoritative quote.
+  const asserted=/(?:^|[^\p{L}])(?:нол[ьяь]|од(?:ин|на|но)|дв[ае]|тр[иие]х?|четыре|пять|шесть|семь|восемь|девять|десять|\p{L}*(?:надцать|дцать|десят|сот)|сто|тысяч\p{L}*|миллион\p{L}*|миллиард\p{L}*)\s+(?:(?:тысяч|миллион|миллиард)\p{L}*\s+)?(?:рубл|копей|процент|доллар|евро|годовых)|(?:гарантированно|гарантируем|без риска)\s+(?:получите|вырастет|принес[её]т|удвоит)|(?:инвестици\p{L}*|акци\p{L}*)\s+гарантиру(?:ют|ет)\s+доход/iu;
+  for(const v of items)if(asserted.test(v))err('AGENT_UNVERIFIED_NARRATIVE');
 }

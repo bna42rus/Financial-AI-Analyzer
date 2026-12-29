@@ -665,5 +665,26 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(calls,[])
 
 
+class AnalyzerCutover(unittest.TestCase):
+    def test_scoped_overlay_rejects_repricing_or_changing_the_classifier_and_account(self):
+        old={'realm':'staging/finance','apiKey':'synthetic-only','sourceSha256':'a'*64,'monthly':{'version':'cashneuro-staging-monthly/3'},'cost':{'price':{'version':'original'}},'admission':{'calls':100},'allowedEmails':['test@example.test']}
+        rebound=m.rebind_classification_settings(old,'a'*64,'b'*64)
+        primary={'version':'cashneuro-staging-model/1','model':'deepseek-ai/DeepSeek-V4.1-Flash-1214','modelMetadataSha256':'c'*64,'price':{'version':'cloud-internal-261229-flash1214','currency':'RUB','inputRubPerMillion':'24.4122','outputRubPerMillion':'122'}}
+        self.assertEqual(m.switched_analyzer_profile(old,rebound,primary),{**old,'sourceSha256':'b'*64,'analyzerPrimary':primary})
+        for change in ({'cost':{'price':primary['price']}},{'admission':{}},{'apiKey':'other'},{'allowedEmails':[]},{'monthly':None}):
+            with self.assertRaises(m.m.InstallationError):m.switched_analyzer_profile(old,{**rebound,**change},primary)
+        for change in ({'price':old['cost']['price']},{'model':'openai/gpt-oss-120b'},{'endpoint':'other'},{'modelMetadataSha256':''}):
+            with self.assertRaises(m.m.InstallationError):m.switched_analyzer_profile(old,rebound,{**primary,**change})
+        with self.assertRaises(m.m.InstallationError):m.switched_analyzer_profile({**old,'realm':'production/finance'},rebound,primary)
+    def test_restore_writes_exact_previous_role_profile_before_restoring_service(self):
+        with tempfile.TemporaryDirectory() as td:
+            backup=Path(td);prior=b'{"price":"old","apiKey":"synthetic-only","admission":{"calls":1}}';(backup/'assistantConfig').write_bytes(prior)
+            metadata={'assistantConfig':{'mode':0o600,'uid':23,'gid':42}}
+            (backup/'rollback.json').write_text(json.dumps(metadata));events=[]
+            with patch.object(m.m,'atomic_replace',side_effect=lambda *v:events.append(v)),patch.object(m.m,'restore',side_effect=lambda b:events.append((b,))):
+                m.restore(backup)
+            self.assertEqual(events,[(m.m.CONFIG,prior,0o600,23,42),(backup,)])
+
+
 if __name__=='__main__':
     unittest.main()

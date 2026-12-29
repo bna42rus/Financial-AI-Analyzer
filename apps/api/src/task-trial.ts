@@ -1,3 +1,4 @@
+import {flashModel,flashContext,flashPrice} from '../../../packages/analyzer/src/cloud-model-prices.ts';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -229,6 +230,13 @@ export async function inspectCloudTaskModels(credentials:unknown,fetcher:typeof 
       const matches=value.data.filter((m:unknown)=>!!m&&typeof m==='object'&&(m as {id?:unknown}).id===exactModel);
       if(matches.length!==1)throw new Error();
       const model=matches[0] as Record<string,unknown>;
+      if(exactModel===flashModel){
+        const meta=model.metadata as Record<string,unknown>|undefined;
+        const ep=meta?.endpoints;
+        if(!meta||meta.provider!=='cloud.ru'||meta.is_billable!==true||meta.type!=='llm'||model.structure_output!==true||model.function_calling!==true||model.reasoning!==true||model.context_length!==flashContext||model.max_model_len!==flashContext||
+          String(meta.prompt_tokens_cost)!==flashPrice.inputRubPerMillion||String(meta.generated_tokens_cost)!==flashPrice.outputRubPerMillion||
+          !Array.isArray(ep)||!ep.some(e=>e.method==='POST'&&e.uri==='https://foundation-models.api.cloud.ru/v1/chat/completions'))throw new Error();
+      }
       const numeric:Record<string,number>={};
       for(const name of ['created','context_length','max_model_len','max_input_tokens','max_output_tokens']){
         if(Number.isSafeInteger(model[name])&&(model[name] as number)>=0)numeric[name]=model[name] as number;
@@ -236,7 +244,7 @@ export async function inspectCloudTaskModels(credentials:unknown,fetcher:typeof 
       // Untrusted free text is never returned, including model descriptions and provider errors.
       return {model:exactModel,modelMetadataSha256:digest(JSON.stringify(model)),numericMetadata:numeric,
         metadataFieldsPresent:['created','owned_by','version','revision','snapshot','context_length','max_model_len','max_input_tokens','max_output_tokens','pricing','capabilities'].filter(k=>Object.hasOwn(model,k)),
-        immutableModelVersionVerified:false,priceVerified:false,paidCalls:0,catalogHttpCalls:1};
+        immutableModelVersionVerified:false,priceVerified:exactModel===flashModel,paidCalls:0,catalogHttpCalls:1};
     });
   } catch { throw new BenchmarkFailure('TASK_TRIAL_CATALOG_INVALID'); }
   finally { try { await reader.cancel(); } catch { /* Stream may already be closed. */ } }

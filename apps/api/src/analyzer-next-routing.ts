@@ -1,3 +1,4 @@
+import {flashModel} from '../../../packages/analyzer/src/cloud-model-prices.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {semanticExpressionSignal,expressionDraft} from '../../../packages/analyzer/src/next/financial-expression.ts';
 import {purchaseModelSignal} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
@@ -144,7 +145,7 @@ export function validNextReceiptRoute(receipt:RunReceipt){
  }
  if(weakRecoveryRoute(receipt)){
   const [first,second,review]=receipt.calls;
-  if(!first?.usage||first.usage.modelVersion!=='openai/gpt-oss-120b'||[second,review].some(c=>c?.usage&&c.usage.modelVersion!==first.usage?.modelVersion&&!(c.state==='failed'&&c.code==='ASSISTANT_PROVIDER_CHANGED')))return false;
+  if(!first?.usage||!['openai/gpt-oss-120b',flashModel].includes(first.usage.modelVersion??'')||[second,review].some(c=>c?.usage&&c.usage.modelVersion!==first.usage?.modelVersion&&!(c.state==='failed'&&c.code==='ASSISTANT_PROVIDER_CHANGED')))return false;
   if(route?.reason==='weak_truncation')return confirmedTruncation(first);
   return route?.reason==='weak_invalid_interpretation'&&knownInvalidWire(first)||first.state==='received';
  }

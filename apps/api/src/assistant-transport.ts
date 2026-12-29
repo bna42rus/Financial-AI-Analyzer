@@ -1,4 +1,5 @@
-import { createBenchmarkTransport, createRecognitionHttpPort } from './benchmark-transport.ts';
+import {flashModel,flashRoute,flashInputBound} from '../../../packages/analyzer/src/cloud-model-prices.ts';
+import { createBenchmarkTransport, createRecognitionHttpPort, createFlashCompletionTransport } from './benchmark-transport.ts';
 import { assistantVersion } from '../../../packages/analyzer/src/assistant-plan.ts';
 import type { AssistantJournal, AssistantModel, CompletionInput } from './assistant-workflow.ts';
 import type { RecognitionCertificate, RecognitionDispatch } from './analyzer-recognition-dispatch.ts';
@@ -39,13 +40,16 @@ export async function callRecognitionPrimary(
 
 /** Explicit credentials/fetch only. No environment key lookup or runtime
  * enablement. Reuses the existing strict HTTP/usage/unknown-delivery parser. */
-export function createCloudAssistantModel(credentials: unknown, fetcher: typeof fetch, purpose: 'assistant'|'classification' = 'assistant', experimentalProtocol?:'cashneuro-intent-prototype/1'): AssistantModel {
+export function createCloudAssistantModel(credentials: unknown, fetcher: typeof fetch, purpose: 'assistant'|'classification' = 'assistant', experimentalProtocol?:'cashneuro-intent-prototype/1',flash=false): AssistantModel {
   if(experimentalProtocol!==undefined&&(experimentalProtocol!=='cashneuro-intent-prototype/1'||purpose!=='assistant'))throw Error('ASSISTANT_TRANSPORT_CHANGED');
   let expected: CompletionInput | undefined;
-  const transport = createBenchmarkTransport('cloud-oss', credentials, fetcher, 'empty-tools', (_candidate, bound, prompt, input, schema) => {
+  if(flash&&purpose==='classification')throw Error('CLASSIFICATION_MODEL_CHANGED');
+  const build=(bound:AssistantModel['bound'],prompt:string,input:unknown,schema:unknown)=>{
     if (!expected || prompt !== expected.prompt || input !== expected.input || schema !== expected.schema) throw Error('ASSISTANT_TRANSPORT_CHANGED');
     return assistantWireBody(expected,bound,experimentalProtocol);
-  }, 90000, purpose === 'assistant' ? 98304 : 65536);
+  };
+  const transport=flash?createFlashCompletionTransport(credentials,fetcher,build,98304):
+    createBenchmarkTransport('cloud-oss',credentials,fetcher,'empty-tools',(_candidate,...args)=>build(...args),90000,purpose==='assistant'?98304:65536);
   // Reserve exactly the same output ceiling sent to HTTP. Classification
   // batches need more space than the bounded multi-step assistant plan.
   transport.bound.outputTokens=purpose==='classification'?4096:2400;
@@ -70,7 +74,7 @@ export function assistantWireBody(call:CompletionInput,bound:{modelVersion:strin
  if(call.protocol==='cashneuro-agent/1'&&payload&&typeof payload==='object'&&'schemas'in payload&&Array.isArray(payload.schemas)){
   payload={...payload,schemas:payload.schemas.map((v:{tool:string;kind?:string})=>({tool:v.tool,...(v.kind?{kind:v.kind}:{})}))};
  }
- const encode=(schema:unknown)=>JSON.stringify({model:bound.modelVersion,messages:[
+ const encode=(schema:unknown)=>JSON.stringify({model:bound.modelVersion,...(bound.modelVersion===flashModel?{provider:flashRoute,truncate_prompt_tokens:flashInputBound}:{}),messages:[
   {role:'system',content:'Protocol '+(call.protocol??protocol??assistantVersion)+'\n'+call.prompt+'\nJSON Schema:\n'+JSON.stringify(schema)},
   {role:'user',content:JSON.stringify(payload)},
  ],temperature:0,stream:false,n:1,max_completion_tokens:bound.outputTokens,response_format:{type:'json_object'}});

@@ -79,3 +79,35 @@ test('a later scenario can reuse an already applied operand but cannot reinterpr
  assertClosedSchema({kind:'a',months:{ref:'f3'}},s);
  for(const months of [23,29,{ref:'f2'},{ref:'c2.duration'}])assert.throws(()=>assertClosedSchema({kind:'a',months},s));
 });
+test('a different valid conclusion or limit survives a sibling forecast; no permissible-verb list, no touching required/dependent claims',()=>{
+ const {scope,c}=fixture('Концерты');
+ const raw={kind:'finish',parts:[{type:'answer',text:'Вы получите не менее 19%.'},{type:'answer',text:'Доступность денег важнее ожидаемой прибыли.'},{type:'limit',text:'Условия зависят от договора.'},{type:'recommendation',text:'Поэтому переведите остаток.'},{type:'recommendation',after:[1],text:'Изучите предложенный план.'}]};
+ const r=decodeClaims(raw,scope,c);const text=JSON.stringify(r.action);assert.match(text,/Доступность/);assert.match(text,/договора/);assert.doesNotMatch(text,/19%|переведите|предложенный план/);assert.equal(r.claimMeta.issues.length,3);
+});
+test('recover complete independent sentences of a mixed long item, retain caveats, never publish its numeric budget or dependent followup',()=>{
+ const {scope,c}=fixture();const ok='Меню на неделю помогает реже заказывать доставку.';const long='Подойдут продукты, которые уже есть в списке покупок, если дома достаточно места для хранения. '.repeat(5);
+ const r=decodeClaims({kind:'finish',parts:[{type:'answer',text:'Резерв зависит от ликвидности.'},{type:'recommendation',text:long+' Экономия составит 23%. '+ok+' Поэтому переведите эту сумму.'},{type:'answer',after:[2],text:'Ваш план выполнен.'}]},scope,c);
+ assert.match(JSON.stringify(r.action),/Меню на неделю/);assert.doesNotMatch(JSON.stringify(r.action),/23%|Поэтому|план выполнен/);assert.ok(r.claimMeta.issues.length>=2);
+});
+test('generic inline slot renders server subject and amount, without asking the model for exact category label, punctuation or unit',()=>{
+ const {group,c,scope,f,book}=fixture('Мой счёт 24');
+ const d=decodeClaims({kind:'finish',parts:[{type:'answer',text:'Для сравнения: {'+group.ref+'}.'}]},scope,c);
+ assert.equal(d.claimMeta.issues.length,0);assert.match(renderAdvice(d.action,basis,f,book).blocks[0]!.text,/Мой счёт 24.*731,11 ₽/);
+ for(const t of ['Весь свободный резерв: {'+group.ref+'}.','Не учитывайте {'+group.ref+'}.','Для сравнения: {'+group.ref+'} — значит можно оплатить долг.'])assert.throws(()=>decodeClaims({kind:'finish',parts:[{type:'answer',text:t}]},scope,c));
+});
+test('no-input conceptual result removes personal intake from claims and next, while contract checks and useful standalone caution remain',()=>{
+ const {c,scope}=fixture();const d=decodeClaims({kind:'finish',parts:[{type:'answer',text:'Движение денег не показывает остаток.'},{type:'recommendation',text:'Уточните, пожалуйста, текущий остаток и доход. Ликвидность важна независимо от ставки.'}],next:'Какой у вас доход?'},scope,{...c,noIntake:true});
+ const txt=JSON.stringify(d.action);assert.match(txt,/Ликвидность/);assert.match(txt,/не показывает/);assert.doesNotMatch(txt,/текущий остаток и доход|у вас доход/);assert.equal(d.claimMeta.issues.length,2);
+});
+
+test('ordinary wording with typed evidence is preserved without a label template; a valid evidence ID cannot launder a false number',()=>{
+ const {c,scope,group,f,book}=fixture('Такая же сумма');const fact={ref:group.ref};
+ const raw={kind:'finish',parts:[{type:'answer',text:'Начать можно с одной покупки.',evidence:fact},{type:'recommendation',text:'Сразу освободится 24%.',evidence:fact}]};
+ assertClosedSchema(raw,actionSchema([],[],true,false,1,[group.ref],[],true));
+ const r=decodeClaims(raw,scope,c);const txt=renderAdvice(r.action,basis,f,book).blocks[0]!.text;
+ assert.match(txt,/Начать можно с одной покупки/);assert.match(txt,/Такая же сумма.*731,11 ₽/);assert.doesNotMatch(JSON.stringify(r.action),/24%/);assert.equal(r.claimMeta.issues.length,1);
+});
+test('a product class alone cannot establish withdrawal terms; a conditional action remains independent',()=>{
+ const {scope,c}=fixture();const r=decodeClaims({kind:'finish',parts:[{type:'answer',text:'Важен доступ к деньгам.'},{type:'recommendation',text:'Средства доступны в любой момент. Проверьте, предусмотрено ли снятие без потери процентов.'}]},scope,c);
+ assert.match(JSON.stringify(r.action),/Проверьте/);assert.doesNotMatch(JSON.stringify(r.action),/Средства доступны/);assert.equal(r.claimMeta.issues[0]?.code,'AGENT_EXTERNAL_CLAIM_UNPROVEN');
+});

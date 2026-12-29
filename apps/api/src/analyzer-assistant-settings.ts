@@ -1,3 +1,4 @@
+import {flashModel,flashPrice,isFlashPrice} from '../../../packages/analyzer/src/cloud-model-prices.ts';
 import { object } from '../../../packages/finance-core/src/model.ts';
 import { rubAmount } from '../../../packages/analyzer/src/cost.ts';
 import { costPolicy } from './analyzer-cost.ts';
@@ -5,10 +6,20 @@ import type { CostPolicy } from './analyzer-cost.ts';
 import { AssistantError } from '../../../packages/analyzer/src/assistant-plan.ts';
 import type { MonthlyAuthorization } from './assistant-monthly.ts';
 
-export type AssistantStagingSettings = { realm: 'staging/finance'; apiKey: string; allowedEmails: string[]; sourceSha256: string; modelMetadataSha256: string;
+export type AnalyzerPrimary={version:'cashneuro-staging-model/1';model:typeof flashModel;modelMetadataSha256:string;price:typeof flashPrice};
+export type AssistantStagingSettings = { analyzerPrimary?:AnalyzerPrimary; realm: 'staging/finance'; apiKey: string; allowedEmails: string[]; sourceSha256: string; modelMetadataSha256: string;
   admission: { budgetSha256: string; spentAtoms: string; calls: number; stageCapAtoms: string; stageMaximumCalls: number }; maximumCalls: number; expiresAt: string; tariffCheckedAt: string; tariffSource: string; cost: CostPolicy; monthly?: MonthlyAuthorization };
 export const assistantTariffSource = 'https://cdn.cloud.ru/docs/legal/tariffs/evolution/current-version/foundation-models.pdf';
 export function checkAssistantStagingSettings(value: unknown, now = new Date()): AssistantStagingSettings {
+  if(value&&typeof value==='object'&&'analyzerPrimary'in value){
+    const {analyzerPrimary:extension,...base}=value as Record<string,unknown>;
+    const p=object(extension,['version','model','modelMetadataSha256','price']);
+    const price=object(p.price,['version','currency','inputRubPerMillion','outputRubPerMillion']);
+    const previous=checkAssistantStagingSettings(base,now);
+    if(previous.monthly?.version!=='cashneuro-staging-monthly/3'||p.version!=='cashneuro-staging-model/1'||p.model!==flashModel||
+       !isFlashPrice(price as typeof flashPrice)||typeof p.modelMetadataSha256!=='string'||!(/^[a-f0-9]{64}$/u).test(p.modelMetadataSha256))throw new AssistantError('ASSISTANT_PRIMARY_CONFIGURATION_DENIED');
+    return {...previous,analyzerPrimary:p as AnalyzerPrimary};
+  }
   if (value && typeof value === 'object' && 'monthly' in value) {
     const { monthly: rawMonthly, ...legacy } = value as Record<string, unknown>;
     const mode=rawMonthly&&typeof rawMonthly==='object'&&'version' in rawMonthly?rawMonthly.version:undefined;
