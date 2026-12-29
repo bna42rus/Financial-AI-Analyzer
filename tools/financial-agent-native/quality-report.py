@@ -75,9 +75,11 @@ def model_grade(o,failed):
  if o.get('state')!='reconciled':return 'UNRECONCILED'
  if calls==0:return 'SERVER_ONLY' if not failed else 'SERVER_OUTPUT_FAILED'
  if not isinstance(calls,int) or calls<1:return 'UNVERIFIED'
+ if origin=='model_partial':return 'PARTIALLY_ACCEPTED_MODEL_NOT_FULL_PASS'
  if origin=='server_conclusion':return 'SERVER_CONCLUSION_MODEL_ADVICE'
  if origin not in ('model','model_with_server_facts'):return 'NOT_MODEL_FINISH'
  if failed:return 'MODEL_OUTPUT_FAILED'
+ if (o.get('claimStats') or {}).get('serverAppended',0)>0 and not o.get('actionIssues'):return 'MODEL_WITH_APPENDED_EVIDENCE'
  if o.get('actionIssues'):return 'MODEL_FINISH_WITH_ISSUES'
  return 'MODEL_FINISH_NO_REPORTED_ISSUES'
 def main():
@@ -97,9 +99,9 @@ def main():
    directFirst+=t['observed'].get('calls')==1 and t['observed'].get('answerOrigin')=='model' and not firstIssue
    composedFirst+=t['observed'].get('calls')==1 and t['observed'].get('answerOrigin')=='model_with_server_facts' and not firstIssue
    bad+=bool(failed);ok+=not failed;reviews+=bool(t['observed'].get('advice'))
-   print(json.dumps(dict(case=t['case'],turn=t['turn'],v1=t['status'],v2='FAIL' if prior else 'MACHINE_PASS',v2failed=prior,v3='FAIL' if v3 else 'MACHINE_PASS',v3failed=v3,v4='FAIL' if v4 else 'MACHINE_PASS',v4failed=v4,v5='FAIL' if failed else 'MACHINE_PASS',modelResult=grade,firstActionHadIssue=firstIssue,failed=failed,answerOrigin=t['observed'].get('answerOrigin'),actionIssues=t['observed'].get('actionIssues',[])),ensure_ascii=False))
+   print(json.dumps(dict(case=t['case'],turn=t['turn'],v1=t['status'],v2='FAIL' if prior else 'MACHINE_PASS',v2failed=prior,v3='FAIL' if v3 else 'MACHINE_PASS',v3failed=v3,v4='FAIL' if v4 else 'MACHINE_PASS',v4failed=v4,v5='FAIL' if failed else 'MACHINE_PASS',modelResult=grade,claimStats=t['observed'].get('claimStats'),firstActionHadIssue=firstIssue,failed=failed,answerOrigin=t['observed'].get('answerOrigin'),actionIssues=t['observed'].get('actionIssues',[])),ensure_ascii=False))
  expected=14 if p=='smoke-v1' else 28
  if len(st['datasets'])!=4:expected=None
- print(json.dumps(dict(rubric='financial-agent-usefulness/6',modelResults=grades,modelReview=review_rows,publishedGradesAreNotModelGrades=True,modelQualityAccepted=False,firstActionsWithIssues=firstRejected,directSingleCallModelTurns=directFirst,composedSingleCallTurns=composedFirst,v4Failed=v4_bad,v2Failed=old_bad,v3Failed=v3_bad,machinePassed=ok,failed=bad,notExecutedOrUnreconciled=None if expected is None else expected-ok-bad,skippedOrPendingMarkers=skipped,recommendationsForHumanReview=reviews,formalAcceptance=False,paidCallsAdded=0)))
+ print(json.dumps(dict(rubric='financial-agent-usefulness/7',modelResults=grades,modelReview=review_rows,publishedGradesAreNotModelGrades=True,modelQualityAccepted=False,firstActionsWithIssues=firstRejected,directSingleCallModelTurns=directFirst,composedSingleCallTurns=composedFirst,v4Failed=v4_bad,v2Failed=old_bad,v3Failed=v3_bad,machinePassed=ok,failed=bad,notExecutedOrUnreconciled=None if expected is None else expected-ok-bad,skippedOrPendingMarkers=skipped,recommendationsForHumanReview=reviews,formalAcceptance=False,paidCallsAdded=0)))
  return 3 if bad else 4 if expected!=ok else 0
 if __name__=='__main__':sys.exit(main())

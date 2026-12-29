@@ -267,7 +267,7 @@ class Native:
     def report(self,j):
         if self.a.mode!='status':self.active()
         p=j['permit'];return self.node('report',dict(userId=p['userId'],dsn=self.env['DATABASE_URL'],permit=p))
-    def emit(self,r):show({'case':r['case'],'turn':r['turn'],'status':r['status'],'question':r['observed']['question'],'answer':r['observed']['answer'],'checks':r['checks'],'calls':r['observed']['calls'],'spentRub':str(core.D(r['observed']['spentAtoms'])/core.ATOM),'inputTokens':r['observed']['inputTokens'],'outputTokens':r['observed']['outputTokens'],'runtimeMs':r['observed']['runtimeMs'],'quality':r['quality'],'answerOrigin':r['observed'].get('answerOrigin'),'publicWebTransfers':r['webTransfers']})
+    def emit(self,r):show({'case':r['case'],'turn':r['turn'],'status':r['status'],'question':r['observed']['question'],'answer':r['observed']['answer'],'checks':r['checks'],'calls':r['observed']['calls'],'spentRub':str(core.D(r['observed']['spentAtoms'])/core.ATOM),'inputTokens':r['observed']['inputTokens'],'outputTokens':r['observed']['outputTokens'],'runtimeMs':r['observed']['runtimeMs'],'quality':r['quality'],'answerOrigin':r['observed'].get('answerOrigin'),'claimStats':r['observed'].get('claimStats'),'publicWebTransfers':r['webTransfers']})
     def retire(self,j):write(PERMITS/('paused-'+j['run']),1,True,True)
     def stop(self):
         for ds,jar in list(self.cookies.items()):

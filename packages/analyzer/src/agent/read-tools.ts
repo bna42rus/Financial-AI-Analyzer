@@ -61,7 +61,7 @@ export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:P
      const additive=query.grouping==='category'&&query.comparison==='none'&&(!query.options||Object.keys(query.options).every(k=>k==='statistic'&&query.options?.statistic==='sum'||k==='chart'||k==='purpose'&&query.options?.purpose==='summary'))&&
       (!answer.analysis||answer.analysis.statistic==='sum')&&!!period;
      for(const f of facts){
-      f.scopeLabel=label;const k=f.outputKey;
+      f.scopeLabel=label;if(f.meaning==='flow'&&(query.metric==='expenses'||query.metric==='income'))f.direction=query.metric==='expenses'?'expense':'income';const k=f.outputKey;
       if(k==='sum')f.method='sum';
       else if(k==='total'&&additive)f.method='sum';
       else if(k==='minimum'||k==='maximum'||k==='mean'||k==='median'||k==='count')f.method=k;

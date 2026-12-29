@@ -7009,3 +7009,96 @@ test('A6: committed edit is projected once, previous and current periods are not
   }
  }finally{await app.close();}
 });
+
+test('A7: public HTTP wire binds a category in-place, rejects a bad premise and retains an unrelated verifiable action',async()=>{
+ const app=await createServer({...config,...featureForFixture});try{
+  await within(db=>seedAnalyzerStandardLedger(db,'first'));
+  const b={...await body(),text:'Как мне сократить расходы за октябрь 2026? Начни с самых заметных категорий в моих операциях.'};
+  agentResponder=p=>{const f=p.confirmed.find((x:any)=>x.label==='Продукты'&&x.frames.includes('spending'));
+   assert.ok(f);return {kind:'finish',parts:[{type:'answer',text:'На продукты ушло {'+f.ref+'}.'},
+    {type:'fact',ref:f.ref,as:'available'},{type:'recommendation',text:'Деньги уже свободны для перевода.',after:[2]},
+    {type:'recommendation',text:'Сверьте регулярные покупки с планом питания.'}],show:'prepared'};
+  };
+  const n=calls,r=await run(b,app);assert.equal(r.statusCode,200,r.body);assert.equal(calls,n+1);
+  const a=r.json().answer.text;assert.match(a,/На продукты ушло 4\s?000,00 ₽/);assert.match(a,/Сверьте регулярные покупки/);assert.doesNotMatch(a,/уже свободны|\\{f\\d+\\}/);
+  const evidence=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt.result.timings.agent;
+  assert.equal(evidence.answerOrigin,'model_partial');assert.equal(evidence.claimStats.accepted,2);assert.equal(evidence.claimStats.rejected,2);
+  assert.deepEqual(evidence.actionIssues.map((i:any)=>i.code),['AGENT_CLAIM_MEANING_MISMATCH','AGENT_CLAIM_DEPENDENCY']);
+  assert.equal((await run(b,app)).json().answer.text,a);assert.equal(calls,n+1);
+ }finally{await app.close();}
+});
+
+test('A7: applied user edit leaves preferences in the current request, without a pending relative instruction',async()=>{
+ const sc=JSON.parse((await import('node:fs')).readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8')).datasets.empty_workspace.find((c:any)=>c.id==='housing-advice');
+ const app=await createServer({...config,...featureForFixture});try{
+  const chat=await body();
+  for(let i=0;i<3;i++){
+   agentResponder=p=>{
+    if(i){assert.equal(p.previous,null);assert.deepEqual(p.currentTask.pendingEdits,[]);assert.doesNotMatch(p.question,/полгода раньше/iu);assert.match(p.question,/обязательных платежей/u);
+     const v=p.confirmed.find((f:any)=>f.ref===p.currentTask.current);assert.equal(v.value,i===1?'29':'27');
+    }
+    const parts=[...p.requiredFactRefs.map((ref:string)=>({type:'fact',ref})),{type:'recommendation',text:'Сравните пополнение с обязательными платежами.'}];
+    return {kind:'finish',parts};
+   };
+   const n=calls,r=await run({...chat,id:randomUUID(),text:i===2?'А теперь на два месяца раньше, что можно изменить без риска для обязательных платежей?':sc.turns[i].text},app);assert.equal(r.statusCode,200,r.body);assert.equal(calls,n+1);if(i===1)assert.match(r.json().answer.text,/118\s?965,52 ₽/);if(i===2)assert.match(r.json().answer.text,/27 мес/);
+  }
+ }finally{await app.close();}
+});
+
+// Optional developer-only replay from the owner's REDACTED synthetic record.
+// Neither this environment variable nor response content is read by production.
+if(process.env.CN_AGENT_SYNTHETIC_REPLAY)for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledger'] as const)test('A7 offline recorded-response replay: '+ds,async()=>{
+ const {readFileSync}=await import('node:fs'),{seedAnalyzerGoalHistory,seedAnalyzerCreditLedger}=await import('../src/analyzer-standard-ledger.ts');
+ const cases=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8')).datasets[ds];
+ const raw=JSON.parse(readFileSync(process.env.CN_AGENT_SYNTHETIC_REPLAY!,'utf8'));assert.equal(raw.length,12);
+ if(ds==='standard_ledger')await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ if(ds==='credit_ledger')await within(db=>seedAnalyzerCreditLedger(db,'first'));
+ if(ds==='goal_history')await within(async db=>{await db.query('DELETE FROM finance.transaction WHERE user_id=$1',['first']);await seedAnalyzerGoalHistory(db,'first',new Date(),account);});
+ const app=await createServer({...config,...featureForFixture});try{
+  for(const sc of cases){const chat=await body();for(let i=0;i<sc.turns.length;i++){
+   const input=raw.find((x:any)=>x.case===sc.id&&x.turn===i+1),b={...chat,id:randomUUID(),text:sc.turns[i].text};let seq=0;
+   agentResponder=()=>{assert.ok(input&&seq<input.originalCalls.length,'unregistered double dispatch');return structuredClone(input.originalCalls[seq++]);};
+   const r=await run(b,app);assert.equal(r.statusCode,200,r.body);const v=r.json(),a=v.answer.text;
+   assert.doesNotMatch(a,/резерв уже покрыт|потери обычно ограничены|доходность.≈.15.20|дефициту питательных веществ|1.150.000|за 23.мес|f[1-9]\d?.=|ledger\.details/iu);
+   if(sc.id==='payment-split'&&i===1)assert.doesNotMatch(a,/экономию\s*[–−-]\s*расходы\s*\+\s*доход/iu);
+   const meta=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0]?.receipt?.result?.timings?.agent;
+   console.log('A7_REPLAY '+JSON.stringify({case:sc.id,turn:i+1,calls:seq,origin:meta?.answerOrigin??'server',codes:meta?.actionIssues?.map((q:any)=>q.code)??[],kept:meta?.claimStats?.accepted??0}));
+   const count=calls;assert.deepEqual((await run(b,app)).json().answer,v.answer);assert.equal(calls,count);
+   // New execution correctly skips the old second call for a solved edit.
+   // Replay that archived response independently in a fresh copy of the dialogue.
+   if(sc.id==='housing-advice'&&i===1&&seq===1&&input.originalCalls.length===2){
+    const fresh=await body();agentResponder=()=>structuredClone(raw.find((z:any)=>z.case===sc.id&&z.turn===1).originalCalls[0]);await run({...fresh,id:randomUUID(),text:sc.turns[0].text},app);
+    agentResponder=()=>structuredClone(input.originalCalls[1]);const alt=await run({...fresh,id:randomUUID(),text:b.text},app);assert.equal(alt.statusCode,200);assert.match(alt.json().answer.text,/29 мес/);assert.doesNotMatch(alt.json().answer.text,/23.мес|1.150.000|кредит под/iu);
+    console.log('A7_WITHHELD_SECOND_ACTION_VERIFIED');
+   }
+  }}
+ }finally{await app.close();}
+});
+
+test('A7: the actual offered calculator takes typed bindings in mandatory operand slots and returns a scoped result',async()=>{
+ const app=await createServer({...config,...featureForFixture});try{
+  const {readFileSync}=await import('node:fs');const text=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8')).datasets.empty_workspace.find((c:any)=>c.id==='housing-advice').turns[0].text;
+  let slots=0;agentResponder=p=>{
+   slots++;
+   if(slots===1)return {kind:'tools',calls:[{tool:'calculator.describe',args:{kind:'savings_goal'}}]};
+   if(slots===2){const s=p.schemas.find((k:any)=>k.tool==='calculator.run'&&k.kind==='savings_goal').schema;
+    assert.ok(s.required.includes('annualRatePercent')&&s.required.includes('months')&&s.required.includes('targetRubles')&&s.required.includes('initialRubles'));
+    const term=p.confirmed.find((f:any)=>f.outputKey==='baseline_duration');assert.ok(term);
+    const ref=(key:string)=>({ref:p.locked.find((k:any)=>k.field===key).ref});
+    return {kind:'tools',calls:[{tool:'calculator.run',args:{kind:'savings_goal',targetRubles:ref('targetRubles'),initialRubles:ref('initialRubles'),months:{ref:term.ref},annualRatePercent:'0'}}]};
+   }
+   const result=p.results.find((x:any)=>x.tool==='calculator.run');assert.ok(['ok','partial'].includes(result.status));assert.ok(result.facts.length);
+   return {kind:'finish',parts:[{type:'fact',ref:result.facts[0]},{type:'recommendation',text:'Сопоставьте обязательные платежи с графиком пополнений.'}],show:'prepared'};
+  };
+  const b={...await body(),text},n=calls,r=await run(b,app);assert.equal(r.statusCode,200,r.body);assert.equal(calls,n+3);assert.equal(slots,3);
+  assert.match(r.json().answer.text,/графиком пополнений/u);assert.equal((await run(b,app)).json().answer.text,r.json().answer.text);assert.equal(calls,n+3);
+ }finally{await app.close();}
+});
+test('A7: a conceptual answer can select the established boundary with one model action and without collecting personal inputs',async()=>{
+ const app=await createServer({...config,...featureForFixture});try{
+  const b={...await body(),text:'Можно ли считать оборот по счёту и остаток на дату одним и тем же?'};
+  agentResponder=p=>{assert.ok(p.boundaries.includes('period_not_position'));return {kind:'finish',parts:[{type:'boundary',id:'period_not_position'},{type:'recommendation',text:'Сверьте остаток с выпиской на нужную дату.'}]};};
+  const n=calls,r=await run(b,app);assert.equal(r.statusCode,200,r.body);assert.equal(calls,n+1);
+  assert.match(r.json().answer.text,/за период само по себе не показывает остаток/);assert.match(r.json().answer.text,/Сверьте остаток с выпиской/u);const meta=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt.result.timings.agent;assert.deepEqual(meta.actionIssues,[]);assert.ok(!['server_recovery','server_conclusion','server_partial'].includes(meta.answerOrigin));
+ }finally{await app.close();}
+});

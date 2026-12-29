@@ -18,7 +18,7 @@ esac
 ''')
    (tmp/'sleep').write_text('#!/bin/sh\nexit 0\n')
    for f in ['systemctl','sudo','sleep']:(tmp/f).chmod(0o700)
-   def call(*,exists='0',ready='{"targetedVerified":true,"allDatasetsReady":true,"fullOfflineNotRequested":true,"paidCalls":0,"formalAcceptance":false}',pr=0,rc=0,qc=0,lockrow='',cap='91.21'):
+   def call(*,exists='0',ready='{"targetedVerified":true,"allDatasetsReady":true,"fullOfflineNotRequested":true,"paidCalls":0,"formalAcceptance":false}',pr=0,rc=0,qc=0,lockrow='',cap='89.71'):
     log.write_text('');env={**os.environ,'PATH':str(tmp)+':'+os.environ['PATH'],'S':sha,'EXISTS':exists,'LOG':str(log),'RC':str(rc),'PR':str(pr),'LOCKROW':lockrow,'QC':str(qc),'READY':ready}
     r=subprocess.run(['bash',str(script),str(repo),sha,tree,'--max-rub',cap,'--confirm','targeted-smoke-v1'],cwd=tmp,env=env,capture_output=True);return r.returncode,log.read_text().splitlines()
    self.assertEqual(call(),(0,['prepare','submit','quality']))
@@ -28,7 +28,7 @@ esac
    self.assertEqual(call(lockrow='{"dataset":"credit_ledger","renewal":"blocked","code":"CHANGED"}'),(2,['prepare']))
    self.assertEqual(call(exists='1'),(0,['report','quality']))
    self.assertNotEqual(call(ready='{}')[0],0);self.assertEqual(call(pr=2),(2,['prepare']))
-   self.assertNotEqual(call(cap='91.22')[0],0);self.assertNotIn('submit',call(ready='{}')[1])
+   self.assertNotEqual(call(cap='89.72')[0],0);self.assertNotIn('submit',call(ready='{}')[1])
  def test_rubric_requires_grounded_figures_and_does_not_confuse_credit_with_liquidity(self):
   import runpy
   judge=runpy.run_path(str(Path(__file__).parent/'quality-report.py'))['assess3']
@@ -61,6 +61,8 @@ esac
   self.assertEqual(grade({**row,'calls':2,'actionIssues':[{'step':0}]},[]),'MODEL_FINISH_WITH_ISSUES')
   self.assertEqual(grade({**row,'answerOrigin':'server_recovery'},[]),'NOT_MODEL_FINISH')
   self.assertEqual(grade({**row,'answerOrigin':'server_conclusion'},[]),'SERVER_CONCLUSION_MODEL_ADVICE')
+  self.assertEqual(grade({**row,'answerOrigin':'model_partial'},[]),'PARTIALLY_ACCEPTED_MODEL_NOT_FULL_PASS')
+  self.assertEqual(grade({**row,'claimStats':{'serverAppended':2}},[]),'MODEL_WITH_APPENDED_EVIDENCE')
   self.assertEqual(grade(row,['wrong_role']),'MODEL_OUTPUT_FAILED')
   self.assertEqual(grade({**row,'state':'uncertain'},[]),'UNRECONCILED')
 if __name__=='__main__':unittest.main()

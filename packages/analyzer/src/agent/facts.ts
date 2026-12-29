@@ -18,7 +18,7 @@ export const meanings=['flow','stock','reserve_stock','reserve_target','goal','l
 export type Meaning=typeof meanings[number];
 export const methods=['input','observation','sum','group_sum','mean','median','minimum','maximum','count','target','modelled','difference','ratio','percentage','multiply','divide'] as const;
 export type Method=typeof methods[number];
-export type AgentFact={scopeLabel?:string;comparisonKey?:string;method?:Method;wholeRef?:FactRef;reserveBasis?:{purpose:'emergency';asOf:string};meaning?:Meaning;bindKind?:string;parts?:AmountPart[];ref:FactRef;outputKey?:string;label:string;value:string;unit:AgentUnit;display:string;sourceKind:SourceKind;coverage:Coverage;
+export type AgentFact={direction?:'expense'|'income';scopeLabel?:string;comparisonKey?:string;method?:Method;wholeRef?:FactRef;reserveBasis?:{purpose:'emergency';asOf:string};meaning?:Meaning;bindKind?:string;parts?:AmountPart[];ref:FactRef;outputKey?:string;label:string;value:string;unit:AgentUnit;display:string;sourceKind:SourceKind;coverage:Coverage;
  bindFields?:readonly string[];period?:{from:string;through:string};dependencies:FactRef[];sourceRefs:string[]};
 export type NewFact=Omit<AgentFact,'ref'|'display'> & {/** Adapter-only, resolved atomically in addBatch; never a model argument. */ withinBatchWhole?:'sum'};
 const ownBasisKeys=['ownerId','chatId','chatEpoch','generation','requestId','dataRevision','accessRevision','globalRevision'] as const;
@@ -57,6 +57,7 @@ export class AgentFacts{
   // Derived results do not silently upgrade input certainty. A conditional or
   // partial input remains visible even when the arithmetic itself is exact.
   if(input.coverage==='exact'&&input.dependencies.some(r=>this.#entries.get(r)!.coverage!=='exact'))refuse('AGENT_COVERAGE_CONFLICT');
+  if(input.direction!==undefined&&(!['expense','income'].includes(input.direction)||input.sourceKind!=='ledger'||input.meaning!=='flow'))refuse('AGENT_FACT_DIRECTION_INVALID');
   if(input.scopeLabel!==undefined&&!clean(input.scopeLabel,160))refuse('AGENT_SCOPE_LABEL_INVALID');
   if(input.comparisonKey!==undefined&&(!/^[a-f0-9]{64}$/u.test(input.comparisonKey)||input.sourceKind!=='calculation'))refuse('AGENT_COMPARISON_KEY_INVALID');
   if(input.withinBatchWhole!==undefined||input.method!==undefined&&!methods.includes(input.method))refuse('AGENT_FACT_METHOD_INVALID');
@@ -71,7 +72,7 @@ export class AgentFacts{
   const {label,value,unit,sourceKind,coverage,period,dependencies,sourceRefs,bindFields,outputKey}=input;
   if(outputKey!==undefined&&!/^[a-z][a-z0-9_]{0,40}$/u.test(outputKey))refuse('AGENT_OUTPUT_KEY_INVALID');
   if(bindFields&&(bindFields.length>16||new Set(bindFields).size!==bindFields.length||bindFields.some(f=>!/^([a-z][A-Za-z0-9]{0,62})(?:Rubles|Percent|Months)$|^months$/u.test(f))))refuse('AGENT_BIND_FIELDS_INVALID');
-  this.#entries.set(ref,structuredClone({...(input.scopeLabel?{scopeLabel:input.scopeLabel}:{}),...(input.comparisonKey?{comparisonKey:input.comparisonKey}:{}),...(input.method?{method:input.method}:{}),...(input.wholeRef?{wholeRef:input.wholeRef}:{}),...(input.reserveBasis?{reserveBasis:input.reserveBasis}:{}),...(input.meaning?{meaning:input.meaning}:{}),...(input.bindKind?{bindKind:input.bindKind}:{}),...(input.parts?{parts:input.parts}:{}),...(outputKey?{outputKey}:{}),label,value,unit,sourceKind,coverage,...(period?{period:{from:period.from,through:period.through}}:{}),...(bindFields?{bindFields:[...bindFields]}:{}),dependencies,sourceRefs,display:display(unit,value),ref}));return ref;
+  this.#entries.set(ref,structuredClone({...(input.direction?{direction:input.direction}:{}),...(input.scopeLabel?{scopeLabel:input.scopeLabel}:{}),...(input.comparisonKey?{comparisonKey:input.comparisonKey}:{}),...(input.method?{method:input.method}:{}),...(input.wholeRef?{wholeRef:input.wholeRef}:{}),...(input.reserveBasis?{reserveBasis:input.reserveBasis}:{}),...(input.meaning?{meaning:input.meaning}:{}),...(input.bindKind?{bindKind:input.bindKind}:{}),...(input.parts?{parts:input.parts}:{}),...(outputKey?{outputKey}:{}),label,value,unit,sourceKind,coverage,...(period?{period:{from:period.from,through:period.through}}:{}),...(bindFields?{bindFields:[...bindFields]}:{}),dependencies,sourceRefs,display:display(unit,value),ref}));return ref;
  }
  /** Synchronous atomic publication: a malformed last item cannot leave usable
   * prefix handles. No observer runs until all facts have been checked. */

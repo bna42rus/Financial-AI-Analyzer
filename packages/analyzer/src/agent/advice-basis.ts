@@ -32,20 +32,24 @@ export function mayPrepare(q:string,task:AdvisoryTask|undefined){
  return /(?:мо(?:их|им|и) (?:доход|расход|операци|запис)|посмотри(?:те)? (?:мою )?истори|в моих операци)/u.test(s);
 }
 export function relativeGoal(q:string,m:AgentMemo|undefined,b:AgentBasis,day:string,scopeHash:string,known:Known[],refs:{field:string;ref:FactRef}[],facts:AgentFacts){
- const s=foldSource(q);if(!m||m.date!==day||m.scopeHash!==scopeHash||m.globalRevision!==b.globalRevision||m.dataRevision!==b.dataRevision||m.accessRevision!==b.accessRevision||!/^а (?:если|теперь)|^если|^на |^что если/u.test(s)||/(?:вместо|не раньше|или|еще на|после |другую цель|больше доход|ставк|под процент|другой вариант)/u.test(s))return;
+ const s=foldSource(q);if(!m||m.date!==day||m.scopeHash!==scopeHash||m.globalRevision!==b.globalRevision||m.dataRevision!==b.dataRevision||m.accessRevision!==b.accessRevision||!/^а (?:если|теперь)|^если|^на |^что если/u.test(s)||/(?:вместо|не раньше|или|после |другую цель|больше доход|ставк|под процент|другой вариант)/u.test(s))return;
  const hits=[...s.matchAll(/(?:на (полгода|год)|на (\d{1,2}|один|два|три|четыре|пять|шесть|двенадцать) месяц\p{L}*) (раньше|позже)/gu)];if(hits.length!==1)return;
  // Do not interpret simultaneous amount/role/rate changes as a pure shift.
  if((s.match(/\d+/gu)??[]).length>(hits[0]![2]?.match(/^\d+$/u)?1:0)||/(?:рубл|тысяч|млн|миллион|удво|вдвое|втрое|(?:больше|меньше) (?:доход|трат)|пополам)/u.test(s))return;
- const prior=(m.facts??[]).filter(f=>f.unit==='months'&&f.sourceKind==='calculation'&&f.label.includes('базовый сценарий'));if(prior.length!==1||!m.answer.includes(prior[0]!.display))return;
+ const saved=m.facts??[],applied=saved.filter(f=>f.outputKey==='active_duration'&&f.sourceKind==='calculation'&&f.meaning==='forecast'&&f.unit==='months');
+ const prior=applied.length?applied:saved.filter(f=>f.unit==='months'&&f.sourceKind==='calculation'&&f.outputKey==='baseline_duration');
+ if(prior.length!==1||!m.answer.includes(prior[0]!.display))return;
  const f=(role:string)=>known.find(k=>k.field===role),labels=['targetRubles','initialRubles','monthlyIncomeRubles','monthlyLivingRubles'];
  if(labels.some(k=>!f(k)||f(k)!.value!==m.known.find(o=>o.field===k)?.value)||f('annualRatePercent')&&f('annualRatePercent')!.value!=='0'||f('incomeBasis')?.value!=='На руки')return;
  const shift=hits[0]![1]==='полгода'?6:hits[0]![1]==='год'?12:months[hits[0]![2]!]??Number(hits[0]![2]);
  const target=Number(prior[0]!.value)+(hits[0]![3]==='раньше'?-shift:shift);if(!Number.isSafeInteger(target)||shift<1||target<1||target>600)return;
  const rem=BigInt(f('targetRubles')!.value)-BigInt(f('initialRubles')!.value),flow=BigInt(f('monthlyIncomeRubles')!.value)-BigInt(f('monthlyLivingRubles')!.value);if(rem<=0n||flow<=0n)return;
- const base=(rem+flow-1n)/flow;if(base!==BigInt(prior[0]!.value))return;
+ const base=BigInt(prior[0]!.value);if(base<=0n)return;
+ if(!applied.length&&(rem+flow-1n)/flow!==base)return;
+ if(applied.length){const priorContrib=saved.filter(f=>f.outputKey==='current_contribution'&&f.sourceKind==='calculation'&&f.meaning==='forecast'&&f.unit==='money');if(priorContrib.length!==1||BigInt(priorContrib[0]!.value)!==(rem+base-1n)/base)return;}
  const monthly=(rem+BigInt(target)-1n)/BigInt(target),deps=refs.filter(r=>labels.includes(r.field)).map(r=>r.ref);
- const resultRefs=[];for(const [label,unit,val] of [['Исходный срок', 'months',base],['Новый срок','months',BigInt(target)],['Нужное пополнение в месяц','money',monthly],['Изменение ежемесячного взноса','money',monthly-flow]] as const)resultRefs.push(facts.add(b,{label,unit,value:String(val),meaning:'forecast',method:'modelled',sourceKind:'calculation',coverage:'conditional',dependencies:deps,sourceRefs:[]}));
- return {status:'applied' as const,field:'months',before:resultRefs[0]!,current:resultRefs[1]!,results:resultRefs.slice(2)};
+ const resultRefs=[];for(const [label,unit,val,outputKey] of [[applied.length?'Предыдущий действующий срок':'Исходный срок','months',base,'prior_duration'],['Новый срок','months',BigInt(target),'active_duration'],['Нужное пополнение в месяц','money',monthly,'current_contribution'],['Изменение ежемесячного взноса','money',monthly-flow,'contribution_delta']] as const)resultRefs.push(facts.add(b,{label,unit,outputKey,...(outputKey==='active_duration'?{bindFields:['months']}:{}),value:String(val),meaning:'forecast',method:'modelled',sourceKind:'calculation',coverage:'conditional',dependencies:deps,sourceRefs:[]}));
+ return {remainingQuestion:s.replace(hits[0]![0],'к уже рассчитанному действующему сроку'),status:'applied' as const,field:'months',before:resultRefs[0]!,current:resultRefs[1]!,results:resultRefs.slice(2)};
 }
 
 // A generic saving-goal comparison, not a quoted bank offer. Use only a

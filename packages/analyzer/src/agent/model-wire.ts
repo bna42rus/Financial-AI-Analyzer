@@ -1,3 +1,4 @@
+import {claimsSchema,decodeClaims,type ClaimScope,type ClaimRelation,type Boundary} from './claim-wire.ts';
 // The public prompt is smaller than the durable canonical action. Defaults
 // add protocol metadata only, never economic intent, operands or filters.
 import {agentVersion,callFact,parseAgentAction,type AgentActionScope,type AgentAction} from './contracts.ts';
@@ -13,24 +14,36 @@ type Pending={field:string;question:string};
 const fieldFrom=(names:readonly string[])=>({type:'string',enum:[...names]});
 // Only public, executable choices. The per-tool args schema in the same
 // request context is taken from the registry, not a second hand-written API.
-type Entry={tool:string;schema:unknown;kind?:string};
-export function actionSchema(entries:readonly Entry[],missing:readonly string[],consultation:boolean,canRead:boolean,maxCalls:number,visibleRefs:readonly string[]=[],preparedRefs:readonly string[]=[]){
+type Entry={tool:string;schema:unknown;kind?:string;lockedSlots?:Record<string,string>};
+export function actionSchema(entries:readonly Entry[],missing:readonly string[],consultation:boolean,canRead:boolean,maxCalls:number,visibleRefs:readonly string[]=[],preparedRefs:readonly string[]=[],claimProtocol=false,frames?:ReadonlyMap<string,readonly string[]>,slotChoices?:ReadonlyMap<string,ReadonlyMap<string,readonly string[]>>,relations:readonly ClaimRelation[]=[],limits:readonly Boundary[]=[]){
  const fields=consultation?['kind','answer','advice']:['kind','answer'];
  const {show,...requiredProperties}=finishSchema.properties;
  const selection={...show,items:fieldFrom(visibleRefs)};
  const allowPrepared=preparedRefs.length>0&&preparedRefs.every(r=>visibleRefs.includes(r));
  const answer={...finishSchema,required:fields,properties:{...requiredProperties,...(visibleRefs.length?{show:allowPrepared?{anyOf:[selection,fieldFrom(['prepared'])]}:selection}:{})}},forms:unknown[]=[answer];
  if(missing.length){const {next:_,...props}=answer.properties;forms.push({...answer,required:[...fields,'ask'],properties:{...props,ask:{type:'object',additionalProperties:false,required:['field','question'],properties:{field:fieldFrom(missing),question:{...textField,maxLength:200}}}}});}
+ if(claimProtocol)forms.splice(0,forms.length,claimsSchema(visibleRefs,missing,consultation,preparedRefs,frames,relations,limits));
  if(canRead&&maxCalls>0&&entries.length){
-  const bindings={type:'array',maxItems:16,items:{type:'object',additionalProperties:false,required:['targetField','factRef'],properties:{targetField:{type:'string',pattern:'^[a-z][A-Za-z0-9]{0,62}$'},factRef:{type:'string',pattern:'^(?:f[1-9][0-9]{0,3}|c[1-9][0-9]{0,3}\\.[a-z][a-z0-9_]{0,40})$'}}}};
-  const choices=entries.map(e=>{const calc=e.tool==='calculator.run';
-   // Required operands of a calculator can be supplied by a checked
-   // binding instead of a literal; actual validation resolves each edge.
-   const args=calc?{...(e.schema as Obj),required:['kind']}:e.schema;
-   return {type:'object',additionalProperties:false,required:['tool','args'],properties:{tool:fieldFrom([e.tool]),args,...(calc?{bindings}:{})}};});
+  const choices=entries.map(e=>{
+   const args=e.tool==='calculator.run'?calculatorWireSchema(e.schema,slotChoices?.get(e.kind??''),e.lockedSlots):e.schema;
+   return {type:'object',additionalProperties:false,required:['tool','args'],properties:{tool:fieldFrom([e.tool]),args}};});
   forms.push({type:'object',additionalProperties:false,required:['kind','calls'],properties:{kind:fieldFrom(['tools']),calls:{type:'array',minItems:1,maxItems:maxCalls,items:{anyOf:choices}}}});
  }
- return forms.length===1?answer:{anyOf:forms};
+ return forms.length===1?forms[0]:{anyOf:forms};
+}
+const operand=(k:string)=>k==='months'||k.endsWith('Months')||k.endsWith('Rubles')||k.endsWith('Percent');
+// A required slot stays required. It takes the literal's ORIGINAL type or
+// exactly one typed reference in that same slot, not a second bindings list.
+export function calculatorWireSchema(raw:unknown,choices?:ReadonlyMap<string,readonly string[]>,locked:Readonly<Record<string,string>>={}){
+ const s=raw as {properties:Obj;required:string[]};
+ if(!obj(s?.properties)||!Array.isArray(s.required))throw new TypeError('AGENT_CALCULATOR_SCHEMA_MISSING');
+ return {...s,properties:Object.fromEntries(Object.entries(s.properties).map(([k,v])=>{
+  if(!operand(k))return [k,v];
+  if(locked[k])return [k,{type:'object',properties:{ref:fieldFrom([locked[k]!])},required:['ref'],additionalProperties:false}];
+  const curr=choices?.get(k)??[],symbolic={type:'string',pattern:'^c[1-9][0-9]{0,3}\\.[a-z][a-z0-9_]{0,40}$'};
+  const ref=choices?{anyOf:[...(curr.length?[fieldFrom(curr)]:[]),symbolic]}:{type:'string',pattern:'^(?:f[1-9][0-9]{0,3}|c[1-9][0-9]{0,3}\\.[a-z][a-z0-9_]{0,40})$'};
+  return [k,{anyOf:[v,{type:'object',properties:{ref},required:['ref'],additionalProperties:false}]}];
+ }))};
 }
 function finishWithQuestion(raw:Obj,scope:AgentActionScope){
  const {ask,...rest}=raw;
@@ -72,9 +85,10 @@ function proseFinish(v:Obj,scope:AgentActionScope){
  catch(e){throw new WireIssue({code:e instanceof Error&&/^[A-Z_0-9]+$/u.test(e.message)?e.message:'AGENT_INVALID_ACTION',path:v.next!==undefined?'next':'sourceRefs'});}
 }
 type Catalog={id:string;effect:string;version:string}[];
-export function modelAction(raw:unknown,scope:AgentActionScope,catalog:Catalog,schema:(id:string,kind?:string)=>unknown):{action:AgentAction;errors:Issue[];pending?:Pending}{
+export function modelAction(raw:unknown,scope:AgentActionScope,catalog:Catalog,schema:(id:string,kind?:string)=>unknown,claims?:ClaimScope):{action:AgentAction;errors:Issue[];pending?:Pending;claimMeta?:ReturnType<typeof decodeClaims>['claimMeta']}{
  const errors:Issue[]=[];
  if(!obj(raw)||Object.hasOwn(raw,'version'))return {action:parseAgentAction(raw,scope),errors}; // exact legacy contract
+ if(raw.kind==='finish'&&Object.hasOwn(raw,'parts')){if(!claims)throw new TypeError('AGENT_CLAIMS_NOT_AVAILABLE');return decodeClaims(raw,scope,claims);}
  if(raw.kind==='finish'&&!Object.hasOwn(raw,'blocks'))return {...finishWithQuestion(raw,scope),errors};
  if(raw.kind!=='tools'){
   if(raw.kind==='clarify'&&(!keys(raw,['kind','question','field','options'])||typeof raw.field!=='string'||!scope.missingField(raw.field)))issue('AGENT_FIELD_NOT_MISSING','field');
@@ -95,7 +109,12 @@ export function modelAction(raw:unknown,scope:AgentActionScope,catalog:Catalog,s
   const path='calls['+i+']';
   if(!obj(entry)||!keys(entry,['tool','args','bindings'])||typeof entry.tool!=='string')throw new WireIssue({code:'AGENT_CALL_SHAPE',path,expected:['tool','args']});
   const tool=entry.tool,desc=catalog.find(t=>t.id===tool);if(!desc)throw new WireIssue({code:'AGENT_TOOL_UNAVAILABLE',path:path+'.tool'});
-  const args=entry.args,bindings=Object.hasOwn(entry,'bindings')?entry.bindings:[];
+  let args=entry.args;let bindings=Object.hasOwn(entry,'bindings')?entry.bindings:[];
+  if(tool==='calculator.run'&&obj(args)){
+   const literals:Obj={},inline:{targetField:string;factRef:string}[]=[];
+   for(const [k,v] of Object.entries(args))if(operand(k)&&obj(v)&&keys(v,['ref'])&&typeof v.ref==='string')inline.push({targetField:k,factRef:v.ref});else literals[k]=v;
+   if(inline.length){if(Object.hasOwn(entry,'bindings'))issue('AGENT_BINDING_CONFLICT',path+'.bindings',tool);args=literals;bindings=inline;}
+  }
   if(!Array.isArray(bindings)||Object.hasOwn(entry,'bindings')&&tool!=='calculator.run')issue('AGENT_BINDING_CONFLICT',path+'.bindings',tool);
   const after=new Set<string>();for(const b of bindings as unknown[]){if(obj(b)&&typeof b.factRef==='string'){const edge=callFact(b.factRef);if(edge)after.add(edge[1]!);}}
   const call={id:'c'+(i+1),tool,toolVersion:desc.version,args,after:[...after],bindings};

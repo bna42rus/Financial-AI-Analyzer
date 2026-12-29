@@ -62,3 +62,9 @@ export function incompatibleClaim(text:string,facts:AgentFact[],gap:'unknown'|'c
 export function isIntakeForm(s:string){
  const t=fold(s);return /(?:укажите|назовите|перечислите|предоставьте|соберите следующие данные)/u.test(t)&&((t.match(/[,;]/gu)??[]).length>=4||(t.match(/(?:^|\s)[1-9][.)]\s|•/gu)??[]).length>=3);
 }
+
+// Textual algebra is not a calculator result. One dash or a qualitative
+// comparison is not a formula.
+export function unsupportedFormula(t:string){
+ return /[\p{L})]\s*(?:[+×÷=]|[−–-]\s)\s*[\p{L}(][^.!?\n]{0,80}(?:[+×÷=]|\s[−–-]\s)\s*[\p{L}(]/u.test(t)&&/[+×÷=]/u.test(t);
+}

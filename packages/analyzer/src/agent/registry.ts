@@ -117,6 +117,11 @@ function boundValue(f:AgentFact,target:string){
  if(!target.endsWith('Rubles')&&!target.endsWith('Percent')||f.unit!==(target.endsWith('Rubles')?'money':'percent'))invalid('AGENT_BINDING_UNIT');
  const n=BigInt(f.value),a=n<0n?-n:n;return (n<0n?'-':'')+String(a/100n)+'.'+String(a%100n).padStart(2,'0');
 }
+export function availableOperands(facts:readonly AgentFact[],kind:string){
+ const map=new Map<string,string[]>();for(const f of facts){if(f.bindKind&&f.bindKind!==kind)continue;
+  for(const field of f.bindFields??[]){try{boundValue(f,field);}catch{continue;}map.set(field,[...(map.get(field)??[]),f.ref]);}
+ }return map;
+}
 function boundCalculator(call:ToolCall,ctx:Context){
  if(typeof call.args.kind!=='string')invalid('AGENT_CALCULATOR_UNKNOWN');
  const cap=calculatorCapabilities.find(c=>c.kind===call.args.kind);if(!cap)throw new TypeError('AGENT_CALCULATOR_UNKNOWN');
