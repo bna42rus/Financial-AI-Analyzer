@@ -16,7 +16,7 @@ import {createPublicWeb,type WebConfig} from './analyzer-agent-web.ts';
 import {readReference} from './reference-directory.ts';
 type Input=Omit<Parameters<typeof assembleOwnedAgentReads>[0],'book'> & {questionDate:string;state:State;environment?:Environment;guard:Guard['check'];
  issuedQueries:readonly {label:string;query:Query;exploratory?:boolean}[];ground:Parameters<typeof calculatorAdapter>[0];comparable:Parameters<typeof scenarioAdapters>[0];
- reference?:true;allowHousehold?:boolean;allowHistory?:boolean;scenarios?:true;web?:{config:WebConfig;deadline:number;maxTransfers:number};explicitProposal?:{change:NextChange;sourceAnswerId:string|null}};
+ reference?:true;planOnly?:{question:string};allowHousehold?:boolean;allowHistory?:boolean;scenarios?:true;web?:{config:WebConfig;deadline:number;maxTransfers:number};explicitProposal?:{change:NextChange;sourceAnswerId:string|null}};
 /** Server-only assembly: no new public endpoint, independent budget or writes.
  * A writable preview adapter exists only with an explicit, server-compiled
  * proposal. Keep the actual preview out of model context and use ordinary UI. */
@@ -27,6 +27,7 @@ export function assembleAgentTools(input:Input){
  for(const {label,query,exploratory} of input.issuedQueries)book.issue(basis,label,query,exploratory);
  const adapters=[calculatorAdapter(input.ground),...scenarioAdapters(input.comparable),...assembleOwnedAgentReads({...input,basis,book})];
  if(input.scenarios){adapters.push(assumptionAdapter());if(input.environment&&input.allowHousehold){const cf=cashflowAdapter({...input,basis,env:input.environment});if(cf)adapters.push(cf);}}
+ if(input.environment&&input.planOnly&&!input.allowHousehold){const read=cashflowAdapter({...input,basis,env:input.environment},input.planOnly);if(read)adapters.push(read);}
  const web=input.web?createPublicWeb(input.web.config,basis,sources,input.questionDate,input.web.deadline,input.web.maxTransfers):undefined;
  if(web)adapters.push(...web.adapters);
  const history=input.allowHistory?historyAdapter(basis,input.state):null;if(history)adapters.push(history);

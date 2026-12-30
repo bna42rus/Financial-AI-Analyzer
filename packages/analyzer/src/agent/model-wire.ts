@@ -139,3 +139,20 @@ export function modelAction(raw:unknown,scope:AgentActionScope,catalog:Catalog,s
  const action:AgentAction=parseAgentAction({kind:'tools',version:agentVersion,calls:canonical},scope);
  return {action,errors};
 }
+
+// Optional, qualitative relationship on an existing action. No numeric
+// operands, filters, rights, confirmation or separate classifier can result.
+export function topicActionSchema(raw:ReturnType<typeof actionSchema>,offered:boolean):unknown{
+ if(!offered)return raw;
+ const extend=(v:unknown):unknown=>{
+  if(!obj(v))return v;
+  if(Array.isArray(v.anyOf))return {...v,anyOf:v.anyOf.map(extend)};
+  return obj(v.properties)?{...v,properties:{...v.properties,topicLink:fieldFrom(['continue','independent'])}}:v;
+ };
+ return extend(raw);
+}
+export function splitTopicAction(raw:unknown,offered:boolean){
+ if(!obj(raw)||!Object.hasOwn(raw,'topicLink'))return {raw,linked:false};
+ if(!offered||!['continue','independent'].includes(String(raw.topicLink))||typeof raw.topicLink!=='string')throw new WireIssue({code:'AGENT_TOPIC_NOT_OFFERED',path:'topicLink'});
+ const {topicLink,...action}=raw;return {raw:action,linked:topicLink==='continue'};
+}

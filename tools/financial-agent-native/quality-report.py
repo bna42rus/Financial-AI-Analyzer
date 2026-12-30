@@ -95,17 +95,17 @@ def model_grade(o,failed):
  if o.get('reviewNotes') or (o.get('claimStats') or {}).get('review'):return 'MODEL_FINISH_WITH_REVIEW_SIGNAL'
  return 'MODEL_FINISH_NO_REPORTED_ISSUES'
 def main():
- s,p,n=sys.argv[1:];assert re.fullmatch('[a-f0-9]{40}',s) and p in ('smoke-v1','advice-v1','field-v1') and re.fullmatch('[a-z][a-z0-9-]{0,40}',n)
+ s,p,n=sys.argv[1:];assert re.fullmatch('[a-f0-9]{40}',s) and p in ('smoke-v1','advice-v1','field-v1','route-v1') and re.fullmatch('[a-z][a-z0-9-]{0,40}',n)
  f=Path('/var/lib/cashneuro-agent-native')/s/p/n/'campaign.json'
  for x in [*f.parents,f]:
   z=x.lstat();assert z.st_uid==0 and not z.st_mode&0o022 and (stat.S_ISREG(z.st_mode) and z.st_nlink==1 and not z.st_mode&0o077 if x==f else stat.S_ISDIR(z.st_mode))
  assert f.stat().st_size<16000000;st=json.loads(f.read_bytes());assert [st[k] for k in ('sha','package','trial')]==[s,p,n]
  import runpy
- if p=='field-v1':
-  assert n=='diag-field-07';rows=[t for j in st['jobs'] for t in j['turns'].values() if 'observed' in t]
+ if p in ('field-v1','route-v1'):
+  assert (p,n) in (('field-v1','diag-field-07'),('route-v1','diag-route-08'));rows=[t for j in st['jobs'] for t in j['turns'].values() if 'observed' in t]
   for t in sorted(rows,key=lambda t:(t['case'],t['turn'])):
-   o=t['observed'];print(json.dumps(dict(case=t['case'],turn=t['turn'],status=t['status'],question=o['question'],answer=o['answer'],checks=t['checks'],semanticReview=t['semanticReview'],calls=o['calls'],notes=o.get('reviewNotes',[]),citations=(o.get('advice') or {}).get('sources',[])),ensure_ascii=False))
-  print(json.dumps(dict(scope=p,observed=len(rows),unobserved=8-len(rows),paidCallsAdded=0,formalAcceptance=False)));return
+   o=t['observed'];print(json.dumps(dict(case=t['case'],turn=t['turn'],status=t['status'],question=o['question'],answer=o['answer'],checks=t['checks'],semanticReview=t['semanticReview'],**({'inputBasis':o.get('inputBasis'),'tools':o.get('toolSteps',[])} if p=='route-v1' else {}),calls=o['calls'],notes=o.get('reviewNotes',[]),citations=(o.get('advice') or {}).get('sources',[])),ensure_ascii=False))
+  print(json.dumps(dict(scope=p,observed=len(rows),unobserved=(21 if p=='route-v1' else 8)-len(rows),paidCallsAdded=0,formalAcceptance=False)));return
  observer=runpy.run_path(str(Path(__file__).with_name('advice_quality.py')));signals={}
  grades={};review_rows=[];ok=bad=skipped=pendingReview=0;reviews=0;old_bad=0;v3_bad=0;v4_bad=0;firstRejected=0;directFirst=0;composedFirst=0
  for j in [*st.get('inherited',[]),*st['jobs']]:

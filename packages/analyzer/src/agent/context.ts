@@ -1,3 +1,5 @@
+import {conversationPolicy,topicExcerpt,type TopicCandidate} from './conversation-policy.ts';
+import {evidencePlan} from './evidence-plan.ts';
 import {closedWindow} from './advice-basis.ts';
 import {inputEvidence,conversationalLink,type Known} from './input-evidence.ts';
 export type {Known} from './input-evidence.ts';
@@ -40,9 +42,12 @@ export function prepareAgentContext(env:Environment,memo?:AgentMemo,lockedQuery?
  const pendingReply=!!operand||!!memo?.field&&memo.date===env.date&&q.length<=100&&(memo.field==='horizon'?/^(?:на |за )?(?:[0-9]+|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять)\s+(?:мес|год|лет)/iu.test(q.trim()):(()=>{try{parseMoneyLiteral(q.trim().replace(/[.!?]+$/u,''));return true;}catch{return false;}})());
  const parsed=inputEvidence(q),active=!!memo&&memo.accessRevision===env.accessRevision&&memo.globalRevision===env.global.revision;
  const amountRoleReply=!!memo&&memo.field==='amount_role'&&memo.known.filter(v=>v.field==='unassignedMoney').length===1&&/^(?:(?:эта сумма|эти деньги|это|они) )?(?:(?:уже (?:есть|накоплен[аы]?|отложен[аы]?)|еще (?:нет|предстоит накопить)))[.!]?$/iu.test(foldSource(q));
- const continuation=active&&!/^(?:новый запрос|отмена|забудь)/iu.test(q)&&
-  (amountRoleReply||(memo.status==='clarify'||memo.status==='partial'&&!!memo.field)&&pendingReply||conversationalLink(q,memo,parsed.known));
+ const access=conversationPolicy(q),intent=evidencePlan(q),declined=access.deny||!!memo?.privateReadsDeclined&&!access.reset&&!intent.history;
+ const topicEligible=active&&!access.reset&&!declined&&!intent.unavailable&&!intent.generic;
+ const continuation=topicEligible&&
+  (amountRoleReply||(memo.status==='clarify'||memo.status==='partial'&&!!memo.field)&&pendingReply||intent.positionCheck&&!!memo.facts?.some(f=>f.outputKey==='monthly_net_flow')||conversationalLink(q,memo,parsed.known));
  const fresh=!!memo&&memo.dataRevision===env.dataRevision;
+ const candidate:TopicCandidate|null=topicEligible&&fresh&&memo.date===env.date&&!continuation?{kind:'previous_user_topic_not_bound',question:topicExcerpt(memo.topicParent??memo.rootQuestion??memo.question),...(memo.question!==(memo.topicParent??memo.rootQuestion??memo.question)?{lastQuestion:topicExcerpt(memo.question)}:{})}:null;
  // Only literal user conditions are independent of ledger revisions. Never
  // replay an old observation, total or an old rendered financial answer.
  const known=new Map<string,Known>();if(continuation){for(const k of memo.known)if((!k.conditional||k.field==='annualRatePercent'&&k.unit==='percent'&&!/(?:без процент|без ставк|не (?:используй|бери)|забудь|другой (?:продукт|расчет)|новая цель)/iu.test(q))&&k.field!=='unassignedMoney')known.set(k.field,k);if(operand)known.set(operand.field,operand);}
@@ -94,7 +99,7 @@ export function prepareAgentContext(env:Environment,memo?:AgentMemo,lockedQuery?
    return [{...item,exploratory:false,query:readCapability.parse({...item.query,filter:f}),label:item.label+' · '+inherited.label}];});
   queryList.splice(0,queryList.length,...q2);inheritedBlocked=!q2.length;
  }}
- return {periods:periods.map(v=>({source:v.source,period:v.period})),inherited,inheritedBlocked,unassigned:parsed.unknown,known:[...known.values()],conflicts,periodKnown:periods.length>0||!!(global.from&&global.through),issuedQueries:queryList,contextCandidate:active&&!continuation&&/^(?:эт[оиау]|тот же|прежн|по (?:той|этой)|та же|с этими)/iu.test(q)?{question:memo.rootQuestion??memo.question,kind:'previous_user_topic_not_bound' as const}:null,previous:continuation?{question:memo!.rootQuestion??memo!.question,lastQuestion:memo!.question,answer:fresh?memo!.answer:null,field:memo!.field??null}:null};
+ return {periods:periods.map(v=>({source:v.source,period:v.period})),inherited,inheritedBlocked,unassigned:parsed.unknown,known:[...known.values()],conflicts,periodKnown:periods.length>0||!!(global.from&&global.through),issuedQueries:queryList,privateReadsDeclined:declined,contextCandidate:candidate,previous:continuation?{question:memo!.rootQuestion??memo!.question,lastQuestion:memo!.question,...(fresh&&memo!.topicParent?{userTopic:memo!.topicParent}:{}),answer:null,field:memo!.field??null}:null};
 }
 export function knownInput(k:Known):NewFact{
  const op=operandField(k.field);

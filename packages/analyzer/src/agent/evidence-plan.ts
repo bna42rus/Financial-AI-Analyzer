@@ -1,3 +1,4 @@
+import {conversationPolicy} from './conversation-policy.ts';
 import {foldSource} from '../next/source-literals.ts';
 import {methodQuestion} from './step-menu.ts';
 /** A least-data plan: select a family of aggregates, NOT rows or a customer's
@@ -5,7 +6,7 @@ import {methodQuestion} from './step-menu.ts';
  * still owns filters, eligible handles, revisions and data access). */
 export function evidencePlan(question:string,previous?:string|null){
  const s=foldSource(question),parent=foldSource(previous??''),both=s+' '+parent;
- const refusePersonal=/не (?:используй|читай|бери|запрашивай|смотри)(?:те)? (?:мо[июе]|моих|мои|наши|наших|личн[а-я]*) (?:данн|информаци)/u.test(s);
+ const refusePersonal=conversationPolicy(question).deny||/не (?:используй|читай|бери|запрашивай|смотри)(?:те)? (?:мо[июе]|моих|мои|наши|наших|личн[а-я]*) (?:данн|информаци)/u.test(s);
  const unavailable=refusePersonal||/(?:без|нет|никаких|не (?:бери|используй|читай|смотри)) (?:(?:мо[июе]|моих|моей|мои|наши|наших|нашу|личн[а-я]*) )?(?:выпис|истори|операци|данн|запис)|(?:выписок|операций|данных) (?:пока )?нет/u.test(s);
  const history=/(?:мо[еия][мйх]?|по|учитыва[а-я]*|наблюда[а-я]*|доступн[а-я]*|сохраненн[а-я]*) (?:по )?(?:истори|операци|выписк|запис)|(?:бери|учти|используй|посмотри|проверь|глянь)[^.!?]{0,40}(?:выплат|истори|операци|трат|обязательств)|(?:известн[а-я]*|учтенн[а-я]*) обязательств/u.test(s);
  const expenses=/(?:расход|трат|покупк|категори|сколько ушло|на что .{0,26}(?:уход|ушл)|куда .{0,26}(?:уход|ушл))/u.test(s);

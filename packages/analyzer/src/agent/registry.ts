@@ -72,6 +72,7 @@ export class AgentRegistry{
  /** Request-local identity after all arguments and owner scope handles resolve. */
  cacheIdentity(c:ToolCall){const e=this.#entry(c);if(e.descriptor.effect!=='read'&&e.descriptor.effect!=='calculate')return null;
   if(c.tool==='ledger.query'||c.tool==='ledger.details'){const v=e.parse(c,this.#context()) as {query:unknown};return {ledgerQuery:v.query};}
+  if(c.tool==='analytics.planbasis')return {tool:c.tool,window:e.parse(c,this.#context())};
   return {tool:c.tool,version:c.toolVersion,args:c.args,bindings:c.bindings};
  }
  async execute(call:ToolCall):Promise<ToolResult>{return (await this.defer(call))();}

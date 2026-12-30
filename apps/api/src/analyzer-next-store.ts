@@ -1,3 +1,4 @@
+import {conversationPolicy,topicExcerpt} from '../../../packages/analyzer/src/agent/conversation-policy.ts';
 import {readStagedExactWriter} from './analyzer-recognition-staging-exact-serving.ts';
 import {financialPremiseClarificationVersion} from './analyzer-recognition-read-contract.ts';
 import {contractOwner,contractPremiseReply} from './analyzer-recognition-contract-premise.ts';
@@ -101,7 +102,7 @@ export type NextTimings={version:'cashneuro-next-timings/2';understandMs:number;
  route:'server'|'primary'|'strong_direct'|'strong_escalated';routeReason?:NextModelRoute['reason'];reviewDecision:NextReviewDecision;conditionProof?:'source_goal_roles_v1'|'source_calculator_edits_v1'|'saved_pair_metric_v1'|'fresh_operand_terms_v1';reviewRisk?:import('./analyzer-condition-route.ts').ReviewRisk;
  readCache?:'hit'|'miss';firstFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'|WireNormalization>;retryFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'|WireNormalization>;normalization?:'bare_intent_v1';normalizations?:WireNormalization[];failureCode?:string;family?:string;
  calls:{phase:string;model:string;ms:number;bytes:number|null;reserved:boolean;contract?:string}[]};
-export type NextExecution={answer:Answer;result:NextRunResult;dependencyIds?:string[];timings?:NextTimings;agentTrace?:{windowBasis?:{asOf:string;from:string|null;through:string|null;otherConstraints:boolean};claimStats?:{accepted:number;rejected:number;serverAppended:number;format:string;review?:string[]};answerOrigin?:'model_partial'|'model'|'model_with_server_facts'|'server_conclusion'|'server_recovery'|'server_partial'|'clarification';pendingField?:string;reviewNotes?:{step:number;code:string;path:string}[];actionIssues?:{step:number;code:string;path:string;tool?:string}[];protocol:'cashneuro-agent/1';contextVersion:'agent-context/1';promptSha256:string;tools:string[];modelCalls:number;toolActions:number;elapsedMs:number;nativeFacts?:{label:string;value:string;displayed?:true;unit:string;sourceKind:string;field?:string;coverage:string;parts?:import('../../../packages/analyzer/src/agent/facts.ts').AmountPart[]}[]}};
+export type NextExecution={answer:Answer;result:NextRunResult;dependencyIds?:string[];timings?:NextTimings;agentTrace?:{windowBasis?:{asOf:string;from:string|null;through:string|null;otherConstraints:boolean};claimStats?:{accepted:number;rejected:number;serverAppended:number;format:string;review?:string[]};answerOrigin?:'model_partial'|'model'|'model_with_server_facts'|'server_conclusion'|'server_recovery'|'server_partial'|'clarification';pendingField?:string;reviewNotes?:{step:number;code:string;path:string}[];actionIssues?:{step:number;code:string;path:string;tool?:string}[];protocol:'cashneuro-agent/1';contextVersion:'agent-context/1'|'agent-context/2';inputBasis?:{topic:'bound'|'candidate'|'none';topicSelected:boolean;optionalPlanBasis:boolean;personalReadsDeclined:boolean};promptSha256:string;tools:string[];modelCalls:number;toolActions:number;elapsedMs:number;nativeFacts?:{label:string;value:string;displayed?:true;unit:string;sourceKind:string;field?:string;coverage:string;parts?:import('../../../packages/analyzer/src/agent/facts.ts').AmountPart[]}[]}};
 type NameSourceModule=typeof import('./analyzer-recognition-entity-source.ts');
 type BindNames=NameSourceModule['bindRecognitionCatalogNames'];
 type IssuedSource=ReturnType<NameSourceModule['issueRecognitionCatalogSource']>;
@@ -3489,7 +3490,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   const beforeExplicit=agentPolicy?session.snapshot():null;
   const nativeEvidence=agentPolicy&&(await import('./analyzer-native-agent-grant.ts')).nativeAgentGrant(provider);
   const execution=structuredClone(await execute({...(nativeEvidence?{nativeAgentEvidence:true as const}:{}),session,environment:structuredClone(environment),calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},journal,strong,within:nativeEvidence?(fn=>contextWithin(async db=>{await (await import('./analyzer-native-agent-grant.ts')).nativeToolCheck(provider,db);return fn(db);})):contextWithin,readCanonicalNames,readCacheBasis},primary));
-  if(!('advice' in execution.result))session.clearAgentTurn();
+  if(!('advice' in execution.result)){
+   const current=conversationPolicy(environment.question),prev=beforeExplicit?.agentLast??beforeExplicit?.localUserTopic;
+   const denied=current.deny||!!prev?.privateReadsDeclined&&!current.reset;
+   // Do not preserve an agent memo as the active calculator, report or binding.
+   // Only the most recent user-authored topic may be offered on a later
+   // unbound agent turn. The result and all numeric inputs stay private.
+   session.clearAgentTurn(agentPolicy&&execution.result.status==='completed'?{requestId:body.id,question:topicExcerpt(environment.question),date:environment.date,dataRevision:environment.dataRevision,accessRevision:environment.accessRevision,globalRevision:environment.global.revision,privateReadsDeclined:denied}:undefined);
+  }
   const checkpoint=sealNextSession(session,key),result=execution.result;
   if(result.asOfRevision!==expected.dataRevision||result.status==='discarded')fail('AI_STATE_CHANGED');
   const advice='advice' in result&&result.advice;

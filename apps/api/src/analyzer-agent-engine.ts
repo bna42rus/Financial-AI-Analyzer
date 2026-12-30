@@ -1,3 +1,4 @@
+import {wholePlanCandidate,conversationPolicy} from '../../../packages/analyzer/src/agent/conversation-policy.ts';
 import {evidencePlan} from '../../../packages/analyzer/src/agent/evidence-plan.ts';
 import {deriveReportFact,type Fact} from '../../../packages/analyzer/src/report.ts';
 import {proveExpressionDefinition} from '../../../packages/analyzer/src/next/financial-expression.ts';
@@ -8,7 +9,7 @@ import {provenRelation} from '../../../packages/analyzer/src/agent/scenarios.ts'
 import {explicitAdvisoryProposal} from './analyzer-agent-explicit-proposal.ts';
 import {createHash} from 'node:crypto';
 import {taskFor,closedWindow,mayPrepare,relativeGoal} from '../../../packages/analyzer/src/agent/advice-basis.ts';
-import {actionSchema} from '../../../packages/analyzer/src/agent/model-wire.ts';
+import {actionSchema,topicActionSchema} from '../../../packages/analyzer/src/agent/model-wire.ts';
 import {agentSystemPrompt} from '../../../packages/analyzer/src/agent/prompt.ts';
 import {agentVersion} from '../../../packages/analyzer/src/agent/contracts.ts';
 import {prepareAgentContext,knownInput,consultationIntent} from '../../../packages/analyzer/src/agent/context.ts';
@@ -47,7 +48,12 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  let lockedQuery:Query|undefined;
  for(const i of [local,scoped])if(i?.action==='read')try{const p=compileTask(state,e,i).preparation;if(p.status==='ready'&&p.task.kind==='read'){lockedQuery=p.task.node.query;break;}}catch{/* An unresolved scope is never silently used as a confirmed read. */}
  const input=prepareAgentContext(e,state.agentLast,lockedQuery);const deps=new Set<string>();
- const evidence=evidencePlan(e.question,input.previous?.question);
+ const evidence=evidencePlan(e.question,input.previous?.question),localTopic=!state.agentLast?state.localUserTopic:undefined;
+ if(localTopic&&localTopic.accessRevision===e.accessRevision&&localTopic.globalRevision===e.global.revision&&localTopic.dataRevision===e.dataRevision&&localTopic.date===e.date&&!conversationPolicy(e.question).reset){
+  if(localTopic.privateReadsDeclined&&!evidence.history)input.privateReadsDeclined=true;
+  if(!input.privateReadsDeclined&&!evidence.unavailable&&!evidence.generic&&!lockedQuery)input.contextCandidate={kind:'previous_user_topic_not_bound',question:localTopic.question};
+ }
+ if(input.privateReadsDeclined){evidence.refusePersonal=true;evidence.unavailable=true;}
  if(evidence.refusePersonal){input.known=[];input.unassigned=[];input.conflicts=[];input.previous=null;input.contextCandidate=null;}
  const sourceByRole=new Map(input.known.map(k=>[k.field,k]));
  const goalFields=new Set(['targetRubles','initialRubles','monthlyIncomeRubles','monthlyExpensesRubles','priceRubles']);
@@ -101,7 +107,10 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  }
  if(selected&&named.length===1){const opt=named[0]!;if(Object.entries(opt.filter).every(([k,v])=>canonicalFinancial((selected!.query.filter as Record<string,unknown>)[k]??null)===canonicalFinancial(v))&&!selected.label.includes(opt.label))selected.label=selected.label+' · '+opt.label;}
  const explicitProposal=explicitAdvisoryProposal(e,state);
- const tools=assembleAgentTools({basis,state,...(explicitProposal?{explicitProposal}:{}),environment:e,issuedQueries:input.issuedQueries,within:ctx.within,calendar:ctx.calendar,questionDate:e.date,allowHousehold:household,allowObligations:household?true:undefined,allowHistory:!evidence.unavailable&&!evidence.generic&&(!!input.previous||/(?:предыдущ|прошл(?:ый|ого) расч[её]т)/iu.test(e.question)),
+ // A model-elected aggregate is neither a household directory nor an
+ // exploratory ledger scope: no automatic read, balances, details or IDs.
+ const lateral= !needsPrivate&&!lockedQuery&&!e.ledgerPartialRoles?.length&&!household&&!qualified&&!input.inheritedBlocked&&!evidence.unavailable&&!evidence.generic&&!evidence.positionCheck&&!stockFlowConcept&&!definition&&!state.agentLast?.selection&&!Object.keys(e.global.filter).length&&!input.periodKnown&&wholePlanCandidate(e.question)&&!mentionedLedgerScopeOptions(e,{banks:e.ownedBankIds?[...e.ownedBankIds]:[],merchants:[],overflow:false}).length;
+ const tools=assembleAgentTools({basis,state,...(lateral?{planOnly:{question:e.question}}:{}),...(explicitProposal?{explicitProposal}:{}),environment:e,issuedQueries:input.issuedQueries,within:ctx.within,calendar:ctx.calendar,questionDate:e.date,allowHousehold:household,allowObligations:household?true:undefined,allowHistory:!evidence.unavailable&&!evidence.generic&&(!!input.previous||/(?:предыдущ|прошл(?:ый|ого) расч[её]т)/iu.test(e.question)),
   allowBudget:household?()=>true:undefined,reference:true,...(web&&policy.maxExternalRequests?{web:{config:web,deadline,maxTransfers:policy.maxExternalRequests}}:{}),scenarios:(household||consultationIntent(e.question)||!!task)?true:undefined,guard:async()=>ctx.within(async()=>basis),
   keepLineage:async(l,db)=>{await persistAgentLineage(db,basis,l);for(const id of l.transactionIds)deps.add(id);},
   ground:(args,c)=>{
@@ -134,7 +143,8 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
 
  const unassigned=input.unassigned.slice(0,4).map(k=>tools.facts.add(basis,knownInput(k)));
  const known=input.known.map(k=>({field:k.field,ref:tools.facts.add(basis,knownInput(k)),quote:k.quote.slice(0,200),source:'user_statement' as const,...(k.conditional?{conditional:true as const}:{}),...(k.estimate?{estimate:true as const}:{})}));
- if(input.previous&&state.agentLast)await ctx.within(db=>persistAgentLineage(db,basis,{transactionIds:[],fileIds:[],messageIds:[state.agentLast!.requestId]}));
+ const topicOrigin=state.agentLast?.requestId??localTopic?.requestId;
+ if((input.previous||input.contextCandidate)&&topicOrigin)await ctx.within(db=>persistAgentLineage(db,basis,{transactionIds:[],fileIds:[],messageIds:[topicOrigin]}));
  // Reissue facts only after verifying the same signed chat/versions/date and
  // binding the new answer to its predecessor for erasure. A changed input
  // invalidates derived scenarios; never borrow a former handle by number.
@@ -248,7 +258,7 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
    const step=wire as {boundaries:import('../../../packages/analyzer/src/agent/claim-wire.ts').Boundary[];relations:import('../../../packages/analyzer/src/agent/claim-wire.ts').ClaimRelation[];requiredFactRefs:string[];confirmed:{ref:string;frames:string[]}[];missing:string[];canUseTools:boolean;toolBudget:number;schemas:{tool:string;schema:unknown;kind?:string;lockedSlots?:Record<string,string>}[]};
    const optionRefs=tools.facts.list(basis).filter(f=>step.confirmed.some(v=>v.ref===f.ref)&&scenarioFact(f)).map(f=>f.ref);
    const schema=actionSchema(step.schemas,step.missing,consultationIntent(e.question)||!!shifted||!!task,step.canUseTools,Math.min(16,step.toolBudget),step.confirmed.map(f=>f.ref),step.requiredFactRefs,true,new Map(step.confirmed.map(f=>[f.ref,f.frames])),new Map(step.schemas.flatMap(e=>e.tool==='calculator.run'&&e.kind?[[e.kind,availableOperands(tools.facts.list(basis).filter(f=>step.confirmed.some(c=>c.ref===f.ref)),e.kind)] as const]:[])),step.relations,step.boundaries,optionRefs,unassigned.filter(ref=>step.confirmed.some(f=>f.ref===ref)),known.filter(k=>step.confirmed.some(f=>f.ref===k.ref)&&['money','months','percent','days','count'].includes(tools.facts.get(basis,k.ref).unit)&&tools.facts.get(basis,k.ref).bindFields?.length).map(k=>k.ref));
-   const call={phase:'agent_action' as const,protocol:agentVersion,prompt,input:wire,schema};
+   const call={phase:'agent_action' as const,protocol:agentVersion,prompt,input:wire,schema:topicActionSchema(schema,!!input.contextCandidate) as typeof schema};
    if(Buffer.byteLength(assistantWireBody(call,model.bound,'cashneuro-intent-prototype/1'))>policy.maxContextBytes)throw new Error('AGENT_CONTEXT_LIMIT');
    try{return (await agentModelCall(model,journal,call,i,deadline)).value;}
    catch(error){
@@ -266,11 +276,11 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
   }});
  const advice=result.advice,text=adviceText(advice),recentFacts=tools.facts.list(basis).slice(0,32),
   citationIds=[...new Set(recentFacts.flatMap(f=>f.sourceRefs))],memo:AgentMemo={version:agentVersion,requestId:e.requestId,question:e.question,answer:text,date:e.date,
-  dataRevision:e.dataRevision,accessRevision:e.accessRevision,globalRevision:e.global.revision,status:advice.status,scopeHash,...(input.periods.length?{periods:input.periods}:{}),...(selected?{selection:{label:named[0]?.label??input.inherited?.label??'ранее выбранные условия',filter:selected.query.filter}}:input.inherited?{selection:input.inherited}:{}),rootQuestion:input.previous?.question??e.question,facts:recentFacts,citations:citationIds.map(r=>tools.sources.get(basis,r)),known:[...input.known,...input.unassigned.slice(0,4)],...(result.field?{field:result.field}:{})};
+  dataRevision:e.dataRevision,accessRevision:e.accessRevision,globalRevision:e.global.revision,status:advice.status,scopeHash,...(input.periods.length?{periods:input.periods}:{}),...(selected?{selection:{label:named[0]?.label??input.inherited?.label??'ранее выбранные условия',filter:selected.query.filter}}:input.inherited?{selection:input.inherited}:{}),...(input.privateReadsDeclined?{privateReadsDeclined:true}:{}),...(result.topicLinked&&input.contextCandidate?{topicParent:input.contextCandidate.question}:input.previous&&prior?.topicParent?{topicParent:prior.topicParent}:{}),rootQuestion:input.previous?.question??e.question,facts:recentFacts,citations:citationIds.map(r=>tools.sources.get(basis,r)),known:[...input.known,...input.unassigned.slice(0,4)],...(result.field?{field:result.field}:{})};
  session.rememberAgentTurn(e,memo);
  const base={advice:true as const,replayed:false,historical:false,asOfRevision:e.dataRevision,understandingCalls:journal.receipt.calls.length};
  const turn:AgentTurnResult=advice.status==='complete'?{...base,status:'completed',outcome:{kind:'agent_answer',requestId:e.requestId}}:
   {...base,status:advice.status==='clarify'?'ambiguous':advice.status,code:advice.status==='clarify'?'TASK_CLARIFICATION_REQUIRED':advice.status==='partial'?'AGENT_PARTIAL':'AGENT_UNAVAILABLE'};
- return {result:turn,agentTrace:{...(ctx.nativeAgentEvidence?{windowBasis:{asOf:e.date,from:e.global.filter.from??null,through:e.global.filter.through??null,otherConstraints:Object.keys(e.global.filter).some(k=>!['from','through'].includes(k))},nativeFacts:tools.facts.list(basis).slice(0,128).map(f=>({label:f.label,value:f.value,...(result.publishedFactRefs?.includes(f.ref)?{displayed:true}:{}),...(f.scopeLabel?{scopeLabel:f.scopeLabel}:{}),...(f.period?{period:f.period}:{}),...(f.outputKey?{outputKey:f.outputKey}:{}),...(f.method?{method:f.method}:{}),...(f.reserveBasis?{reserveBasis:f.reserveBasis}:{}),...(f.meaning?{meaning:f.meaning}:{}),...(f.parts?{parts:f.parts}:{}),...(f.bindKind?{bindKind:f.bindKind}:{}),unit:f.unit,coverage:f.coverage,sourceKind:f.sourceKind,...(known.some(k=>k.ref===f.ref)?{field:known.find(k=>k.ref===f.ref)!.field}:{})}))}:{}),answerOrigin:result.origin,...(result.claimStats?{claimStats:result.claimStats}:{}),...(result.field?{pendingField:result.field}:{}),reviewNotes:result.reviewNotes??[],actionIssues:result.issues??[],protocol:agentVersion,contextVersion:'agent-context/1',promptSha256:createHash('sha256').update(agentSystemPrompt).digest('hex'),tools:tools.registry.catalog().map(t=>t.id),modelCalls:journal.receipt.calls.length,toolActions:result.toolCalls,elapsedMs:Math.round(performance.now()-started)},answer:{registryVersion,mode:advice.status==='clarify'?'clarification':advice.status==='unavailable'?'unavailable':'ai',text,advice,
+ return {result:turn,agentTrace:{...(ctx.nativeAgentEvidence?{windowBasis:{asOf:e.date,from:e.global.filter.from??null,through:e.global.filter.through??null,otherConstraints:Object.keys(e.global.filter).some(k=>!['from','through'].includes(k))},nativeFacts:tools.facts.list(basis).slice(0,128).map(f=>({label:f.label,value:f.value,...(result.publishedFactRefs?.includes(f.ref)?{displayed:true}:{}),...(f.scopeLabel?{scopeLabel:f.scopeLabel}:{}),...(f.period?{period:f.period}:{}),...(f.outputKey?{outputKey:f.outputKey}:{}),...(f.method?{method:f.method}:{}),...(f.reserveBasis?{reserveBasis:f.reserveBasis}:{}),...(f.meaning?{meaning:f.meaning}:{}),...(f.parts?{parts:f.parts}:{}),...(f.bindKind?{bindKind:f.bindKind}:{}),unit:f.unit,coverage:f.coverage,sourceKind:f.sourceKind,...(known.some(k=>k.ref===f.ref)?{field:known.find(k=>k.ref===f.ref)!.field}:{})}))}:{}),answerOrigin:result.origin,...(result.claimStats?{claimStats:result.claimStats}:{}),...(result.field?{pendingField:result.field}:{}),reviewNotes:result.reviewNotes??[],actionIssues:result.issues??[],protocol:agentVersion,contextVersion:'agent-context/2',inputBasis:{topic:input.previous?'bound':input.contextCandidate?'candidate':'none',topicSelected:!!result.topicLinked,optionalPlanBasis:lateral,personalReadsDeclined:input.privateReadsDeclined},promptSha256:createHash('sha256').update(agentSystemPrompt).digest('hex'),tools:tools.registry.catalog().map(t=>t.id),modelCalls:journal.receipt.calls.length,toolActions:result.toolCalls,elapsedMs:Math.round(performance.now()-started)},answer:{registryVersion,mode:advice.status==='clarify'?'clarification':advice.status==='unavailable'?'unavailable':'ai',text,advice,
   ...(result.options?.length?{entityChoices:result.options.map(label=>({label,reply:label}))}:{})},dependencyIds:[...deps]};
 }

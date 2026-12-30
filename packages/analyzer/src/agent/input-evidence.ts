@@ -79,7 +79,15 @@ export function conversationalLink(q:string,memo:{known:Known[];rootQuestion?:st
  if(/^(?:новый запрос|отмена|забудь|другая тема)|(?:новая|другая) цель/u.test(s))return false;
  const goal=memo.known.some(k=>k.field==='targetRubles')||/цель|накоп|собрать|первый взнос/u.test(root);
  if(/^(?:если|а если) /u.test(s)&&/(?:новый кредит|другой (?:кредит|вклад|дом)|вместо цели|другая квартира|а у [а-я]+)/u.test(s))return false;
- if(goal&&vals.some(k=>['initialRubles','monthlyIncomeRubles','monthlyLivingRubles','months'].includes(k.field))&&!vals.some(k=>['targetRubles','priceRubles'].includes(k.field)))return true;
+ if(goal&&vals.some(k=>['initialRubles','monthlyIncomeRubles','monthlyLivingRubles'].includes(k.field))&&!vals.some(k=>['targetRubles','priceRubles'].includes(k.field)))return true;
  if(goal&&/(?:начальн|первоначальн|накопл|отложен|капитал)/u.test(s)&&/(?:пока нет|пока ноль|с нуля|равн[а-я]* нулю)/u.test(s))return true;
- return /^(?:а (?:если|теперь|почему)|а что если|если|тогда|теперь|сравни (?:их|эти)|продолжи|да(?:[,!. ]|$)|подробнее|тот же|вместо|не выдавай|по профессии|ставку .{0,30}считаем)/u.test(s)&&!(vals.some(k=>k.field==='priceRubles'||k.field==='targetRubles')&&!/(?:вместо|та же|тот же|новая сумма|по этой|по той)/u.test(s));
+ const connected=/^(?:а (?:если|теперь|почему)|а что если|если|тогда|теперь|сравни (?:их|эти)|продолжи|да(?:[,!. ]|$)|подробнее|тот же|вместо|не выдавай|по профессии|ставку .{0,30}считаем)/u.test(s)&&!(vals.some(k=>k.field==='priceRubles'||k.field==='targetRubles')&&!/(?:вместо|та же|тот же|новая сумма|по этой|по той)/u.test(s));
+ if(!connected)return false;
+ // A connective alone is not consent to reuse a previous result. Keep
+ // established follow-ups (operand, explicit back-reference or shared
+ // material subject); otherwise give the model an unbound topic candidate.
+ const tokens=(v:string)=>(v.match(/[а-я]{4,}/gu)??[]).filter(w=>!(/^(?:теперь|потом|давай|сравн|покаж|помог|посов|объяс|како|каки|расскаж|почему|можно|будет|если|делать|рубл|этом|этого|вопрос|прошу|надо|хочу|дальше|нужно|тогда)/u.test(w))).map(w=>w.slice(0,Math.min(w.length,5)));
+ const old=new Set(tokens(root+' '+foldSource(memo.question)));
+ return tokens(s).some(k=>old.has(k))||/(?:прежн|предыдущ|прошл[а-я]* (?:фильтр|выборк|период|услов|расчет)|только что|те же|тот же|эти (?:расход|услов|вариант)|этих|сравни (?:их|эти)|^ставку .{0,30}считаем)/u.test(s)||
+ (s.length<42&&/^(?:да[,.! ]|да$|подробнее|продолжи|а почему|тогда[?!. ]*$)/u.test(s));
 }

@@ -1,3 +1,4 @@
+import {planningAnchor} from '../../../packages/analyzer/src/agent/conversation-policy.ts';
 import type {PoolClient} from 'pg';
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
 import {goalBudgetQueries,buildGoalBudget} from '../../../packages/analyzer/src/next/goal-budget.ts';
@@ -12,13 +13,16 @@ import {operationsDataset} from './operations.ts';
 import {readStatementCoverageWithLineage} from './import-statement-coverage.ts';
 type Input={env:Environment;basis:AgentBasis;calendar:{now:Date;timezone:string};within:<T>(fn:(db:PoolClient)=>Promise<T>)=>Promise<T>;keepLineage:(l:AgentLineage,db:PoolClient)=>void|Promise<void>};
 const unavailable=(code:string)=>({status:'unavailable' as const,facts:[],warnings:[code]});
-export function cashflowAdapter({env,basis,calendar,within,keepLineage}:Input):ToolAdapter|null{
+export function cashflowAdapter({env,basis,calendar,within,keepLineage}:Input,planOnly?:{question:string}):ToolAdapter|null{
  // A filtered/partial account is not a household. Do not silently widen the
  // user's global scope to compute a household plan.
  if(Object.keys(env.global.filter).some(k=>!['from','through'].includes(k)))return null;
- const schema={type:'object',properties:{window:{type:'string',enum:['three_closed_months','twelve_closed_months']}},required:['window'],additionalProperties:false};
- return {descriptor:{id:'analytics.cashflow',version:'1',title:'Средние доходы, расходы и запас',description:'По закрытым месяцам. Для трёх месяцев также обязательные оттоки, категории для анализа и стресс; годовой оборот не выдаётся за доступный капитал.',effect:'read',inputSchema:schema,outputSchema:resultSummary},
-  parse(c){if(c.bindings.length)throw Error('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,schema);return c.args.window;},
+ const plain={type:'object',properties:{window:{type:'string',enum:['three_closed_months','twelve_closed_months']}},required:['window'],additionalProperties:false};
+ const schema=planOnly?{type:'object',properties:{purpose:{type:'string',enum:['compare_own_monthly_capacity']},quote:{type:'string',minLength:12,maxLength:320}},required:['purpose','quote'],additionalProperties:false}:plain;
+ return {descriptor:{id:planOnly?'analytics.planbasis':'analytics.cashflow',version:'1',title:'Средние доходы, расходы и запас',description:planOnly?'Для индивидуального плана: по необходимости запроси ТОЛЬКО средний и наименьший наблюдавшийся поток за 3 закрытых месяца. quote — точная фраза текущего пользователя о собственной ситуации. Не нужен для общего примера, справки, другого лица или узкого фильтра.': 'По закрытым месяцам. Для трёх месяцев также обязательные оттоки, категории для анализа и стресс; годовой оборот не выдаётся за доступный капитал.',effect:'read',inputSchema:schema,outputSchema:resultSummary},
+  parse(c){if(c.bindings.length)throw Error('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,schema);
+   if(planOnly){const q=c.args.quote;if(typeof q!=='string'||!planOnly.question.includes(q)||!planningAnchor(q))throw Error('AGENT_PERSONAL_BASIS_NOT_GROUNDED');return 'three_closed_months';}
+   return c.args.window;},
   async execute(w){return within(async db=>{
    const dataset=await operationsDataset(db,basis.ownerId);if(dataset.state.generation!==basis.generation||dataset.state.revision!==basis.dataRevision)throw new Error('AGENT_BASIS_CHANGED');
    const scope=async(from:string,through:string)=>{
@@ -44,7 +48,7 @@ export function cashflowAdapter({env,basis,calendar,within,keepLineage}:Input):T
     if(!any||!facts.length)return unavailable('AGENT_NO_CONFIRMED_LEDGER_DATA');
     return {status:facts.every(f=>f.coverage==='exact')?'ok':'partial',facts,warnings:['AGENT_FLOWS_NOT_TOTAL_ASSETS']};
    }
-   const queries=goalBudgetQueries(env,true);if(!queries)return unavailable('AGENT_HOUSEHOLD_SCOPE_REQUIRED');
+   const queries=goalBudgetQueries(env,!planOnly);if(!queries)return unavailable('AGENT_HOUSEHOLD_SCOPE_REQUIRED');
    const {from,through}=queries[0]!.query.filter;if(!from||!through||env.global.filter.from&&env.global.filter.from>from||env.global.filter.through&&env.global.filter.through<through)return unavailable('AGENT_PERIOD_OUTSIDE_SCOPE');
    const cover=await scope(from,through);const results=[];
    for(const {query} of queries){const v=await calculateAnalyzerQuery(db,basis.ownerId,query,calendar.now,{mode:'deterministic',periodFromQuestion:true,followUp:false,timezone:calendar.timezone},dataset);
@@ -64,6 +68,6 @@ export function cashflowAdapter({env,basis,calendar,within,keepLineage}:Input):T
     if(c.monthlyMinor.length){const vs=c.monthlyMinor.map(BigInt),n=BigInt(vs.length);add('Средний расход за месяц: '+c.label,String((vs.reduce((a,b)=>a+b,0n)+n/2n)/n),[],'flow','mean');if(!h.optimization?.loanProtectionIncomplete)facts[facts.length-1]!.outputKey='adjustable_mean_'+i;}
    }
    // No automatic binding of all remaining money as a monthly pledge.
-   return {status:exact?'ok':'partial',facts,warnings:['AGENT_RESERVE_AND_OTHER_GOALS_NOT_DEDUCTED',...(!exact?['AGENT_LEDGER_COVERAGE_PARTIAL']:[])]};
+   return {status:exact?'ok':'partial',facts:planOnly?facts.filter(f=>f.outputKey==='monthly_net_flow'||f.outputKey==='monthly_net_flow_minimum'):facts,warnings:['AGENT_RESERVE_AND_OTHER_GOALS_NOT_DEDUCTED',...(!exact?['AGENT_LEDGER_COVERAGE_PARTIAL']:[])]};
   });}};
 }

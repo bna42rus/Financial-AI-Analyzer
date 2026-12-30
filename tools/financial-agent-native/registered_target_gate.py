@@ -12,7 +12,9 @@ def digest(data):return hashlib.sha256(data).hexdigest()
 BROAD_VERSION='cashneuro-advice-targeted-proof/6'
 BROAD_NAMES=(CHECK,'B1: archived Flash continuation with a confirmed month goes from API to publication unchanged')+tuple('B1: registered advice conversations through isolated HTTP and PostgreSQL: '+d for d in DS)+tuple('B2: archived advisory actions, native values and scoped evidence: '+d for d in DS)+tuple('B3: publication and scope contract with prior live actions: '+d for d in DS)+tuple('B4: public advice and nonblocking trace: '+d for d in DS)+('B4: admin drilldown binds receipt to published chat with fresh admin proof','B5: completed public read is reused, length retains only verified evidence','B5: monthly alternatives use a common scoped flow and are not adopted','B6: scoped flow survives as context, not a balance or a new private read','B6: conditional recurring bases never bind capital and remain bound to observed period',)
 FIELD_NAMES=tuple('F7: new independent advice questions through HTTP and PostgreSQL: '+d for d in ('standard_ledger','goal_history','credit_ledger'))+('B7: optional baseline is not an asserted opening or confirmed rate; intermediate totals remain available but are not appended',)
+ROUTE_NAMES=('R8: independent context and routing through stock HTTP and PG18: standard_ledger', 'R8: independent context and routing through stock HTTP and PG18: goal_history', 'R8: independent context and routing through stock HTTP and PG18: credit_ledger', 'R8: candidate and planning reads cannot cross scope, opt-out or revisions', 'R8: unrelated connective cannot bind earlier private numbers')
 def spec(pkg):
+ if pkg=='route-v1':return ROUTE_NAMES,21,'cashneuro-advice-route-proof/1'
  if pkg=='field-v1':return FIELD_NAMES,8,'cashneuro-advice-field-proof/1'
  need(pkg in ('smoke-v1','advice-v1'),'TARGET_PACKAGE_INVALID')
  return (NAMES,14,VERSION) if pkg=='smoke-v1' else (BROAD_NAMES,28,BROAD_VERSION)
@@ -59,7 +61,7 @@ def checked(step,cmd,cwd,env,timeout=60):
  if r.returncode:
   code=code_for(r.stdout+r.stderr)
   if step=='NODE':
-   fails=[str(i) for i,n in enumerate(FIELD_NAMES if any(b' - F7:' in line for line in r.stdout.splitlines()) else BROAD_NAMES if any(b' - B' in line for line in r.stdout.splitlines()) else NAMES,1) if (' - '+n).encode() in b'\n'.join(v for v in r.stdout.splitlines() if v.startswith(b'not ok '))]
+   fails=[str(i) for i,n in enumerate(ROUTE_NAMES if b' - R8:' in r.stdout else FIELD_NAMES if any(b' - F7:' in line for line in r.stdout.splitlines()) else BROAD_NAMES if any(b' - B' in line for line in r.stdout.splitlines()) else NAMES,1) if (' - '+n).encode() in b'\n'.join(v for v in r.stdout.splitlines() if v.startswith(b'not ok '))]
    if fails:code='CASE_'+'_'.join(fails)+'_'+code
   raise ValueError('TARGET_'+step+'_'+code+'_EXIT_'+str(abs(r.returncode)))
  return r.stdout
@@ -74,7 +76,7 @@ def cluster_suite(src,pg,node,clean_env,pkg='smoke-v1'):
   checked('PG_START',[pg/'pg_ctl','-D',data,'-l',d/'pg.log','-o',f"-h 127.0.0.1 -p {port} -k ''",'-w','start'],src,clean_env)
   try:
    env={**clean_env,'TMPDIR':t,'SECURITY_TEST_DATABASE_URL':f'postgresql://postgres:{pw}@127.0.0.1:{port}/postgres'}
-   raw=checked('NODE',[node,'--import','tsx','--test','--test-reporter=tap','--test-concurrency=1','--test-name-pattern='+('^N: (smoke-v2 public texts|targeted diagnostic)' if pkg=='smoke-v1' else '^(?:F7:|B7:)' if pkg=='field-v1' else '^(?:B[123456]:|N: targeted diagnostic)'),'test/analyzer-next-http.test.ts'],src/'apps/api',env,230)
+   raw=checked('NODE',[node,'--import','tsx','--test','--test-reporter=tap','--test-concurrency=1','--test-name-pattern='+('^N: (smoke-v2 public texts|targeted diagnostic)' if pkg=='smoke-v1' else '^R8:' if pkg=='route-v1' else '^(?:F7:|B7:)' if pkg=='field-v1' else '^(?:B[123456]:|N: targeted diagnostic)'),'test/analyzer-next-http.test.ts'],src/'apps/api',env,230)
    need(len(raw)<=2_000_000,'TARGET_LOG_LIMIT');sys.stdout.buffer.write(raw)
   finally:checked('PG_STOP',[pg/'pg_ctl','-D',data,'-m','fast','-w','stop'],src,clean_env)
 def isolated(io):
@@ -86,7 +88,7 @@ def isolated(io):
   messages=[v.decode() for v in r.stderr.splitlines() if re.fullmatch(rb'TARGET_[A-Z0-9_]{2,80}',v)]
   raise ValueError(messages[-1] if messages else 'TARGET_SYSTEMD_EXIT_'+str(abs(r.returncode)))
  need(r.returncode==0,'TARGET_ISOLATED_TEST_FAILED');names,_,version=spec(io.a.package);rows=verify(r.stdout,io.cases,io.a.package)
- return r.stdout,{'version':version,**({'questionCorpusSha256':io.meta['questionCorpusSha256']} if io.a.package=='field-v1' else {}),'formalAcceptance':False,'releaseSha':io.a.sha,'sourceSha256':io.source,'manifestSha256':io.meta['manifestSha256'],'paidProviderCalls':0,'method':'isolated-loopback-pg18-synthetic','tests':len(names),'rows':rows,'testLogSha256':digest(r.stdout),'completedAt':dt.datetime.now(dt.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')}
+ return r.stdout,{'version':version,**({'questionCorpusSha256':io.meta['questionCorpusSha256']} if io.a.package in ('field-v1','route-v1') else {}),'formalAcceptance':False,'releaseSha':io.a.sha,'sourceSha256':io.source,'manifestSha256':io.meta['manifestSha256'],'paidProviderCalls':0,'method':'isolated-loopback-pg18-synthetic','tests':len(names),'rows':rows,'testLogSha256':digest(r.stdout),'completedAt':dt.datetime.now(dt.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')}
 if __name__=='__main__':
  os.umask(0o077)
  try:

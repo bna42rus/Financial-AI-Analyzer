@@ -62,3 +62,20 @@ test('user scenario rate and horizon are typed; a quote search and negation are 
  assert.equal(inputEvidence('Цель на десять лет.').known.find(v=>v.field==='months')?.value,'120');
  assert.deepEqual(inputEvidence('Выписка за 10 лет, а цель на два года.').known.filter(v=>v.field==='months').map(v=>v.value),['24']);
 });
+
+test('unbound topic is user-only with no figures or handles and does not outlive its authorization',()=>{
+ const m={...history('Коплю 375000 рублей на поездку, запас не трогать.'),answer:'Чужой результат 12456',selection:{label:'частный банк',filter:{bankId:'tbank'}}};
+ const e=env('Поездка теперь намечена на зиму. Как это изменит решение?'),c=prepareAgentContext(e,m);
+ assert.equal(c.previous,null);assert.ok(c.contextCandidate?.question.includes('запас не трогать'));assert.doesNotMatch(JSON.stringify(c.contextCandidate),/375000|12456|tbank|частный банк/);assert.equal(c.inherited,null);assert.ok(!c.known.some(k=>k.value==='37500000'));
+ for(const patch of [{date:'2026-03-17'},{dataRevision:'x'},{accessRevision:'x'},{global:{revision:1,filter:{}}}])assert.equal(prepareAgentContext({...e,...patch},m).contextCandidate,null);
+ for(const q of ['Новая тема: что купить?','Что означает доходность?','Накопления поменялись. Мои операции не используй.'])assert.equal(prepareAgentContext(env(q),m).contextCandidate,null);
+});
+
+test('on-demand plan capability has an owner witness and no unresolved narrower filter',async()=>{
+ const {wholePlanCandidate,planningAnchor,conversationPolicy}=await import('../src/agent/conversation-policy.ts');
+ assert.equal(wholePlanCandidate('Мне иногда платят за смены. Как спланировать учёбу?'),true);
+ assert.equal(wholePlanCandidate('Коплю на обучение, доход меняется. Как распределить взносы?'),true);
+ for(const q of ['Расскажи о способах накопления','Мне нужна сумма в категории «Такси»','У коллеги накопления. Как выбрать?','Мне нужен план только за март','Мне нужен расчёт по банковской карте','Мой остаток на счете?'])assert.equal(wholePlanCandidate(q),false,q);
+ for(const q of ['Мои операции не используй.','Без моей истории скажи общие принципы.','Не обращайся к моим выпискам.'])assert.equal(conversationPolicy(q).deny,true,q);
+ assert.equal(planningAnchor('чужая ситуация'),false);
+});
