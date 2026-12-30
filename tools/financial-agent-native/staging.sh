@@ -18,9 +18,9 @@ while (($#)); do case "$1" in
 [[ "$pkg" =~ ^(smoke-v1|advice-v1)$ && "$ds" =~ ^(all|empty_workspace|standard_ledger|goal_history|credit_ledger)$ && "$trial" =~ ^[a-z][a-z0-9-]{0,40}$ && "$slots" =~ ^[1-8]$ ]]
 [[ "$cap" =~ ^(0|[1-9][0-9]{0,3})(\.[0-9]{1,2})?$ ]]
 python3 -I -c 'from decimal import Decimal as D;import sys;sys.exit(0 if 0<D(sys.argv[1])<=1000 else 2)' "$cap"
-if ((retain));then [[ ( $mode == update-and-targeted-prepare || $mode == targeted-prepare || $mode == targeted-run ) && ( $trial == diag-smoke-10 && $pkg == smoke-v1 || ( $trial == diag-advice-01 || $trial == diag-advice-02 || $trial == diag-advice-03 || $trial == diag-advice-04 ) && $pkg == advice-v1 ) && $confirm == targeted-"$pkg" && $slots == 3 ]] || exit 2;fi
+if ((retain));then [[ ( $mode == update-and-targeted-prepare || $mode == targeted-prepare || $mode == targeted-run ) && ( $trial == diag-smoke-10 && $pkg == smoke-v1 || ( $trial == diag-advice-01 || $trial == diag-advice-02 || $trial == diag-advice-03 || $trial == diag-advice-04 || $trial == diag-advice-05 ) && $pkg == advice-v1 ) && $confirm == targeted-"$pkg" && $slots == 3 ]] || exit 2;fi
 if [[ $mode == *targeted-* ]];then
- [[ $free == 0 && $web == 0 && ( $pkg == smoke-v1 || $pkg == advice-v1 && ( $trial == diag-advice-01 || $trial == diag-advice-02 || $trial == diag-advice-03 || $trial == diag-advice-04 ) ) && $ds == all && $trial == diag-* && $slots -le 3 ]] || { echo TARGET_SCOPE_DENIED >&2;exit 2; }
+ [[ $free == 0 && $web == 0 && ( $pkg == smoke-v1 || $pkg == advice-v1 && ( $trial == diag-advice-01 || $trial == diag-advice-02 || $trial == diag-advice-03 || $trial == diag-advice-04 || $trial == diag-advice-05 ) ) && $ds == all && $trial == diag-* && $slots -le 3 ]] || { echo TARGET_SCOPE_DENIED >&2;exit 2; }
  [[ $mode == targeted-status || $confirm == targeted-"$pkg" ]] || { echo TARGET_CONFIRM_REQUIRED >&2;exit 2; }
  python3 -I -c 'from decimal import Decimal as D;import sys;sys.exit(0 if D(sys.argv[1])<=100 else 2)' "$cap"
 fi

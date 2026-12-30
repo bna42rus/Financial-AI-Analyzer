@@ -81,12 +81,14 @@ def handover(m,io,marker,create):
  if third:parent_sha,parent_trial,parent_cap,settled,model_calls,new_cap='172d14d4be84d32994ee8ea7e094db6a9ddfbf5d','diag-advice-02','64.60','10452655539',34,54140000000
  fourth=(a.trial,a.package)==('diag-advice-04','advice-v1')
  if fourth:parent_sha,parent_trial,parent_cap,settled,model_calls,new_cap='d9cc3ffa957e1065ceaa86bcffd26d14e9591247','diag-advice-03','54.14','9279564049',27,44860000000
- prior_advice=again or third or fourth
+ fifth=(a.trial,a.package)==('diag-advice-05','advice-v1')
+ if fifth:parent_sha,parent_trial,parent_cap,settled,model_calls,new_cap='bddb4bc192f4ebc962803fcb7aee5886d4478530','diag-advice-04','44.86','11803758176',31,33050000000
+ prior_advice=again or third or fourth or fifth
  pp='advice-v1' if prior_advice else 'smoke-v1';old=m.STATE/parent_sha/pp/parent_trial;path=old/'campaign.json'
  need((prior_advice or broad or (a.trial,a.package)==('diag-smoke-10','smoke-v1')) and a.dataset=='all' and a.slots==3 and 0<m.core.atoms(a.max_rub)<=new_cap and not a.reviewed_free_public_search and not io.file.exists(),'AGENT_RETAINED_SCOPE_DENIED')
  need(json.loads(m.read(marker))=={'closed':True,'trialPath':str(path)},'AGENT_PREDECESSOR_NOT_CLOSED')
  st=json.loads(m.read(path));parent_cases=json.loads(m.read(io.home/'tools/financial-agent-native/suites.json'))['datasets'] if broad else io.cases;cases={c['id'] for ds in parent_cases.values() for c in ds}
- need(st['sha']==parent_sha and st['trial']==parent_trial and st['package']==pp and st['manifest']==io.meta['manifestSha256'] and st['capRub']==parent_cap and st['price']==io.price and set(st['closed'])==cases and len(cases)==(18 if prior_advice else 10) and (list(st['closed'].values()).count('PASS')==(14 if fourth else 15 if third else 7) and list(st['closed'].values()).count('FAIL')==(4 if fourth else 3 if third else 11) if prior_advice else all(v=='PASS' for v in st['closed'].values())),'AGENT_PREDECESSOR_CHANGED')
+ need(st['sha']==parent_sha and st['trial']==parent_trial and st['package']==pp and st['manifest']==io.meta['manifestSha256'] and st['capRub']==parent_cap and st['price']==io.price and set(st['closed'])==cases and len(cases)==(18 if prior_advice else 10) and (list(st['closed'].values()).count('PASS')==(15 if fifth else 14 if fourth else 15 if third else 7) and list(st['closed'].values()).count('FAIL')==(3 if fifth else 4 if fourth else 3 if third else 11) if prior_advice else all(v=='PASS' for v in st['closed'].values())),'AGENT_PREDECESSOR_CHANGED')
  paid=n=calls=skipped=failed=0;empty=[];seen=set()
  for j in st['jobs']:
     p=j['permit'];need(j['state']=='closed' and p['runId']==j['run'] and p['releaseSha']==parent_sha and p['userId']==io.resolve(j['ds']) and p['campaignId']==st['campaignId'] and p['campaignCapRub']==parent_cap and p['price']==io.price and json.loads(m.read(m.PERMITS/('paused-'+j['run'])))==1,'AGENT_PREDECESSOR_CHANGED')
@@ -94,8 +96,8 @@ def handover(m,io,marker,create):
     if j['ds']=='empty_workspace':empty.append((p,raw))
     r=io.report(j);ids={v['id'] for v in p['requests']};need(set(j['turns'])==ids and not seen.intersection(ids) and {v['id'] for v in r['results']}==ids and all(v['state']=='reconciled' and (not prior_advice or j['turns'][v['id']].get('status') in ('PASS','FAIL')) or prior_advice and v['state']=='unseen' and j['turns'][v['id']]=={'status':'BLOCKED_DEPENDENCY'} and v=={'state':'unseen','calls':0,'id':v['id']} for v in r['results']) and r['heldAtoms']==r['projectHeldAtoms']=='0' and r['projectSpentAtoms']==settled and r['spentAtoms']==j['spent'],'AGENT_PREDECESSOR_ACCOUNTING_CHANGED')
     skipped+=sum(v['state']=='unseen' for v in r['results']);failed+=sum(t.get('status')=='FAIL' for t in j['turns'].values());paid+=int(r['spentAtoms']);n+=len(ids);calls+=r['modelCalls'];seen.update(ids)
- need(paid==int(settled) and n==(28 if prior_advice else 14) and skipped==(3 if fourth else 1 if third else 4 if again else 0) and failed==(4 if fourth else 3 if third else 11 if again else 0) and calls==model_calls and empty,'AGENT_PREDECESSOR_ACCOUNTING_CHANGED')
- cap=m.core.atoms(a.max_rub);need(paid+(10452655539 if fourth else 0)+(9457697714 if third or fourth else 0)+(5263185927 if prior_advice else 0)+(int(DONE_COST) if broad or prior_advice else 0)+int(FIN['spentAtoms'])+int(INC['retainedAtoms'])+int(INC['previousSpentAtoms'])+int(INC['probeCeilingAtoms'])+cap<=100000000000,'AGENT_OWNER_CAP')
+ need(paid==int(settled) and n==(28 if prior_advice else 14) and skipped==(0 if fifth else 3 if fourth else 1 if third else 4 if again else 0) and failed==(3 if fifth else 4 if fourth else 3 if third else 11 if again else 0) and calls==model_calls and empty,'AGENT_PREDECESSOR_ACCOUNTING_CHANGED')
+ cap=m.core.atoms(a.max_rub);need(paid+(9279564049 if fifth else 0)+(10452655539 if fifth or fourth else 0)+(9457697714 if fifth or third or fourth else 0)+(5263185927 if prior_advice else 0)+(int(DONE_COST) if broad or prior_advice else 0)+int(FIN['spentAtoms'])+int(INC['retainedAtoms'])+int(INC['previousSpentAtoms'])+int(INC['probeCeilingAtoms'])+cap<=100000000000,'AGENT_OWNER_CAP')
  oldPermit,oldRaw=empty[0];prior=m.read(m.PERMITS/('agent-retained-liability-'+st['campaignId']+'.json'),32768)
  need(json.loads(prior).get('nextSha')==parent_sha and json.loads(prior).get('successor')==st['campaignId'],'AGENT_RETAINED_CHAIN_CHANGED')
  out=old/'completed-successor.json';need(create or out.exists(),'AGENT_RETAINED_PREPARE_REQUIRED');saved=json.loads(m.read(out)) if out.exists() else None

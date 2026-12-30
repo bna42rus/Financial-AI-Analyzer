@@ -56,11 +56,12 @@ export function cashflowAdapter({env,basis,calendar,within,keepLineage}:Input):T
    const exact=h.eligible&&h.coverageAssessment?.status==='reconciled',coverage=exact?'exact':'partial',period={from,through};
    const add=(label:string,value:string,bindFields:string[]=[],meaning:NewFact['meaning']='flow',method:NewFact['method']='mean')=>facts.push({meaning,method,scopeLabel:'По записям выбранного периода с учётом обязательных платежей',...(meaning==='reserve_target'?{reserveBasis:{purpose:'emergency',asOf:env.date}}:{}),label,value,unit:'money',sourceKind:'ledger',coverage,period,dependencies:[],sourceRefs:[],bindFields:exact?bindFields:[]});
    add('Средний доход в месяц за три месяца',h.averageIncomeMinor,['monthlyIncomeRubles']);add('Средний обязательный и наблюдаемый отток в месяц',h.averageOutflowMinor,['monthlyExpensesRubles']);
-   add('Средний остаток после учтённых оттоков',h.averageRemainingMinor);add('Наименьший остаток месяца',h.minimumRemainingMinor,[],'flow','minimum');
+   add('Средний остаток после учтённых оттоков',h.averageRemainingMinor);facts[facts.length-1]!.outputKey='monthly_net_flow';add('Наименьший остаток месяца',h.minimumRemainingMinor,[],'flow','minimum');
    if(h.stress)for(const v of h.stress.reserveScenarios)if(v.months===1||v.months===3){add('Сценарный запас на '+v.months+' мес. наблюдаемого пикового оттока',v.targetMinor,[],'reserve_target','target');facts[facts.length-1]!.scenarioMonths=v.months;}
-   for(const c of h.optimization?.recurring.slice(0,6)??[]){
+   for(const [i,c] of (h.optimization?.recurring.slice(0,6)??[]).entries()){
     add('Повторяющиеся расходы для разбора: '+c.label+' (минимум за месяц)',c.minimumMinor,[],'flow','minimum');
-    if(c.monthlyMinor.length){const vs=c.monthlyMinor.map(BigInt),n=BigInt(vs.length);add('Средний расход за месяц: '+c.label,String((vs.reduce((a,b)=>a+b,0n)+n/2n)/n),[],'flow','mean');}
+    if(!h.optimization?.loanProtectionIncomplete)facts[facts.length-1]!.outputKey='adjustable_min_'+i;
+    if(c.monthlyMinor.length){const vs=c.monthlyMinor.map(BigInt),n=BigInt(vs.length);add('Средний расход за месяц: '+c.label,String((vs.reduce((a,b)=>a+b,0n)+n/2n)/n),[],'flow','mean');if(!h.optimization?.loanProtectionIncomplete)facts[facts.length-1]!.outputKey='adjustable_mean_'+i;}
    }
    // No automatic binding of all remaining money as a monthly pledge.
    return {status:exact?'ok':'partial',facts,warnings:['AGENT_RESERVE_AND_OTHER_GOALS_NOT_DEDUCTED',...(!exact?['AGENT_LEDGER_COVERAGE_PARTIAL']:[])]};

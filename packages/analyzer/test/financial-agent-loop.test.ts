@@ -110,7 +110,7 @@ test('finish strings interpolate only typed scoped facts; invalid financial narr
 test('server-selected semantic read is consumed once even on model repetition and replay',async()=>{
  const records:AgentStep[]=[];let observed=0;const first=setup(records,async()=>{observed++;});const configure=(p:Parameters<typeof runAgentLoop>[0])=>{
   p.prepared=[{tool:'test.first',args:{}}];p.consultation=false;p.ask=async i=>i===0?{kind:'tools',calls:[{tool:'test.first',args:{}}]}:{kind:'finish',answer:'По записям: {f1}.'};return p;};
- const a=await runAgentLoop(configure(first.p));assert.equal(a.advice.status,'complete');assert.equal(observed,1);assert.equal(a.toolCalls,1);assert.equal(records.length,1);
+ const a=await runAgentLoop(configure(first.p));assert.equal(a.advice.status,'partial');assert.equal(a.modelCalls,1);assert.equal(a.origin,'server_partial');assert.equal(observed,1);assert.equal(a.toolCalls,1);assert.equal(records.length,1);
  const replay=setup(records,async()=>assert.fail('re-executed previously frozen read'));assert.deepEqual(await runAgentLoop(configure(replay.p)),a);
 });
 test('closed calendar windows keep the year boundary; a named or excluded private scope never authorizes household prefetch',async()=>{
@@ -235,4 +235,29 @@ test('a prepared evidence selection works only on the current issued set; narrat
  const valid=modelAction(step,scope,[],()=>null);assert.equal(valid.errors.length,0);assert.equal(valid.action.kind,'finish');
  for(const answer of ['Тест АБ: 732,5 ₽.','Не Тест (А+Б): 732,5 ₽.','Тест (А+Б): 732,50%.','Тест (А+Б): 732,51 ₽.','Свободные деньги: 732,5 ₽.']){const a=modelAction({...step,answer},scope,[],()=>null).action;assert.equal(a.kind,'finish');if(a.kind==='finish')assert.deepEqual(a.blocks[0]!.segments,[{text:answer}]);}
  assert.throws(()=>modelAction(step,{...scope,preparedRefs:[]},[],()=>null),/PREPARED_NOT_AVAILABLE/);
+});
+
+test('a cached read mixed with a new read does not suppress the new result or force premature completion',async()=>{
+ const log:AgentStep[]=[],seen:string[]=[];const {p}=setup(log,async n=>{seen.push(n);});
+ p.ask=async i=>i===0?{kind:'tools',calls:[{tool:'test.first',args:{}}]}:i===1?{kind:'tools',calls:[{tool:'test.first',args:{}},{tool:'test.second',args:{}}]}:{kind:'finish',parts:[{type:'answer',text:'Сопоставлены обе записи.'},{type:'fact',ref:'f2'}]};
+ const r=await runAgentLoop(p);assert.deepEqual(seen,['first','second']);assert.equal(r.modelCalls,3);assert.equal(r.toolCalls,2);assert.equal(r.advice.status,'complete');
+});
+test('repeating an unavailable read cannot publish inherited personal evidence or turn a missing quote into zero',async()=>{
+ const {p,facts}=setup([],async()=>{throw Error('SOURCE_OFFLINE');});
+ facts.add(basis,{sourceKind:'ledger',unit:'money',value:'31415900',label:'Из прошлого вопроса',coverage:'partial',dependencies:[],sourceRefs:[]});
+ p.ask=async()=>({kind:'tools',calls:[{tool:'test.first',args:{}}]});const r=await runAgentLoop(p);assert.equal(r.modelCalls,2);assert.equal(r.toolCalls,1);assert.equal(r.advice.status,'unavailable');assert.doesNotMatch(JSON.stringify(r.advice),/прошлого вопроса/);
+});
+test('alternative pairs are typed observations from the same authorized result, not endpoints matched by spelling',async()=>{
+ const {monthlyExpenseOption}=await import('../src/agent/scenarios.ts');const {facts}=setup([],async()=>{});
+ const period={from:'2026-01-01',through:'2026-03-31'},common={period,scopeLabel:'Проверенная выборка',meaning:'flow' as const,method:'mean' as const,sourceKind:'ledger' as const,unit:'money' as const,coverage:'partial' as const,dependencies:[],sourceRefs:[]};
+ const rows=facts.addBatch(basis,[{...common,outputKey:'monthly_net_flow',label:'Остаток',value:'70003'},{...common,outputKey:'adjustable_mean_2',label:'Средний расход за месяц: Музыка',value:'4401'},{...common,outputKey:'adjustable_min_2',method:'minimum',label:'Минимум',value:'3100'}]);const [goal]=facts.addBatch(basis,[{...common,unit:'money',sourceKind:'calculation',meaning:'forecast',coverage:'conditional',outputKey:'target_contribution',label:'Взнос',value:'70000'}]);
+ for(const x of [{...rows[2]!,period:{...period,from:'2025-01-01'}},{...rows[2]!,outputKey:'adjustable_min_3'},{...rows[2]!,method:'sum' as const},{...rows[2]!,value:'-42'}])assert.deepEqual(monthlyExpenseOption(facts,basis,[rows[0]!,rows[1]!,x],goal!),[]);
+ const a=monthlyExpenseOption(facts,basis,rows,goal!);assert.deepEqual(a.map(f=>f.value),['70003','1301','71304','1304']);assert.equal(a[3]?.outputKey,'conditional_monthly_headroom');assert.ok(a.slice(1).every(f=>f.coverage==='conditional'));assert.deepEqual(a[3]?.dependencies,[...rows.map(f=>f.ref),goal!.ref]);
+});
+
+test('partial completion of a repeated narrow read cannot borrow unrelated earlier answers',async()=>{
+ const {p}=setup([],async()=>{});p.limits={...policy,maxModelCalls:4};
+ p.ask=async n=>({kind:'tools',calls:[{tool:n===0?'test.first':'test.second',args:{}}]});
+ const a=await runAgentLoop(p);assert.equal(a.toolCalls,2);assert.equal(a.modelCalls,3);
+ assert.match(JSON.stringify(a.advice),/second/);assert.doesNotMatch(JSON.stringify(a.advice),/first/);
 });

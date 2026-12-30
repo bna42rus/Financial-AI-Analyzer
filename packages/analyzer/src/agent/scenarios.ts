@@ -1,7 +1,7 @@
 import {assertClosedSchema} from '../closed-schema.ts';
 import {deriveReportFact,type Fact} from '../report.ts';
 import {resultSummary,type ToolAdapter} from './registry.ts';
-import {meaning,type AgentFact,type NewFact} from './facts.ts';
+import {meaning,type AgentFact,type NewFact,type AgentFacts,type AgentBasis} from './facts.ts';
 const operations=['difference','sum','ratio','percentage','multiply','divide'] as const;
 type Operation=typeof operations[number];
 const ref={type:'string',pattern:'^f[1-9][0-9]{0,3}$'};
@@ -52,4 +52,32 @@ export function scenarioAdapters(comparable:(a:AgentFact,b:AgentFact,op:Operatio
     return {status:coverage==='partial'?'partial':'ok',facts:[fact],warnings:coverage==='partial'?['AGENT_INCOMPLETE_INPUT']:[]};
    }};
  });
+}
+
+// Build one explicitly hypothetical variant on a single authorized monthly
+// cashflow result. The adapter numbers matched observations within that one
+// result (no raw category ID). Never join by label, amount or another period.
+export function monthlyExpenseOption(book:AgentFacts,basis:AgentBasis,rows:readonly AgentFact[],goal:AgentFact){
+ const money=(f:AgentFact)=>f.sourceKind==='ledger'&&f.unit==='money'&&f.meaning==='flow'&&['exact','partial'].includes(f.coverage);
+ const base=rows.find(f=>f.outputKey==='monthly_net_flow'&&f.method==='mean'&&money(f));
+ if(!base?.period||goal.outputKey!=='target_contribution'||goal.unit!=='money'||goal.sourceKind!=='calculation'||goal.meaning!=='forecast')return [];
+ const same=(f:AgentFact)=>money(f)&&f.period?.from===base.period!.from&&f.period?.through===base.period!.through&&f.scopeLabel===base.scopeLabel;
+ const pairs=rows.flatMap(avg=>{
+  if(!same(avg)||avg.method!=='mean'||!/^adjustable_mean_[0-9]+$/u.test(avg.outputKey??''))return [];
+  const mins=rows.filter(v=>same(v)&&v.method==='minimum'&&v.outputKey===avg.outputKey!.replace('_mean_','_min_'));
+  if(mins.length!==1||BigInt(mins[0]!.value)<0n||BigInt(avg.value)<=BigInt(mins[0]!.value))return [];
+  return [{avg,min:mins[0]!,delta:BigInt(avg.value)-BigInt(mins[0]!.value)}];
+ }).sort((a,b)=>a.delta===b.delta?0:a.delta>b.delta?-1:1);
+ const pick=pairs[0];if(!pick)return [];
+ const category=pick.avg.label.replace(/^Средний расход за месяц: /u,'');if(!category||category.length>75)return [];
+ const flow=BigInt(base.value)+pick.delta,gap=BigInt(goal.value)-flow;
+ if([flow,gap,pick.delta].some(n=>(n<0n?-n:n).toString().length>32))return [];
+ const dependencies=[base.ref,pick.avg.ref,pick.min.ref];
+ const common={unit:'money' as const,coverage:'conditional' as const,meaning:'forecast' as const,sourceKind:'calculation' as const,method:'modelled' as const,period:base.period,sourceRefs:[],dependencies};
+ const fresh=book.addBatch(basis,[
+  {...common,label:'Если расходы «'+category+'» снизятся со среднего до наблюдаемого минимума: экономия в месяц',outputKey:'conditional_monthly_saving',value:String(pick.delta)},
+  {...common,label:'Остаток в месяц в этом сценарии при прочих равных',outputKey:'conditional_adjusted_surplus',value:String(flow)},
+  {...common,label:gap>=0n?'Недостаёт до нужного взноса в месяц при этом сценарии':'Превышение нужного месячного взноса при этом сценарии',outputKey:gap>=0n?'conditional_monthly_shortfall':'conditional_monthly_headroom',value:String(gap<0n?-gap:gap),dependencies:[...dependencies,goal.ref]}
+ ]);
+ return [base,...fresh];
 }

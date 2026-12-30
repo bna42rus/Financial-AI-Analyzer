@@ -23,10 +23,18 @@ export class SourceBook{
  get(b:AgentBasis,r:string){assertSameAgentBasis(this.#basis,b);const s=this.#entries.get(r);if(!s)throw new TypeError('AGENT_SOURCE_UNKNOWN');return {...s};}
  has(b:AgentBasis,r:string){assertSameAgentBasis(this.#basis,b);return this.#entries.has(r);}
 }
+/** Static semantics of an already accepted public query, not a quotation or
+ * privately selected bank contract. Applicability is explicit in the wire. */
+export function publishedReferenceScope(args:Record<string,unknown>|undefined){
+ if(args?.kind!=='market_reference')return;
+ return {basis:'published_market_observation',individualOffer:false,
+  limitation:'Проверен рыночный ориентир, а не условия конкретного договора. Индивидуальные условия не подтверждены.',
+  next:args.product==='deposit'?'Перед открытием сверьте в тарифе банка ставку, срок, правила и срок пополнения, капитализацию и проценты при досрочном снятии.':'Сверьте дату и вид показателя с условиями конкретного договора.'};
+}
 export function referenceAdapter(basis:AgentBasis,sources:SourceBook,read:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>):ToolAdapter{
  // readReference does not implement bank_offers. Do not expose that schema here.
  const input={anyOf:[...financialSourceSchema.anyOf,marketReferenceSchema]};
- return {descriptor:{id:'sources.reference',version:'1',effect:'read',title:'Проверенные справочные данные',description:'Проверка конкретного актуального факта: ставка, курс, условие или правило. Для общего объяснения без таких утверждений не требуется.',inputSchema:input,outputSchema:resultSummary},
+ return {descriptor:{id:'sources.reference',version:'1',effect:'read',title:'Проверенные справочные данные',description:'Проверка значения по справочнику. market_reference возвращает опубликованный рыночный ориентир, не тариф конкретного договора. Для общего объяснения без таких утверждений не требуется.',inputSchema:input,outputSchema:resultSummary},
   parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)throw new TypeError('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,input);return parseFinancialSourceRequest(c.args);},
   async execute(raw,x){
    const request=raw as FinancialSourceRequest;const result=await read(request);

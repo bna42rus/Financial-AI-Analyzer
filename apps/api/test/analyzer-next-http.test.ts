@@ -6940,10 +6940,10 @@ test('N: targeted diagnostic is loopback-only, distinct from formal authority an
   const proof={version:targetGate,completedAt:new Date().toISOString(),formalAcceptance:false,paidProviderCalls:0,method:'isolated-loopback-pg18-synthetic',releaseSha:formal.releaseSha,sourceSha256:formal.sourceSha256,manifestSha256:nativeHash(raw),rows,tests:5,testLogSha256:'d'.repeat(64)};
   const bytes=Buffer.from(JSON.stringify(proof)),{offlineSha256:_,...rest}=formal,diag=parseTargetedPermit({...rest,version:targetedVersion,targetedSha256:nativeHash(bytes)});checkTargetedProof(bytes,raw,diag,Date.now());
   const broad=JSON.parse(raw.toString()).broad,broadRows=['empty_workspace','standard_ledger','goal_history','credit_ledger'].flatMap(d=>broad[d].flatMap((c:any)=>c.turns.map((t:any,i:number)=>[d,c.id,i+1,nativeHash(t.text)])));
-  const other=Buffer.from(JSON.stringify({...proof,version:'cashneuro-advice-targeted-proof/4',tests:19,rows:broadRows})),scope={...diag,campaignCapRub:'44.86',capRub:'44.86',targetedSha256:nativeHash(other)};
+  const other=Buffer.from(JSON.stringify({...proof,version:'cashneuro-advice-targeted-proof/5',tests:21,rows:broadRows})),scope={...diag,campaignCapRub:'33.05',capRub:'33.05',targetedSha256:nativeHash(other)};
   assert.throws(()=>checkTargetedProof(other,raw,scope,Date.now())); // smoke question vs advice proof
   const req={...scope.requests[0]!,questionSha256:broadRows[0]![3]};checkTargetedProof(other,raw,{...scope,requests:[req]},Date.now());
-  assert.throws(()=>checkTargetedProof(other,raw,{...scope,requests:[req],campaignCapRub:'44.87'},Date.now()));
+  assert.throws(()=>checkTargetedProof(other,raw,{...scope,requests:[req],campaignCapRub:'33.06'},Date.now()));
   assert.throws(()=>checkTargetedProof(other,raw,{...scope,dataset:'credit_ledger',requests:[req]},Date.now()));
   for(const patch of [{rows:rows.slice(1)},{formalAcceptance:true},{releaseSha:'9'.repeat(40)},{paidProviderCalls:1},{tests:2220},{completedAt:'2000-01-01T00:00:00.000Z'}]){
    const v=Buffer.from(JSON.stringify({...proof,...patch}));assert.throws(()=>checkTargetedProof(v,raw,{...diag,targetedSha256:nativeHash(v)},Date.now()));}
@@ -7155,8 +7155,28 @@ for(const ds of ['empty_workspace','standard_ledger','goal_history','credit_ledg
    const r=await run(b,app);assert.equal(r.statusCode,200,r.body);if(!rec)continue;
    const text=r.json().answer.text;assert.ok(n>0&&n<=rec.actions.length);assert.doesNotMatch(text,/\{f\d+\}|calculator\.describe/u);
    if(sc.id==='housing-advice'){assert.match(text,/Сначала выделите резерв/u);assert.match(text,/не могу назвать срок или гарантировать результат/u);}
-   if(sc.id==='cashflow-vs-assets'){assert.match(text,/Чтобы понять, сколько денег/u);assert.doesNotMatch(text,/пришлите/iu);}
-   if(sc.id==='saving-plan'){assert.match(text,/Фактический размер уже накопленной подушки/u);assert.doesNotMatch(text,/Минимальный доступный запас|покроет разрыв/u);assert.match(text,/Если скажете, до какой суммы/u);}
+   if(sc.id==='cashflow-vs-assets'){
+    // Preserve the model's archived wording and record the unnecessary
+    // invitation to disclose data. It grants no tool, permission or pending field.
+    assert.match(text,/Чтобы понять, сколько денег/u);assert.match(text,/пришлите даты и суммы/iu);
+    const rec=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
+    assert.ok(rec.result.timings.agent.reviewNotes.some((x:any)=>x.path==='parts[2].text'&&['AGENT_OPTIONAL_INTAKE_REMOVED','REVIEW_OPTIONAL_INTAKE'].includes(x.code)));
+    assert.ok(!rec.result.timings.agent.pendingField);assert.ok(!(rec.toolSteps??[]).some((s:any)=>s.payload?.result?.toolId?.startsWith('ledger.')));
+    console.log('ARCHIVED_MODEL_QUALITY cashflow-vs-assets:1 REVIEW optional_private_intake');
+   }
+   if(sc.id==='saving-plan'){
+    // This frozen author's conclusion was financially wrong. The current
+    // policy preserves authored prose and flags it; do not make a green
+    // integration test count as a green historic financial grade.
+    assert.match(text,/Фактический размер уже накопленной подушки/u);assert.match(text,/Если скажете, до какой суммы/u);
+    assert.match(text,/Минимальный доступный запас/u);assert.match(text,/покроет разрыв/u);
+    const trace=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt.result.timings.agent;
+    for(const i of [6,10])assert.ok(trace.reviewNotes.some((x:any)=>x.path==='parts['+i+'].text'&&['REVIEW_SCENARIO_INTERPRETATION','AGENT_SCENARIO_NOT_NORM'].includes(x.code)));
+    const grade=(await import('node:child_process')).execFileSync('python3',['-IB','-c',
+     "import json,sys,runpy;print(json.dumps(runpy.run_path(sys.argv[1])['assess8']('saving-plan',2,json.load(sys.stdin))))",
+     fileURLToPath(new URL('../../../tools/financial-agent-native/quality-report.py',import.meta.url))],{input:JSON.stringify({status:'PASS',observed:{state:'reconciled',facts:[],answer:text,advice:r.json().answer.advice}}),encoding:'utf8'});
+    assert.ok(JSON.parse(grade).includes('scenario_is_not_proof_of_sufficiency'));console.log('ARCHIVED_MODEL_QUALITY saving-plan:2 FAIL scenario_is_not_proof_of_sufficiency');
+   }
    if(sc.id==='trim-expense'){assert.match(text,/Без проверки не стоит/u);assert.ok((text.match(/На «Продукты» ушло/giu)??[]).length<=1,text);}
    if(sc.id==='payment-split'){assert.equal(n,1,'no paid repeat for unavailable method discovery');assert.match(text,/процент/iu);assert.match(text,/вклад/iu);}
    const seen=calls;assert.deepEqual((await run(b,app)).json().answer,r.json().answer);assert.equal(seen,calls);
@@ -7273,6 +7293,11 @@ test('A10: read-only recovery proves old two-slot length incident without releas
   const cap03={...scope,campaignCapRub:'54.14'},cert03={...record10,predecessor:previous02.releaseSha,priorRun:previous02.runId,spentAtoms:'10452655539',capRub:'54.14'};
   const previous03={...previous,releaseSha:'d9cc3ffa957e1065ceaa86bcffd26d14e9591247',campaignCapRub:'54.14',campaignId:randomUUID(),runId:randomUUID()};
   const cap04={...scope,campaignCapRub:'44.86'},cert04={...record10,predecessor:previous03.releaseSha,priorRun:previous03.runId,spentAtoms:'9279564049',capRub:'44.86'};
+  const previous04={...previous,releaseSha:'bddb4bc192f4ebc962803fcb7aee5886d4478530',campaignCapRub:'44.86',campaignId:randomUUID(),runId:randomUUID()};
+  const cap05={...scope,campaignCapRub:'33.05'},cert05={...record10,predecessor:previous04.releaseSha,priorRun:previous04.runId,spentAtoms:'11803758176',capRub:'33.05'};
+  checkCompletedSuccessor(cert05,cap05,previous04,hash,prior);
+  assert.throws(()=>checkCompletedSuccessor({...cert05,capRub:'33.06'},{...cap05,campaignCapRub:'33.06'},previous04,hash,prior));
+  assert.throws(()=>checkCompletedSuccessor({...cert05,spentAtoms:'0'},cap05,previous04,hash,prior));
   checkCompletedSuccessor(cert04,cap04,previous03,hash,prior);
   assert.throws(()=>checkCompletedSuccessor({...cert04,capRub:'44.87'},{...cap04,campaignCapRub:'44.87'},previous03,hash,prior));
   assert.throws(()=>checkCompletedSuccessor({...cert04,spentAtoms:'10452655539'},cap04,previous03,hash,prior));
@@ -7555,4 +7580,44 @@ test('B4: admin drilldown binds receipt to published chat with fresh admin proof
   const red=await pg.owner.query('SELECT control.analyzer_review_projection($1)::text AS v',[JSON.stringify({kind:'finish',reasoning_content:'HIDDEN',prompt:'SECRET_PROMPT',toolConfig:{key:'SECRET_KEY'},parts:[{type:'answer',text:'мой ответ',reasoning:'PRIVATE'},{type:'reasoning',text:'HIDDEN_THOUGHT'},{role:'system',text:'SECRET_PROMPT'}]})]);assert.doesNotMatch(red.rows[0].v,/HIDDEN|SECRET|PRIVATE/);assert.match(red.rows[0].v,/мой ответ/);assert.match(red.rows[0].v,/_omittedFields/);
   assert.ok(Number((await pg.owner.query("SELECT count(*) FROM control.security_event WHERE action='analyzer_review_opened' AND user_id IN ('request-review-a','request-review-b')")).rows[0].count)>=2);
  }finally{await cc.close();await app.close();}
+});
+
+test('B5: completed public read is reused, length retains only verified evidence',async()=>{
+ const v=new Date(),date=v.toISOString().slice(0,10),period=date.slice(0,7),url='https://www.cbr.ru/statistics/bank_sector/int_rat/';
+ await pg.owner.query("INSERT INTO public_reference.refresh(id) VALUES('deposit') ON CONFLICT DO NOTHING");
+ await pg.owner.query("INSERT INTO public_reference.snapshot(source_id,observed_at,target_day,quality,facts) VALUES('deposit',$1,$2,'values',$3)",[v,date,JSON.stringify({default:[{id:'bench',title:'Тестовый рыночный ориентир',url,retrievedAt:v.toISOString(),publishedDate:date,facts:[{unit:'text',label:'Период наблюдения',value:period},{unit:'percent',label:'Средневзвешенная ставка: до 1 года',value:'7.25% годовых'}]}]})]);
+ const suites=(await import('node:fs')).readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8'),q=JSON.parse(suites).broad.empty_workspace.find((c:any)=>c.id==='current-reference').turns[0].text;
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
+ try{for(const mode of ['duplicate','length']){
+  behavior=mode==='length'?'flash-length-second':'normal';calls=0;outgoing=[];
+  const b={...await body(),text:q},args={kind:'market_reference',product:'deposit'};
+  agentResponder=()=>({kind:'tools',calls:[{tool:'sources.reference',args}]});
+  const resp=await run(b,app),y=resp.json();assert.equal(resp.statusCode,200,resp.body);assert.equal(calls,2);
+  assert.deepEqual(outgoing[1].evidenceState.privateReads,[]);assert.equal(outgoing[1].results[0].scope,'published_market_observation_not_individual_contract');assert.deepEqual(outgoing[1].results[0].args,args);assert.equal(outgoing[1].results[0].status,'ok');assert.ok(outgoing[1].results[0].facts.length);
+  assert.match(y.answer.text,/7[,.]25/);assert.match(y.answer.text,/Индивидуальные условия не подтверждены/);assert.match(y.answer.text,/пополнения/);assert.equal(y.answer.advice.status,'partial');
+  assert.ok(y.answer.advice.sources.some((s:any)=>s.url===url&&s.publishedDate===date));assert.doesNotMatch(y.answer.text,/RAW_TRUNCATED/);
+  const rec=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
+  assert.equal(rec.toolSteps.filter((s:any)=>s.state==='done').length,1);assert.equal(rec.result.timings.agent.answerOrigin,'server_partial');
+  assert.ok(rec.result.timings.agent.actionIssues.some((i:any)=>i.code===(mode==='length'?'AGENT_PAID_COMPLETION_LENGTH':'AGENT_REPEATED_TOOL')));
+  const again=await run(b,app);assert.deepEqual(again.json().answer,y.answer);assert.equal(calls,2);
+ }}finally{await app.close();await pg.owner.query("DELETE FROM public_reference.snapshot WHERE source_id='deposit' AND observed_at=$1",[v]);}
+});
+
+test('B5: monthly alternatives use a common scoped flow and are not adopted',async()=>{
+ const {seedAnalyzerGoalHistory}=await import('../src/analyzer-standard-ledger.ts');
+ await within(async db=>{await db.query('DELETE FROM finance.transaction WHERE user_id=$1',['first']);await seedAnalyzerGoalHistory(db,'first',new Date(),account);});
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
+ const suites=JSON.parse((await import('node:fs')).readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8')).broad;
+ const scenario=suites.goal_history.find((c:any)=>c.id==='deadline-gap');const chat=await body();
+ try{
+  agentResponder=()=>({kind:'finish',parts:[{type:'answer',text:'Для сравнения нужно установить исходные накопления.'}],ask:{field:'initial_savings',question:'Сколько у вас уже накоплено?'}});
+  const first=await run({...chat,id:randomUUID(),text:scenario.turns[0].text},app);assert.equal(first.statusCode,200,first.body);
+  const b={...chat,id:randomUUID(),text:scenario.turns[1].text};agentResponder=w=>{
+   if(!w.availableComparison)return {kind:'tools',calls:[{tool:'analytics.cashflow',args:{window:'three_closed_months'}}]};
+   return {kind:'finish',parts:[{type:'answer',text:'Сравним при неизменных доходах и остальных расходах. Это пример, а не новый бюджет.'},{type:'option',ref:w.availableComparison.alternative},{type:'recommendation',text:'Проверьте, посильно ли такое сокращение.'}]};};
+  const r=await run(b,app);assert.equal(r.statusCode,200,r.body);const a=r.json().answer;
+  for(const amount of ['174500','5000','179500','70500','250000'])assert.ok(a.text.replace(/\s/gu,'').includes(amount+',00'),a.text);
+  assert.match(a.text,/Еда вне дома/);assert.match(a.text,/наблюдаемого минимума/);assert.ok(!a.proposal);
+  const n=calls;assert.deepEqual((await run(b,app)).json().answer,a);assert.equal(calls,n);
+ }finally{await app.close();}
 });

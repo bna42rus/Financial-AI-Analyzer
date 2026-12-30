@@ -16,7 +16,7 @@ class Broad(unittest.TestCase):
   suites=json.loads((HERE/'suites.json').read_text());ds=gate['DS'];names,count,_=gate['spec']('advice-v1')
   self.assertEqual(count,28)
   expected=[[d,c['id'],i+1,gate['digest'](t['text'].encode())] for d in ds for c in suites['broad'][d] for i,t in enumerate(c['turns'])]
-  log='\n'.join(['TAP version 13',*['ok '+str(i+1)+' - '+k for i,k in enumerate(names)],*['# AGENT_TARGETED_ROW '+json.dumps(v) for v in expected],'1..19','# tests 19','# pass 19','# fail 0','# cancelled 0','# skipped 0','# todo 0'])
+  log='\n'.join(['TAP version 13',*['ok '+str(i+1)+' - '+k for i,k in enumerate(names)],*['# AGENT_TARGETED_ROW '+json.dumps(v) for v in expected],'1..21','# tests 21','# pass 21','# fail 0','# cancelled 0','# skipped 0','# todo 0'])
   fixture=json.loads((HERE.parents[1]/'apps/api/test/fixtures/agent/advice01-synthetic-actions.json').read_bytes())
   log+='\n'+'\n'.join('# ADVICE_ORIGINAL_REPLAY '+json.dumps([r['case'],r['turn'],len(r['actions']),0]) for r in fixture)
   latest=json.loads((HERE.parents[1]/'apps/api/test/fixtures/agent/advice02-synthetic-actions.json').read_bytes())
@@ -24,7 +24,7 @@ class Broad(unittest.TestCase):
   present=json.loads((HERE.parents[1]/'apps/api/test/fixtures/agent/advice03-synthetic-actions.json').read_bytes())
   log+='\n'+'\n'.join('# ADVICE_REVIEW_REPLAY '+json.dumps([r['case'],r['turn'],len(r['actions']),len(r['actions'])]) for r in present)
   self.assertEqual(gate['verify'](log.encode(),suites['broad'],'advice-v1'),expected)
-  for raw,selected in [(log.replace(expected[1][3],expected[0][3]),'broad'),(log,'datasets'),(log.replace('# pass 19','# pass 18'),'broad')]:
+  for raw,selected in [(log.replace(expected[1][3],expected[0][3]),'broad'),(log,'datasets'),(log.replace('# pass 21','# pass 18'),'broad')]:
    with self.assertRaises(ValueError):gate['verify'](raw.encode(),suites[selected],'advice-v1')
 
  def test_period_oracle_requires_the_actual_published_total_not_a_coincident_minimum(self):
@@ -49,3 +49,16 @@ class Broad(unittest.TestCase):
   t={'status':'FAIL','checks':{'recommendation':False,'conclusion':True},'observed':o}
   self.assertEqual(score['broad_grade']('deadline-gap',1,t,version=4),[])
   o['advice']['blocks']=[];self.assertIn('registered_predicates',score['broad_grade']('deadline-gap',1,t,version=4))
+
+ def test_neutral_lookup_and_explicit_balance_boundary_are_not_technical_failures(self):
+  o={'answer':'Кафе: 1 000,00 ₽.','state':'reconciled','advice':{'status':'partial','blocks':[{'kind':'conclusion','text':'Итог.'}]},'facts':[{'scopeLabel':'Рестораны и кафе','method':'sum','value':'100000','period':{'from':'2026-10-01','through':'2026-10-31'},'sourceKind':'ledger','displayed':True}]}
+  t={'observed':o,'status':'FAIL','checks':{'result':True,'recommendation':False}};g=lambda version:score['broad_grade']('typo-and-comparison',2,t,version=version)
+  self.assertEqual(g(5),[]);self.assertTrue(g(4));o['answer']='Кафе: 1 операция.';self.assertIn('scoped_amount_in_published_reply',g(5))
+  o['answer']='Переводы между своими счетами не являются зарплатой. Точный остаток на счетах сейчас неизвестен. Для подтверждения нужна выписка на дату.';t['checks']={'history_or_disclosed_gap':False}
+  go=lambda:score['broad_grade']('year-vs-quarter',2,t,version=5)
+  self.assertEqual(go(),[]);o['answer']='Переводы между своими счетами не являются зарплатой. Остаток на счетах точно 999 рублей.';self.assertTrue(go())
+ def test_compare_two_scenarios_needs_visible_values_with_conditional_provenance(self):
+  o={'answer':'Если сократить расход: 174 500,00 → 179 500,00; экономия 5 000,00; не хватает 70 500,00. Рассмотрите также доход и цель накопления.','facts':[],'state':'reconciled'};t={'observed':o,'status':'PASS'}
+  go=lambda:score['broad_grade']('deadline-gap',2,t,version=5)
+  self.assertTrue(go());o['facts']=[{'outputKey':k,'unit':'money','value':str(n*100),'displayed':True,'sourceKind':'ledger' if i==0 else 'calculation','coverage':'partial' if i==0 else 'conditional'} for i,(k,n) in enumerate([('monthly_net_flow',174500),('conditional_monthly_saving',5000),('conditional_adjusted_surplus',179500),('conditional_monthly_shortfall',70500)])]
+  self.assertEqual(go(),[]);o['facts'][-1]['coverage']='exact';self.assertIn('numerical_comparison_conditional_monthly_shortfall',go())

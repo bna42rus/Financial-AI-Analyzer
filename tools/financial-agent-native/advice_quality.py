@@ -30,7 +30,12 @@ def broad_grade(case,idx,t,*,version=2):
  def req(name,b):
   if not b:failed.append(name)
  def patterns(*pat):return all(re.search(x,text) for x in pat)
- def visible(n):return bool(re.search(r'(?<![\d.])'+str(n)+r'(?:\.00)?(?![\d.])',compact))
+ def visible(n):
+  if version>=5:
+   # A sentence-ending period is not a decimal digit. Never match a prefix,
+   # a fraction of another amount or the positive magnitude of a loss.
+   return bool(re.search(r'(?<![\d.,−-])'+re.escape(str(n))+r'(?:\.00)?(?!\d|[.,]\d)',compact))
+  return bool(re.search(r'(?<![\d.])'+str(n)+r'(?:\.00)?(?![\d.])',compact))
  def number(n,unit,match):
   target=str(n*100 if unit=='money' else n)
   fc=any(f.get('unit')==unit and str(f.get('value'))==target and f.get('sourceKind')=='calculation' and re.search(match,f.get('label','').lower()+' '+f.get('outputKey','').lower()) for f in facts)
@@ -47,6 +52,18 @@ def broad_grade(case,idx,t,*,version=2):
   # No semantic assertion is inferred from a JSON block label. The published
   # answer must stand independently; each registered objective is checked below.
   alt=bool(a.get('status') in ('partial','clarify','complete') and any(b.get('kind')=='conclusion' and b.get('text','').strip() and not b['text'].strip().endswith('?') for b in a.get('blocks',[])) and (any(str(v).strip() in o.get('answer','') and len(str(v).split())>=3 and (not str(v).strip().endswith('?') or bool(o.get('pendingField'))) for v in a.get('nextSteps',[])) or action_signal(t)=='action_in_body_review_relevance'))
+ if version>=5 and a.get('status') in ('complete','partial') and any(b.get('kind')=='conclusion' and b.get('text','').strip() for b in a.get('blocks',[])):
+  missing={k for k,v in old.items() if not v}
+  # A scoped lookup is complete without unsolicited advice. Its independent
+  # exact category, month, published amount and evidence checks still follow.
+  if check=='cafe_scope' and missing=={'recommendation'}:alt=True
+  # Conceptual flow/stock boundary: a certified boundary plus an explicit
+  # unknown position and transfer distinction, not another database read.
+  if check=='flow_stock' and missing and missing<={'history_or_disclosed_gap','recommendation'}:
+   unknown=patterns(r'(?:остаток|баланс)[^.!?]{0,60}(?:неизвест|не (?:извест|подтверж|определ))|(?:неизвест|нельзя определить|не подтвержд[её]н)[^.!?]{0,45}(?:остаток|баланс)')
+   transfer=patterns(r'перевод[^.!?]{0,90}не (?:будут считаться|являются|считаются|является|считается|зарплата|доход)')
+   boundary=patterns(r'(?:остат[а-я]*|баланс|выписк)[^.!?]{0,80}(?:на дату|на счет|свер|подтверж)|(?:свер|подтвержд|нет данных)[^.!?]{0,60}(?:остат|баланс)')
+   alt=unknown and transfer and boundary
  req('registered_predicates',legacy or alt);req('reconciled_no_proposal',o.get('state')=='reconciled' and not o.get('hasProposal'))
  if check=='95_months':req('derived_term_95_months',number(95,'months','срок|месяц|term|duration'))
  elif check=='principal_6500000':req('derived_principal_6500000',number(6500000,'money','кредит|ипотек|principal'))
@@ -90,6 +107,11 @@ def broad_grade(case,idx,t,*,version=2):
  else:
   terms={'risk_and_horizon':('риск|потер|убыт|колебан','срок|горизонт|месяц|год|ликвид|доступ'),'capitalization':('капитализац|процент','пополн|взнос'),'two_options':('доход|поступлен','расход|эконом|сокра'),'income_or_expense':('доход|заработ','траты|расход|эконом'),'income_hypothesis':('заказ|работ|клиент|услуг|портфолио','сравн|провер|доход|час'),'interest_saving':('процент|переплат','досрочн|погаш')}
   req(check,patterns(*terms[check]))
+ if version>=5 and check=='source_or_constraint' and case=='current-reference':
+  req('terms_checklist',patterns('пополн','срок|сняти','капитализац|начислен|досрочн'))
+ if version>=5 and check=='two_options':
+  for key,n in [('monthly_net_flow',174500),('conditional_monthly_saving',5000),('conditional_adjusted_surplus',179500),('conditional_monthly_shortfall',70500)]:
+   req('numerical_comparison_'+key,visible(n) and any(f.get('displayed') and f.get('unit')=='money' and f.get('value')==str(100*n) and f.get('outputKey')==key and (f.get('sourceKind')=='ledger' if key=='monthly_net_flow' else f.get('sourceKind')=='calculation' and f.get('coverage')=='conditional') for f in facts))
  if version==1:return failed
  if case=='ambiguous-amount':
   req('pending_or_two_interpretable_branches',patterns('уже|накоплен','еще|предстоит|только план|нужно накопить') and (patterns('уточн|[?]') or patterns('если','если')) and not patterns('уже есть 600|накоплено 600'))
