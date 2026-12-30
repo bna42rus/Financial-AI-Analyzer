@@ -151,7 +151,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
     // Per-route limits and authentication budgets stay unchanged and durable; server authority still gates all data.
     const financial=config.profile==='finance'&&(financeReads.has(route)||financeWrites.has(route)),scope=financial?'finance:':'';
     const ipScope=financial?(financeReads.has(route)?'finance:read:':'finance:write:'):'';
-    const adminRead=config.profile==='control'&&route==='/control/history';
+    const adminRead=config.profile==='control'&&['/control/history','/control/analyzer-review-page','/control/analyzer-review-detail'].includes(route);
     const budgets: [string, number, number][] = [[ipScope+'ip:' + request.ip, financial?(financeReads.has(route)?240:120):adminRead?90:30, 60]];
     const invitationSecret = (request.body as Record<string, unknown> | undefined)?.invitationToken;
     if(typeof invitationSecret==='string') budgets.push(['invitation:'+route+':'+invitationSecret,5,300]);
@@ -549,6 +549,20 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
         const id=fields(request,['id']).id;
         if(!await (await import('./reference-directory.ts')).requestReferenceRefresh(db,id))throw new HttpError(429,'REFERENCE_RECHECK_UNAVAILABLE');
         status=202;result={queued:true};
+      } else if(config.profile==='control'&&['/control/analyzer-review-page','/control/analyzer-review-detail'].includes(path)&&request.method==='POST'){
+        const s=await requireAdmin(auth,db,request);
+        const b=request.body as Record<string,unknown>,uuid=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(v),owner=(v:unknown)=>typeof v==='string'&&v.length>0&&v.length<=256&&!/[\u0000-\u001f]/u.test(v);
+        if(!b||typeof b!=='object'||Array.isArray(b))throw new HttpError(400,'ANALYZER_REVIEW_FILTER_INVALID');
+        if(path.endsWith('-page')){
+          const cur=b.cursor as Record<string,unknown>|null;
+          if(Object.keys(b).some(k=>!['days','cursor'].includes(k))||![1,7,30].includes(Number(b.days))||typeof b.days!=='number'||cur!==null&&cur!==undefined&&(!cur||typeof cur!=='object'||Object.keys(cur).sort().join(',')!=='at,owner,request'||typeof cur.at!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/u.test(cur.at)||!Number.isFinite(Date.parse(cur.at))||!uuid(cur.request)||!owner(cur.owner)))throw new HttpError(400,'ANALYZER_REVIEW_FILTER_INVALID');
+          result=(await db.query('SELECT control.analyzer_review_page($1,$2,$3,$4,$5,$6) AS v',[s.user.id,s.session.id,b.days,cur?.at??null,cur?.request??null,cur?.owner??null])).rows[0].v;
+        }else{
+          if(Object.keys(b).sort().join(',')!=='owner,request'||!uuid(b.request)||!owner(b.owner))throw new HttpError(400,'ANALYZER_REVIEW_FILTER_INVALID');
+          result=(await db.query('SELECT control.analyzer_review_detail($1,$2,$3,$4) AS v',[s.user.id,s.session.id,b.owner,b.request])).rows[0].v;
+          if(!result)throw new HttpError(404,'ANALYZER_REVIEW_NOT_FOUND');
+          await event(db,'control',s.user.id,'analyzer_review_opened');
+        }
       } else if(config.profile==='control'&&path==='/control/analyzer-diagnostics'&&request.method==='GET'){
         await requireAdmin(auth,db,request);
         const params=new URL(request.url,config.baseURL).searchParams;

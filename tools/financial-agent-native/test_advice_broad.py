@@ -16,13 +16,15 @@ class Broad(unittest.TestCase):
   suites=json.loads((HERE/'suites.json').read_text());ds=gate['DS'];names,count,_=gate['spec']('advice-v1')
   self.assertEqual(count,28)
   expected=[[d,c['id'],i+1,gate['digest'](t['text'].encode())] for d in ds for c in suites['broad'][d] for i,t in enumerate(c['turns'])]
-  log='\n'.join(['TAP version 13',*['ok '+str(i+1)+' - '+k for i,k in enumerate(names)],*['# AGENT_TARGETED_ROW '+json.dumps(v) for v in expected],'1..14','# tests 14','# pass 14','# fail 0','# cancelled 0','# skipped 0','# todo 0'])
+  log='\n'.join(['TAP version 13',*['ok '+str(i+1)+' - '+k for i,k in enumerate(names)],*['# AGENT_TARGETED_ROW '+json.dumps(v) for v in expected],'1..19','# tests 19','# pass 19','# fail 0','# cancelled 0','# skipped 0','# todo 0'])
   fixture=json.loads((HERE.parents[1]/'apps/api/test/fixtures/agent/advice01-synthetic-actions.json').read_bytes())
   log+='\n'+'\n'.join('# ADVICE_ORIGINAL_REPLAY '+json.dumps([r['case'],r['turn'],len(r['actions']),0]) for r in fixture)
   latest=json.loads((HERE.parents[1]/'apps/api/test/fixtures/agent/advice02-synthetic-actions.json').read_bytes())
   log+='\n'+'\n'.join('# ADVICE_CONTRACT_REPLAY '+json.dumps([r['case'],r['turn'],len(r['actions']),len(r['actions'])]) for r in latest)
+  present=json.loads((HERE.parents[1]/'apps/api/test/fixtures/agent/advice03-synthetic-actions.json').read_bytes())
+  log+='\n'+'\n'.join('# ADVICE_REVIEW_REPLAY '+json.dumps([r['case'],r['turn'],len(r['actions']),len(r['actions'])]) for r in present)
   self.assertEqual(gate['verify'](log.encode(),suites['broad'],'advice-v1'),expected)
-  for raw,selected in [(log.replace(expected[1][3],expected[0][3]),'broad'),(log,'datasets'),(log.replace('# pass 14','# pass 13'),'broad')]:
+  for raw,selected in [(log.replace(expected[1][3],expected[0][3]),'broad'),(log,'datasets'),(log.replace('# pass 19','# pass 18'),'broad')]:
    with self.assertRaises(ValueError):gate['verify'](raw.encode(),suites[selected],'advice-v1')
 
  def test_period_oracle_requires_the_actual_published_total_not_a_coincident_minimum(self):
@@ -37,3 +39,13 @@ class Broad(unittest.TestCase):
   self.assertEqual(score['broad_grade']('year-vs-quarter',2,t,version=3),[])
   self.assertIn('registered_predicates',score['broad_grade']('year-vs-quarter',2,t,version=2))
   t['checks']['history_or_disclosed_gap']=False;self.assertIn('registered_predicates',score['broad_grade']('year-vs-quarter',2,t,version=3))
+
+ def test_current_proof_requires_monetary_result_not_count_for_followup(self):
+  o={'answer':'Октябрь: кафе, 1 операция.','state':'reconciled','advice':{'status':'complete'},'facts':[{'scopeLabel':'Рестораны и кафе','method':'sum','value':'100000','period':{'from':'2026-10-01','through':'2026-10-31'},'sourceKind':'ledger','displayed':False}]}
+  t={'observed':o,'status':'PASS'};g=lambda:score['broad_grade']('typo-and-comparison',2,t,version=4)
+  self.assertIn('scoped_amount_in_published_reply',g());o['facts'][0]['displayed']=True;o['answer']+=' Сумма 1 000,00 ₽.';self.assertEqual(g(),[])
+ def test_missing_operand_is_a_valid_next_step_but_cannot_mask_a_wrong_sum_or_missing_answer(self):
+  question='Сколько уже накоплено?';o={'pendingField':'initial_savings','state':'reconciled','answer':'Цель и срок заданы. '+question,'advice':{'status':'partial','blocks':[{'kind':'conclusion','text':'Цель и срок заданы.'}],'nextSteps':[question]}}
+  t={'status':'FAIL','checks':{'recommendation':False,'conclusion':True},'observed':o}
+  self.assertEqual(score['broad_grade']('deadline-gap',1,t,version=4),[])
+  o['advice']['blocks']=[];self.assertIn('registered_predicates',score['broad_grade']('deadline-gap',1,t,version=4))

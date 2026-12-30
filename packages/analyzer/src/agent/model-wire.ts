@@ -16,7 +16,7 @@ const fieldFrom=(names:readonly string[])=>({type:'string',enum:[...names]});
 // request context is taken from the registry, not a second hand-written API.
 type Entry={tool:string;schema:unknown;kind?:string;lockedSlots?:Record<string,string>};
 export function actionSchema(entries:readonly Entry[],missing:readonly string[],consultation:boolean,canRead:boolean,maxCalls:number,visibleRefs:readonly string[]=[],preparedRefs:readonly string[]=[],claimProtocol=false,frames?:ReadonlyMap<string,readonly string[]>,slotChoices?:ReadonlyMap<string,ReadonlyMap<string,readonly string[]>>,relations:readonly ClaimRelation[]=[],limits:readonly Boundary[]=[],scenarioOptions:readonly string[]=[],subjectRefs:readonly string[]=[],citableUserRefs:readonly string[]=[]){
- const fields=consultation?['kind','answer','advice']:['kind','answer'];
+ const fields=['kind','answer'];
  const {show,...requiredProperties}=finishSchema.properties;
  const selection={...show,items:fieldFrom(visibleRefs)};
  const allowPrepared=preparedRefs.length>0&&preparedRefs.every(r=>visibleRefs.includes(r));
@@ -54,7 +54,6 @@ function finishWithQuestion(raw:Obj,scope:AgentActionScope){
   if(!obj(ask)||!keys(ask,['field','question'])||typeof ask.field!=='string'||!scope.missingField(ask.field)||typeof ask.question!=='string'||!ask.question.trim()||ask.question.length>200||Object.hasOwn(raw,'next'))throw new WireIssue({code:'AGENT_INVALID_PENDING',path:'ask'});
   pending={field:ask.field,question:ask.question.trim()};rest.next=pending.question;
  }
- if(typeof rest.answer==='string'&&rest.answer.trim().endsWith('?')&&!/[.!](?:\s|$)/u.test(rest.answer))throw new WireIssue({code:'AGENT_ANSWER_BEFORE_QUESTION',path:'answer'});
  return {action:proseFinish(rest,scope),pending};
 }
 function proseFinish(v:Obj,scope:AgentActionScope){
@@ -67,7 +66,7 @@ function proseFinish(v:Obj,scope:AgentActionScope){
   const t=v[key];if(typeof t!=='string'||!t.trim()||t.length>properties[key].maxLength)throw new WireIssue({code:'AGENT_FINISH_TEXT',path:key});
   // Normalize layout only. No raw number, URL or unissued handle is
   // upgraded to a fact; every segment still goes through canonical validation.
-  const normalized=(scope.prepareText?.(t,key)??t).trim().replace(/[\t\r\n]+/gu,' '),parts=normalized.split(/(\{f[1-9]\d{0,3}\})/u).filter(Boolean).flatMap(x=>{
+  const normalized=t.trim().replace(/[\t\r\n]+/gu,' '),parts=normalized.split(/(\{f[1-9]\d{0,3}\})/u).filter(Boolean).flatMap(x=>{
    if(x.length<=420)return [x];const chunks:string[]=[];let rest=x;
    while(rest.length>420){let at=rest.lastIndexOf(' ',420);if(at<=0)at=420;chunks.push(rest.slice(0,at));rest=rest.slice(at);}if(rest)chunks.push(rest);return chunks;
   });
@@ -79,7 +78,6 @@ function proseFinish(v:Obj,scope:AgentActionScope){
   if(!Array.isArray(v.show)||v.show.length>12||new Set(v.show).size!==v.show.length)issue('AGENT_FINISH_FIELDS','show');
   for(const id of v.show as unknown[]){if(typeof id!=='string'||!/^f[1-9]\d{0,3}$/u.test(id))throw new WireIssue({code:'AGENT_FACT_REF_UNKNOWN',path:'show'});scope.fact(id);if(!blocks.some(b=>b.segments.some(s=>'factRef'in s&&s.factRef===id)))blocks.push({kind:'explanation',segments:[{factRef:id}]});}
  }
- if(typeof v.next==='string')v={...v,next:scope.prepareText?.(v.next,'next')??v.next};
  if(Object.hasOwn(v,'next')&&(typeof v.next!=='string'||!v.next.trim()||v.next.length>properties.next.maxLength))issue('AGENT_FINISH_TEXT','next');
  if(Object.hasOwn(v,'sourceRefs'))try{if(!Array.isArray(v.sourceRefs))throw Error();for(const r of v.sourceRefs){if(typeof r!=='string')throw Error();scope.source(r);}}catch{issue('AGENT_SOURCE_UNKNOWN','sourceRefs');}
  try{return parseAgentAction({version:agentVersion,kind:'finish',blocks,sourceRefs:v.sourceRefs??[],unresolved:[],nextSteps:v.next===undefined?[]:[v.next]},scope);}

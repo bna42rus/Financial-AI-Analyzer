@@ -2,6 +2,7 @@ import {useState} from 'react';
 import {SelectField} from '../../web/src/SelectField';
 import {useAdminData,useAdminTime} from './admin-view';
 import {parseAnalyzerDiagnostics,diagnosticStatuses,diagnosticRoutes,diagnosticCauses} from './analyzer-diagnostics';
+import {AnalyzerRequestReview} from './AnalyzerRequestReview';
 import {ReferenceStatus} from './ReferenceStatus';
 import layout from './SourceDiagnostics.module.css';
 import shell from './ServerAdmin.module.css';
@@ -22,6 +23,7 @@ export function ServerAnalyzerDiagnostics({refresh}:{refresh:number}){
    <label className={layout.check}><input type="checkbox" checked={errors} onChange={event=>setErrors(event.target.checked)}/> Только ошибки и ограничения</label>
   </div>
   <ReferenceStatus refresh={refresh}/>
+  <AnalyzerRequestReview key={days+':'+refresh} days={Number(days)} refresh={refresh}/>
   <DiagnosticsJournal key={days+':'+errors+':'+refresh} days={days} errors={errors} refresh={refresh}/>
  </section>;
 }

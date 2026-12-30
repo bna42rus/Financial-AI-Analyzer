@@ -6,7 +6,7 @@ class Cycle(unittest.TestCase):
   for broad in (False,True):self._exercise_owner_command(broad)
  def _exercise_owner_command(self,broad):
   repo=Path(__file__).resolve().parents[2];script=repo/'tools/financial-agent-native'/('independent-advice-cycle.sh' if broad else 'advice-cycle.sh')
-  limit='54.14' if broad else '79.33';confirm='retain-unknown-and-targeted-advice-v1' if broad else 'retain-unknown-and-targeted-smoke-v1'
+  limit='44.86' if broad else '79.33';confirm='retain-unknown-and-targeted-advice-v1' if broad else 'retain-unknown-and-targeted-smoke-v1'
   sha,tree=subprocess.check_output(['git','rev-parse','HEAD','HEAD:'],cwd=repo,text=True).split()
   with tempfile.TemporaryDirectory() as td:
    tmp=Path(td);log=tmp/'log';(tmp/'systemctl').write_text('#!/bin/sh\necho /srv/cashneuro/staging/backend-releases/$S/apps/api\n');(tmp/'sudo').write_text('''#!/bin/sh
@@ -31,7 +31,7 @@ esac
    self.assertEqual(call(lockrow='{"dataset":"credit_ledger","renewal":"blocked","code":"CHANGED"}'),(2,['prepare']))
    self.assertEqual(call(exists='1'),(0,['report','quality']))
    self.assertNotEqual(call(ready='{}')[0],0);self.assertEqual(call(pr=2),(2,['prepare']))
-   self.assertNotEqual(call(cap='54.15' if broad else '79.34')[0],0);self.assertNotIn('submit',call(ready='{}')[1])
+   self.assertNotEqual(call(cap='44.87' if broad else '79.34')[0],0);self.assertNotIn('submit',call(ready='{}')[1])
  def test_rubric_requires_grounded_figures_and_does_not_confuse_credit_with_liquidity(self):
   import runpy
   judge=runpy.run_path(str(Path(__file__).parent/'quality-report.py'))['assess3']

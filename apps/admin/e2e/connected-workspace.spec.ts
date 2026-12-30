@@ -150,3 +150,25 @@ test('cached tab appears before background response; refresh replaces it and aut
  session=false;await page.getByRole('button',{name:'Обновить данные'}).click();
  await expect(nav).toHaveCount(0);await expect(page.getByText('fresh@example.test',{exact:true})).toHaveCount(0);
 });
+
+test('administrator opens one private analyzer thread and clears it on page changes',async({page})=>{
+ const q='<script>neverRun()</script> Мой вопрос',id='00000000-0000-4000-8000-000000000022',next='00000000-0000-4000-8000-000000000023',at='2026-12-30T06:00:00.000000Z';let reads=0;
+ await page.route(api+'/**',async route=>{
+  const req=route.request(),path=new URL(req.url()).pathname,headers={'Access-Control-Allow-Origin':new URL(base).origin,'Access-Control-Allow-Credentials':'true','Access-Control-Allow-Headers':'content-type','Access-Control-Allow-Methods':'GET,POST,OPTIONS'};
+  if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+  let json:any={};
+  if(path==='/control/accesses')json={users:[],tariffs:[],hasMore:false};
+  if(path==='/session')json={scope:'admin',name:'Тест'};
+  if(path==='/control/admin-preferences')json={timezone:'device'};
+  if(path==='/control/analyzer-review-page'){const older=!!req.postDataJSON()?.cursor;json={hasMore:!older,nextCursor:older?null:{at,owner:'synthetic',request:id},rows:[{at,owner:'synthetic',request:older?next:id,state:'completed',notes:1,issues:0}]};}
+  if(path==='/control/analyzer-review-detail'){reads++;json={at,request:id,state:'completed',published:true,receipt:true,question:q,answer:'Сохранённый итог',calls:[{step:0,state:'received',phase:'agent_action',value:{kind:'finish',parts:[{type:'answer',text:'Исходный ответ'}]}}],notes:[{code:'REVIEW_AUTHORED_NUMBER',path:'parts[0].text',step:0}],errors:[]};}
+  await route.fulfill({headers,json});
+ });
+ await page.goto(base+'#users');await page.getByRole('link',{name:'Анализатор',exact:true}).click();
+ await expect(page.getByRole('button',{name:'Открыть запросы пользователей'})).toBeVisible();expect(reads).toBe(0);
+ await page.getByRole('button',{name:'Открыть запросы пользователей'}).click();await expect(page.getByRole('button',{name:new RegExp(id)})).toBeVisible();expect(reads).toBe(0);
+ await page.getByRole('button',{name:new RegExp(id)}).click();const card=page.getByRole('article',{name:'Карточка запроса'});
+ await expect(card).toContainText(q);await expect(card).toContainText('Исходный ответ');await expect(card).toContainText('Сохранённый итог');await expect(card).toContainText('REVIEW_AUTHORED_NUMBER');
+ await expect(card.locator('script')).toHaveCount(0);await page.getByRole('button',{name:'Дальше по журналу'}).click();await expect(card).toHaveCount(0);await expect(page.getByRole('button',{name:new RegExp(next)})).toBeVisible();await page.getByRole('button',{name:'К началу'}).click();await expect(page.getByRole('button',{name:new RegExp(id)})).toBeVisible();
+ await page.getByRole('button',{name:'Скрыть запросы'}).click();await expect(page.getByText(q,{exact:true})).toHaveCount(0);
+});

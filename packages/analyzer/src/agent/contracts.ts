@@ -22,7 +22,7 @@ const err=(code:string):never=>{throw new TypeError(code);};
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&(Object.getPrototypeOf(v)===Object.prototype||Object.getPrototypeOf(v)===null);
 export type AgentActionScope={
  preparedRefs?:readonly string[]; roleQuestion?:(field:string,question:string,ref?:string)=>string|undefined;
- prepareText?:(s:string,field:string)=>string; maskDates?:(s:string)=>string; maxCalls:number;admitted:(tool:string,version:string)=>boolean;
+ maxCalls:number;admitted:(tool:string,version:string)=>boolean;
  /** Schema and parameter/handle checks for the exact advertised tool. Do not execute here. */
  checkArgs:(call:ToolCall)=>void;checkDeferred?:(call:ToolCall)=>void; fact:(ref:string)=>void; source:(ref:string)=>void; missingField:(field:string)=>boolean;
 };
@@ -42,8 +42,7 @@ export function parseAgentAction(raw:unknown,scope:AgentActionScope):AgentAction
  }
  if(raw.kind==='finish'){
   assertClosedSchema(raw,finish);const a=raw as Extract<AgentAction,{kind:'finish'}>;
-  // Display quantities and URLs only from the server registry. Semantic
-  // grounding of advice is a separate publication check, not inferred here.
+  // Typed references are certified here; ordinary strings are never certified.
   const textBlocks=a.blocks.flatMap(b=>b.segments.flatMap(s=>'text' in s?[s.text]:[]));
   validateAgentNarrative([...textBlocks,...a.unresolved,...a.nextSteps],scope);
   for(const s of a.sourceRefs)scope.source(s);
@@ -65,10 +64,8 @@ export function parseAgentAction(raw:unknown,scope:AgentActionScope):AgentAction
  return {version:agentVersion,kind:'tools',calls:structuredClone(calls)};
 }
 
-export function validateAgentNarrative(items:readonly string[],scope:Pick<AgentActionScope,'maskDates'>){
-  for(const v of items)if(/[\p{N}<>{}\u0000-\u001f]|https?:|www\./iu.test(scope.maskDates?.(v)??v))err('AGENT_UNVERIFIED_NARRATIVE');
-  // Spelled-out money/rates or an affirmative guarantee are still financial
-  // claims. A conditional commercial offer is not an authoritative quote.
-  const asserted=/(?:^|[^\p{L}])(?:нол[ьяь]|од(?:ин|на|но)|дв[ае]|тр[иие]х?|четыре|пять|шесть|семь|восемь|девять|десять|\p{L}*(?:надцать|дцать|десят|сот)|сто|тысяч\p{L}*|миллион\p{L}*|миллиард\p{L}*)\s+(?:(?:тысяч|миллион|миллиард)\p{L}*\s+)?(?:рубл|копей|процент|доллар|евро|годовых)|(?:гарантированно|гарантируем|без риска)\s+(?:получите|вырастет|принес[её]т|удвоит)|(?:инвестици\p{L}*|акци\p{L}*)\s+гарантиру(?:ют|ет)\s+доход/iu;
-  for(const v of items)if(asserted.test(v))err('AGENT_UNVERIFIED_NARRATIVE');
+export function validateAgentNarrative(items:readonly string[],_scope:AgentActionScope){
+ // Text is inert display data, never a proof, permission, calculation or tool call.
+ // JSON schema enforces length/count. Disallow only non-display control bytes.
+ for(const v of items)if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(v))err('AGENT_TEXT_CONTROL_BYTE');
 }

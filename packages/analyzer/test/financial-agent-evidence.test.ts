@@ -52,3 +52,13 @@ test('personal evidence on demand; general guidance and forbidden history use do
  assert.ok(evidencePlan('Без моих операций объясни принцип.').unavailable);
  assert.ok(!evidencePlan('Что такое расходы домохозяйства?').personal);
 });
+
+test('user scenario rate and horizon are typed; a quote search and negation are not operands',async()=>{
+ const {inputEvidence}=await import('../src/agent/input-evidence.ts');
+ for(const q of ['Ставку 8% считаем только условным примером, не предложением банка.','Допустим 7,5% годовых для расчёта.']){
+  const r=inputEvidence(q).known.filter(v=>v.field==='annualRatePercent');assert.equal(r.length,1);assert.equal(r[0]?.conditional,true);
+ }
+ for(const q of ['Я не говорил, что ставка 8%.','Какие банки сейчас дают под 8%?','Сравни ставку 8% или 12%.','Не используйте ставку 8%.','Сократим расходы, допустим 8% для примера.','Ставку 3% в месяц считаем условным примером.'])assert.ok(!inputEvidence(q).known.some(v=>v.field==='annualRatePercent'),q);
+ assert.equal(inputEvidence('Цель на десять лет.').known.find(v=>v.field==='months')?.value,'120');
+ assert.deepEqual(inputEvidence('Выписка за 10 лет, а цель на два года.').known.filter(v=>v.field==='months').map(v=>v.value),['24']);
+});

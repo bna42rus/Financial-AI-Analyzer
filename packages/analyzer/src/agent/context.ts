@@ -45,7 +45,7 @@ export function prepareAgentContext(env:Environment,memo?:AgentMemo,lockedQuery?
  const fresh=!!memo&&memo.dataRevision===env.dataRevision;
  // Only literal user conditions are independent of ledger revisions. Never
  // replay an old observation, total or an old rendered financial answer.
- const known=new Map<string,Known>();if(continuation){for(const k of memo.known)if(!k.conditional&&k.field!=='unassignedMoney')known.set(k.field,k);if(operand)known.set(operand.field,operand);}
+ const known=new Map<string,Known>();if(continuation){for(const k of memo.known)if((!k.conditional||k.field==='annualRatePercent'&&k.unit==='percent'&&!/(?:без процент|без ставк|не (?:используй|бери)|забудь|другой (?:продукт|расчет)|новая цель)/iu.test(q))&&k.field!=='unassignedMoney')known.set(k.field,k);if(operand)known.set(operand.field,operand);}
  if(continuation&&amountRoleReply&&memo){const amount=memo.known.find(v=>v.field==='unassignedMoney')!;const f=/уже/iu.test(q)?'initialRubles':'targetRubles';if(!known.has(f))known.set(f,{...amount,field:f,quote:amount.quote+'; '+q});}
  const byRole=new Map<string,Known[]>();for(const k of parsed.known)if(Object.hasOwn(labels,k.field))byRole.set(k.field,[...(byRole.get(k.field)??[]),k]);
  if(continuation&&known.has('targetRubles')&&!byRole.has('initialRubles')&&/(?:начальн[а-я]* (?:взнос[а-я]*|капитал[а-я]*)|накоплен[а-я]*|сбережени[а-я]*|отложенн[а-я]* денег)(?: у (?:меня|нас))? (?:пока |еще )?нет(?:[.!?,]|$)/iu.test(q))

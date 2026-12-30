@@ -730,6 +730,8 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
             os.chmod(path, stat.S_IMODE(path.stat().st_mode) & ~0o022 | (0o555 if path.is_dir() else 0o444))
     if sql("SELECT position('deepseek-ai/DeepSeek-V4.1-Flash-1214' IN pg_get_functiondef('control.analyzer_diagnostics(integer,boolean)'::regprocedure))>0")!='t':
         sql('BEGIN;\n'+(source/'packages/database/migrations/0086_analyzer_flash_diagnostic_label.sql').read_text()+'\nCOMMIT;')
+    if sql("SELECT to_regprocedure('control.analyzer_review_detail(text,text,text,uuid)') IS NOT NULL")!='t':
+        sql('BEGIN;\n'+(source/'packages/database/migrations/0087_analyzer_admin_review.sql').read_text()+'\nCOMMIT;')
     verify_release_loader(release, identity['sourceSha256'])
     print('Проверен запуск TypeScript в новом релизе.', flush=True)
     new_root = release / 'apps/web/dist'

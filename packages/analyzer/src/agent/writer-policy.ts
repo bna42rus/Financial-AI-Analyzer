@@ -3,59 +3,7 @@
 import {parseMoneyLiteral} from '../money-literals.ts';
 import {meaning,type AgentFact} from './facts.ts';
 const fold=(s:string)=>s.toLocaleLowerCase('ru').replace(/ё/gu,'е').replace(/[\s\u2007\u202f]+/gu,' ').trim();
-const escape=(s:string)=>s.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&');
 export function writerPolicy(facts:readonly AgentFact[]){
- const days=new Set(facts.flatMap(f=>[...(f.period?[f.period.from,f.period.through]:[]),...(f.unit==='date'?[f.display]:[])]));
- const periods=new Set(facts.filter(f=>f.period&&f.period.from.slice(0,7)===f.period.through.slice(0,7)).map(f=>f.period!.from.slice(0,7)));
- const months=['январ','феврал','март','апрел','ма','июн','июл','август','сентябр','октябр','ноябр','декабр'];
- // The text is retained verbatim; this is only a validation projection. The
- // action/quantity pair denotes a proposed observation procedure, not money,
- // an investment horizon, asserted performance or existing account history.
- const maskActions=(s:string)=>s
-  .replace(/((?:выберите|отберите|соберите|изучите|сопоставьте|сравните|проверьте|попробуйте|протестируйте)\s+)([1-9]\d?)(?:\s*[-–—]\s*([1-9]\d?))?(\s+(?:(?:[а-яё]+(?:ых|их)|для\s+[а-яё]+)\s+){0,4}(?:формат(?:а|ов)?|объявлени[яй]|вариант(?:а|ов)?|предложени[яй]|заказ(?:а|ов)?|пример(?:а|ов)?|канал(?:а|ов)?|способ(?:а|ов)?|источник(?:а|ов)?|сценари[яй]|гипотез(?:ы)?))(?!\p{L})/giu,(all,p:string,a:string,b:string|undefined,n:string)=>!b||Number(b)>=Number(a)?p+'несколько'+n:all)
-  .replace(/((?:зафиксируйте|фиксируйте|записывайте|соберите|проверьте|изучите|сравните|отслеживайте)\s+(?:(?:доходы|операции|расходы|расходов|данные|учёт|учет|записи|выписки|историю|истории|обязательные|свои|ваши|регулярные|и|о|по)\s+){1,9}(?:за|в течение)\s+)([1-9]\d?)(?:\s*[-–—]\s*([1-9]\d?))?(\s+(?:месяц(?:а|ев)?|недел(?:ь|и)|дн(?:я|ей)))(?!\p{L})/giu,(all,p:string,a:string,b:string|undefined,n:string)=>!b||Number(b)>=Number(a)?p+'несколько'+n:all);
- const maskRoleAmounts=(s:string)=>s.replace(/((?:цель|цели|целью|первоначальный взнос|стоимость квартиры)(?:\s+(?:в|на))?\s+)(\d+(?:[,.]\d{1,2})?\s*(?:млн\.?|миллион[а-я]*|тыс\.?|тысяч[а-я]*|рублей|₽))(?![\p{L}\p{N}]|\s*[%₽])/giu,(all,role:string,literal:string)=>{
-  const field=/стоимость/iu.test(role)?'priceRubles':'targetRubles';try{return facts.some(f=>f.sourceKind==='user'&&f.bindFields?.includes(field)&&f.value===parseMoneyLiteral(literal))?role+'указанная сумма':all;}catch{return all;}
- });
- const maskDates=(s:string)=>maskRoleAmounts(maskActions(s)).replace(/(?<![\p{L}\d.-])\d{4}-\d\d-\d\d(?![\d.%-])/gu,d=>days.has(d)?'дата':d)
- .replace(/(?<![\p{L}\d])((?:январ|феврал|март|апрел|ма[йея]|июн|июл|август|сентябр|октябр|ноябр|декабр)[а-яё]*)\s+(20\d\d|19\d\d)(?![.,]\d|[\p{L}\d]|\s*(?:[%₽$€]|рубл|копей|процент|миллион|тысяч))/giu,(all,m:string,y:string)=>{
-  const month=months.findIndex(n=>fold(m).startsWith(n));
-  return periods.has(y+'-'+String(month+1).padStart(2,'0'))?'месяц отчётного периода':all;
- });
- const prepareText=(str:string,field:string)=>{
-  // Recognise actual list item delimiters, not numbers with financial units.
-  let index=1;
-  let s=str.replace(/(^|[\s:;])([1-9]\d?)([.)])\s+(?=[*\p{L}])/gu,(all,prefix:string,n:string,_mark:string,offset:number)=>{
-   if(Number(n)!==index||index===1&&offset!==0&&!/[:;\n]\s*$/u.test(str.slice(0,offset)+prefix))return all;
-   if(/^(?:рубл|копе|процент|тысяч|млн|миллион|мес\.|месяц|год|дн[яей]|день)/iu.test(str.slice(offset+all.length)))return all;
-   index++;return prefix+'• ';
-  });
-  // An explicitly illustrative count of actions (not a price, rate, term
-  // or balance) can be expressed without manufacturing a quantitative fact.
-  if(field==='advice')s=s.replace(/(?:как (?:необязательный )?пример|например)[,:]?\s*(?:на\s+)?\d{1,2}\s*[-–‑]\s*\d{1,2}\s+месяц(?:ев|а) (?:расходов|трат)(?!\s*(?:равн|—|=|это))/giu,'как условный пример — несколько месяцев расходов');
-  if(field==='advice')s=s.replace(/например,?\s+до\s+\d{1,2}\s*[-–‑]\s*\d{1,2}\s+раз в месяц/giu,'например, заранее ограничив частоту в месяц');
-  // Replace only the full label + exact formatted amount. A coincidentally
-  // equal number without role, a negative, a changed unit, or an ambiguous
-  // duplicate label must never be upgraded.
-  for(const f of facts){
-   if(!['money','percent','months','days','count'].includes(f.unit)||facts.some(o=>o.ref!==f.ref&&fold(o.label)===fold(f.label)))continue;
-   // Match the ENTIRE signed statement as its own clause. Do not treat
-   // coincidentally equal digits, a rounded amount, denial or a different
-   // unit as evidence. Literal punctuation in user category names is data.
-   const v=BigInt(f.value),a=v<0n?-v:v;
-   let val:string;
-   if(f.unit==='money'||f.unit==='percent'){
-    const digits=(a/100n).toLocaleString('ru-RU').replace(/[\s\u00a0\u202f]+/gu,'[\\s\\u00a0\\u202f]?');
-    const hundredths=(a%100n).toString().padStart(2,'0');
-    const fraction=hundredths==='00'?'(?:[.,]0{1,2})?':hundredths.endsWith('0')?'[.,]'+hundredths[0]+'0?':'[.,]'+hundredths;
-    val=(v<0n?'[−-]':'')+digits+fraction+'\\s*'+(f.unit==='money'?'₽':'%');
-   }else val=escape(f.display);
-   const rx=new RegExp('(^|[.!?;]\\s+|\\n\\s*)'+escape(f.label)+'\\s*[:—–]\\s*'+val+'(?=[.;!?](?:\\s|$)|\\s*$)','giu');
-   s=s.replace(rx,(_all,prefix:string)=>prefix+'{'+f.ref+'}');
-
-  }
-  return s;
- };
  const roleQuestion=(field:string,question:string,ref?:string)=>{
   if(field!=='amount_role'){
    if(!ref||!question||!question.endsWith('?'))return;
@@ -78,7 +26,7 @@ export function writerPolicy(facts:readonly AgentFact[]){
   }
   return 'Сумма '+f.display+' уже накоплена или её ещё предстоит собрать?';
  };
- return {prepareText,maskDates,roleQuestion};
+ return {roleQuestion};
 }
 // A period's surplus supplies no current reserve position. Identify an
 // affirmative/negative personal coverage claim or a false gap, not merely

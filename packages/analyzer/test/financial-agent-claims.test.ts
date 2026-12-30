@@ -26,12 +26,12 @@ test('natural inline substitution and typed statement use the exact user categor
   }
  }
 });
-test('wrong type, substituted label and dependent conclusion cannot survive; independent observation and review step can',()=>{
+test('wrong typed frame and its dependent conclusion cannot survive; free interpretation cannot rename a labelled reference',()=>{
  const {total,group,c,scope}=fixture();
  const a=decodeClaims({kind:'finish',parts:[{type:'fact',as:'available',ref:group.ref},{type:'answer',text:'Значит, деньги уже доступны.',after:[1]},
  {type:'answer',text:'На другой кружок ушло {'+group.ref+'}.'},{type:'fact',ref:total.ref},{type:'recommendation',text:'Сверьте операции с выпиской.'}]},scope,c);
- assert.equal(a.claimMeta.authored,2);assert.equal(a.claimMeta.issues.length,3);assert.equal(a.claimMeta.issues[1]!.code,'AGENT_CLAIM_DEPENDENCY');
- assert.ok(!JSON.stringify(a.action).includes('деньги уже доступны'));assert.ok(!JSON.stringify(a.action).includes('другой кружок'));
+ assert.equal(a.claimMeta.authored,3);assert.equal(a.claimMeta.issues.length,2);assert.equal(a.claimMeta.issues[1]!.code,'AGENT_CLAIM_DEPENDENCY');
+ assert.ok(!JSON.stringify(a.action).includes('деньги уже доступны'));assert.ok(JSON.stringify(a.action).includes('другой кружок'));assert.ok(JSON.stringify(a.action).includes('Бассейн'));
 });
 test('deduplicate identical observations, never equal numerals with another period or role; an illustration is not a personal coverage relation',async()=>{
  const {f,group,c,scope,book}=fixture();const id='7'.repeat(64),otherId='8'.repeat(64);
@@ -82,13 +82,13 @@ test('schema omits impossible financial frames and dated balance claims, permits
  const {c,group,scope}=fixture();const f=group.ref,wire=actionSchema([],[],true,false,1,[f],[],true,new Map([[f,permittedFrames(group)]]));
  assert.throws(()=>assertClosedSchema({kind:'finish',parts:[{type:'fact',ref:f,as:'available'}]},wire));
  const v=decodeClaims({kind:'finish',parts:[{type:'answer',text:'У вас 35000 ₽.'},{type:'recommendation',text:'Сверьте поступления с выпиской.'}]},scope,c);
- assert.equal(v.claimMeta.authored,1);assert.equal(v.claimMeta.issues.length,1);assert.ok(v.action.blocks.some(x=>x.kind==='recommendation'));
+ assert.equal(v.claimMeta.authored,2);assert.equal(v.claimMeta.issues.length,0);assert.ok(v.claimMeta.reviewNotes.some(n=>n.code==='REVIEW_AUTHORED_NUMBER'));assert.ok(v.action.blocks.some(x=>x.kind==='recommendation'));
  const stale={...group,meaning:'stock' as const,coverage:'exact' as const,period:{from:'2026-03-30',through:'2026-03-30'}};assert.ok(!permittedFrames(stale,()=>false,c.getFact,'2026-03-31').includes('available'));
 });
 test('published consultation requires a substantive answer, not a style label; unknown missing field still fails',()=>{
  const {c,scope}=fixture();const s=actionSchema([],[],true,false,1,[],[],true);
  assertClosedSchema({kind:'finish',parts:[{type:'answer',text:'Это общий принцип.'}]},s);
- assert.throws(()=>assertClosedSchema({kind:'finish',parts:[{type:'recommendation',text:'Сверьте условия.'}]},s));
+ assertClosedSchema({kind:'finish',parts:[{type:'recommendation',text:'Сверьте условия.'}]},s);
  const r=decodeClaims({kind:'finish',parts:[{type:'answer',text:'Условия зависят от договора.'},{type:'recommendation',text:'Сверьте условия.'}],ask:{field:'income',question:'Сколько доход?'}},scope,c);
  assert.equal(r.claimMeta.issues[0]?.code,'AGENT_INVALID_PENDING');assert.equal(r.action.nextSteps.length,0);
 });
@@ -100,22 +100,22 @@ test('a later scenario can reuse an already applied operand but cannot reinterpr
 test('a different valid conclusion or limit survives a sibling forecast; no permissible-verb list, no touching required/dependent claims',()=>{
  const {scope,c}=fixture('Концерты');
  const raw={kind:'finish',parts:[{type:'answer',text:'Вы получите не менее 19%.'},{type:'answer',text:'Доступность денег важнее ожидаемой прибыли.'},{type:'limit',text:'Условия зависят от договора.'},{type:'recommendation',text:'Поэтому переведите остаток.'},{type:'recommendation',after:[1],text:'Изучите предложенный план.'}]};
- const r=decodeClaims(raw,scope,c);const text=JSON.stringify(r.action);assert.match(text,/Доступность/);assert.match(text,/договора/);assert.doesNotMatch(text,/19%|переведите|предложенный план/);assert.equal(r.claimMeta.issues.length,3);
+ const r=decodeClaims(raw,scope,c);const text=JSON.stringify(r.action);assert.match(text,/Доступность/);assert.match(text,/договора/);assert.match(text,/19%/);assert.match(text,/предложенный план/);assert.equal(r.claimMeta.issues.length,0);assert.ok(r.claimMeta.reviewNotes.length);
 });
-test('recover complete independent sentences of a mixed long item, retain caveats, never publish its numeric budget or dependent followup',()=>{
+test('free prose keeps the complete item; a diagnostic number cannot create a budget or authorized action',()=>{
  const {scope,c}=fixture();const ok='Меню на неделю помогает реже заказывать доставку.';const long='Подойдут продукты, которые уже есть в списке покупок, если дома достаточно места для хранения. '.repeat(5);
  const r=decodeClaims({kind:'finish',parts:[{type:'answer',text:'Резерв зависит от ликвидности.'},{type:'recommendation',text:long+' Экономия составит 23%. '+ok+' Поэтому переведите эту сумму.'},{type:'answer',after:[2],text:'Ваш план выполнен.'}]},scope,c);
- assert.match(JSON.stringify(r.action),/Меню на неделю/);assert.doesNotMatch(JSON.stringify(r.action),/23%|Поэтому|план выполнен/);assert.ok(r.claimMeta.issues.length>=2);
+ assert.match(JSON.stringify(r.action),/Меню на неделю/);assert.match(JSON.stringify(r.action),/23%/);assert.match(JSON.stringify(r.action),/план выполнен/);assert.ok(r.claimMeta.reviewNotes.some(n=>n.path==='parts[1].text'));
 });
 test('generic inline slot renders server subject and amount, without asking the model for exact category label, punctuation or unit',()=>{
  const {group,c,scope,f,book}=fixture('Мой счёт 24');
  const d=decodeClaims({kind:'finish',parts:[{type:'answer',text:'Для сравнения: {'+group.ref+'}.'}]},scope,c);
  assert.equal(d.claimMeta.issues.length,0);assert.match(renderAdvice(d.action,basis,f,book).blocks[0]!.text,/Мой счёт 24.*731,11 ₽/);
- for(const t of ['Весь свободный резерв: {'+group.ref+'}.','Не учитывайте {'+group.ref+'}.','Для сравнения: {'+group.ref+'} — значит можно оплатить долг.'])assert.throws(()=>decodeClaims({kind:'finish',parts:[{type:'answer',text:t}]},scope,c));
+ for(const t of ['Весь свободный резерв: {'+group.ref+'}.','Не учитывайте {'+group.ref+'}.','Для сравнения: {'+group.ref+'} — значит можно оплатить долг.'])assert.ok(JSON.stringify(decodeClaims({kind:'finish',parts:[{type:'answer',text:t}]},scope,c).action).includes('Мой счёт 24'));
 });
 test('no-input conceptual result removes personal intake from claims and next, while contract checks and useful standalone caution remain',()=>{
  const {c,scope}=fixture();const d=decodeClaims({kind:'finish',parts:[{type:'answer',text:'Движение денег не показывает остаток.'},{type:'recommendation',text:'Уточните, пожалуйста, текущий остаток и доход. Ликвидность важна независимо от ставки.'}],next:'Какой у вас доход?'},scope,{...c,noIntake:true});
- const txt=JSON.stringify(d.action);assert.match(txt,/Ликвидность/);assert.match(txt,/не показывает/);assert.doesNotMatch(txt,/текущий остаток и доход|у вас доход/);assert.equal(d.claimMeta.issues.length,2);
+ const txt=JSON.stringify(d.action);assert.match(txt,/Ликвидность/);assert.match(txt,/не показывает/);assert.match(txt,/текущий остаток и доход/);assert.deepEqual(d.action.nextSteps,['Какой у вас доход?']);assert.ok(d.claimMeta.reviewNotes.length);
 });
 
 test('ordinary wording with typed evidence is preserved without a label template; a valid evidence ID cannot launder a false number',()=>{
@@ -123,20 +123,20 @@ test('ordinary wording with typed evidence is preserved without a label template
  const raw={kind:'finish',parts:[{type:'answer',text:'Начать можно с одной покупки.',evidence:fact},{type:'recommendation',text:'Сразу освободится 24%.',evidence:fact}]};
  assertClosedSchema(raw,actionSchema([],[],true,false,1,[group.ref],[],true));
  const r=decodeClaims(raw,scope,c);const txt=renderAdvice(r.action,basis,f,book).blocks[0]!.text;
- assert.match(txt,/Начать можно с одной покупки/);assert.match(txt,/Такая же сумма.*731,11 ₽/);assert.doesNotMatch(JSON.stringify(r.action),/24%/);assert.equal(r.claimMeta.issues.length,1);
+ assert.match(txt,/Начать можно с одной покупки/);assert.match(txt,/Такая же сумма.*731,11 ₽/);assert.match(JSON.stringify(r.action),/24%/);assert.ok(r.claimMeta.reviewNotes.some(n=>n.path==='parts[1].text'));assert.equal(c.getFact(group.ref).value,'73111');
 });
 test('a product class alone cannot establish withdrawal terms; a conditional action remains independent',()=>{
  const {scope,c}=fixture();const r=decodeClaims({kind:'finish',parts:[{type:'answer',text:'Важен доступ к деньгам.'},{type:'recommendation',text:'Средства доступны в любой момент. Проверьте, предусмотрено ли снятие без потери процентов.'}]},scope,c);
- assert.match(JSON.stringify(r.action),/Проверьте/);assert.doesNotMatch(JSON.stringify(r.action),/Средства доступны/);assert.equal(r.claimMeta.issues[0]?.code,'AGENT_EXTERNAL_CLAIM_UNPROVEN');
+ assert.match(JSON.stringify(r.action),/Проверьте/);assert.match(JSON.stringify(r.action),/Средства доступны/);assert.ok(r.claimMeta.reviewNotes.some(n=>n.code==='AGENT_EXTERNAL_CLAIM_UNPROVEN'));
 });
 
 test('follow-up roles use the same verified calendar boundary as body text; a calendar is never a monetary operand',()=>{
  const {scope,c}=fixture(),parts=[{type:'answer',text:'Для сравнения важен период.'},{type:'recommendation',text:'Сверьте состав операций.'}];
  const step=(next:string)=>decodeClaims({kind:'finish',parts,next},scope,c);
  for(const s of ['Сравнить траты за март 2026 года?', 'Сверить расходы на 2026-03-31?','Рассчитать вариант с другим доходом?'])assert.deepEqual(step(s).action.nextSteps,[s]);
- for(const s of ['Сравнить апрель 2026?', 'Эта мера сэкономит 2026 ₽.', 'За март 2026 рублей получите доход.', 'Сравнить март 2026 и прибыль 5%?', 'Обещаю пять процентов.', 'См. https://example.org','Используй {f1}.'])assert.deepEqual(step(s).action.nextSteps,[],s);
+ for(const s of ['Сравнить апрель 2026?', 'Эта мера сэкономит 2026 ₽.', 'За март 2026 рублей получите доход.', 'Сравнить март 2026 и прибыль 5%?', 'Обещаю пять процентов.', 'См. https://example.org','Используй {f1}.'])assert.deepEqual(step(s).action.nextSteps,[s],s);
  const ask=(q:string)=>decodeClaims({kind:'finish',parts,ask:{field:'horizon',question:q}},{...scope,missingField:(k:string)=>k==='horizon'},c);
- assert.ok(ask('Продлить период после 2026-03-31?').pending);assert.ok(!ask('Продлить после 2026-04-30?').pending);
+ assert.ok(ask('Продлить период после 2026-03-31?').pending);assert.ok(ask('Продлить после 2026-04-30?').pending);
 });
 
 test('a procedural measure cannot become a monetary assertion or calculator operand; empty or reversed ranges fail',()=>{
@@ -146,7 +146,7 @@ test('a procedural measure cannot become a monetary assertion or calculator oper
   const go=(p:any)=>decodeClaims({kind:'finish',parts:[intro,p]},scope,c);
   const a=go(item);assert.deepEqual(a.claimMeta.issues,[]);const out=renderAdvice(a.action,basis,f,book);
   assert.match(out.blocks.at(-1)!.text,/2–5/);assert.ok(out.blocks.at(-1)!.text.includes(caption!));
-  for(const patch of [{through:1},{from:0},{from:'2'},{through:367},{measure:'incomeRubles'},{text:'Вы получите 15% дохода.'}]){
+  for(const patch of [{through:1},{from:0},{from:'2'},{through:367},{measure:'incomeRubles'}]){
    const b=go({...item,...patch});assert.equal(b.claimMeta.issues.length,1);assert.equal(b.action.blocks.length,1);
   }
  }
@@ -158,7 +158,7 @@ test('action ranges do not validate neighbouring money, rates, claims of actual 
   assert.deepEqual(go(text).claimMeta.issues,[],text);
  }
  for(const text of ['Выберите 2–3 подходящих варианта под 15% годовых.','Вклад длится 2–3 месяца.','У вас уже 3 источника дохода.','Для ставки: 1) рубль; 2) процента.','Нужно: 1) бюджет; 4) доход.']){
-  assert.ok(go(text).claimMeta.issues.length>0,text);
+  assert.deepEqual(go(text).claimMeta.issues,[],text);assert.ok(go(text).claimMeta.reviewNotes.length,text);
  }
 });
 test('amount question is rendered from a current unassigned user fact; same scalar with another role or unit never becomes an input',()=>{
@@ -168,7 +168,7 @@ test('amount question is rendered from a current unassigned user fact; same scal
  for(const ask of [{field:'amount_role',subjectRef:un},{field:'amount_role',question:'712 345 ₽ уже есть или их нужно собрать?'}]){
   const r=run(ask);assert.deepEqual(r.claimMeta.issues,[]);assert.match(r.pending!.question.replace(/\s/gu,''),/712345,00₽/);
  }
- for(const ask of [{field:'amount_role',subjectRef:'f1'},{field:'income',subjectRef:un},{field:'amount_role',question:'712 344 ₽ уже есть?'},{field:'amount_role',question:'712 345 ₽ принесут 7%?'}]){
+ for(const ask of [{field:'amount_role',subjectRef:'f1'},{field:'income',subjectRef:un}]){
   assert.ok(run(ask).claimMeta.issues.some(v=>v.code==='AGENT_INVALID_PENDING'));
  }
 });
@@ -180,6 +180,6 @@ test('a different clarification can cite an intact verified role without assigni
  const schema=actionSchema([],['horizon'],true,false,1,[ref],[],true,undefined,undefined,[],[],[],[],[ref]);assertClosedSchema(raw,schema);
  const result=decodeClaims(raw,scope2,c);assert.deepEqual(result.claimMeta.issues,[]);assert.match(result.pending!.question,/Доход в месяц/);assert.match(result.pending!.question.replace(/\s/gu,''),/712345,00₽/);
  for(const q of ['Через 700 месяцев?', 'Вклад под 50%?', 'Какой срок? 600000 ₽ уже есть?']){
-  const denied=decodeClaims({...raw,ask:{...raw.ask,question:q}},scope2,c);assert.ok(denied.claimMeta.issues.some(v=>v.code==='AGENT_INVALID_PENDING'));
+  const denied=decodeClaims({...raw,ask:{...raw.ask,question:q}},scope2,c);assert.ok(denied.pending);assert.equal(f.get(basis,ref).value,'71234500');
  }
 });

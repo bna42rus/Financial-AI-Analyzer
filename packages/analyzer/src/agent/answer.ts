@@ -18,24 +18,9 @@ export function describeParts(f:AgentFact){
 export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentBasis,facts:AgentFacts,book:SourceBook,typedCards=false,boundaries:readonly string[]=[]):AgentAdvice{
  if(!a.blocks.some(b=>b.kind==='conclusion'))throw new TypeError('AGENT_CONCLUSION_MISSING');
  const used=new Map<string,AgentFact>();
- // The writer cannot redefine what a numeral means by putting an issued
- // handle next to the wrong noun. For a quantity-bearing sentence publish
- // its server labels instead. Independent qualitative sentences survive.
- if(typedCards)a={...a,blocks:a.blocks.map(b=>{
-   const issued=b.segments.filter(s=>'factRef'in s).map(s=>s.factRef);
-   if(!issued.length)return b;
-   const body=b.segments.map(s=>'text'in s?s.text:'{'+s.factRef+'}').join('');
-   const segments:typeof b.segments=[];
-   for(const sentence of body.split(/(?<=[.!?])\s+|\n+/u)){
-    const refs=[...new Set([...sentence.matchAll(/\{(f[1-9]\d{0,3})\}/gu)].map(m=>m[1]!))];
-    if(!refs.length){if(sentence.trim())segments.push({text:sentence+' '});continue;}
-    for(const ref of refs){
-     const f=facts.get(basis,ref);segments.push({text:f.label+': '},{factRef:ref},{text:'; '});
-    }
-   }
-   if(segments.at(-1)&&'text'in segments[segments.length-1]!&&(segments.at(-1) as {text:string}).text==='; ')segments[segments.length-1]={text:'.'};
-   return {...b,segments};
- })};
+ // Legacy linked references receive a labelled value without replacing their sentence.
+ if(typedCards)a={...a,blocks:a.blocks.map(b=>({...b,segments:b.segments.flatMap((s):typeof b.segments=>
+  'text'in s?[s]:[{text:facts.get(basis,s.factRef).label+': '},s])}))};
  const described=new Set<string>();
  const blocks=a.blocks.map(b=>({kind:b.kind,text:b.segments.map((seg,i,segments)=>{
   if('text'in seg){

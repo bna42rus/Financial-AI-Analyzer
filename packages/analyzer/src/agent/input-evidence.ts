@@ -55,7 +55,20 @@ export function inputEvidence(question:string){
   }else if(new RegExp(scale+'|'+currency,'u').test(literal)&&!known.some(k=>k.unit==='money'&&k.value===v))
    unknown.push({field:'unassignedMoney',unit:'money',value:v,quote:literal});
  }
- if(!known.some(k=>k.field==='months'))for(const m of src.matchAll(/(?:за|через|на срок|горизонт)\s+((?:\d{1,3}|[а-я]+(?: [а-я]+)?)\s+(?:месяц(?:а|ев)?|год(?:а)?|лет))(?!\p{L})/gu)){
+ // A single explicitly role-labelled rate is an input, never a product quote.
+ const rates=[...src.matchAll(/(?:ставк[ауеи]|допустим|предположим|например|возьмем|считаем)\s+(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:%|процент(?:а|ов)?)(?!\p{L})/gu)];
+ const rateScenario=/(?:условн|пример|допустим|предположим|для (?:расчета|сценария)|считаем|возьмем|примем)/u.test(src);
+ const deniedRate=/не (?:говорил|называл|указ|использ|бери|применя)|какие банк|дает ли|дают ли|проверь.*банк/u.test(src);
+ if(rates.length===1&&rateScenario&&!deniedRate&&!known.some(k=>k.field==='annualRatePercent')){
+  const m=rates[0]!,clause=src.slice(0,m.index).split(/[;.!?,]/u).at(-1)??'';
+  const tail=src.slice(m.index!+m[0].length);
+  // A hypothetical percent is not necessarily a rate (e.g. cut expenses by 8%).
+  const isRate=/^ставк/u.test(m[0])||/^\s*(?:годовых|в год)/u.test(tail);
+  if(isRate&&!/^\s*(?:в|за)\s+(?:месяц|день|недел)/u.test(tail)&&!neg.test(clause)&&!disjunction(tail))add({field:'annualRatePercent',unit:'percent',value:calculatorRublesMinor(m[1]!.replace(',','.')),quote:m[0],conditional:true});
+ }
+ if(!known.some(k=>k.field==='months'))for(const m of src.matchAll(/(?:за|через|на срок|на|горизонт)\s+((?:\d{1,3}|[а-я]+(?: [а-я]+)?)\s+(?:месяц(?:а|ев)?|год(?:а)?|лет))(?!\p{L})/gu)){
+  const left=src.slice(0,m.index).split(/[;.!?,]/u).at(-1)??'';
+  if(/выписк|истори[ию]|наблюдени|учтенн[а-я]* (?:трат|операци)|договор (?:уже|был)/u.test(left)||disjunction(src.slice(m.index!+m[0].length)))continue;
   const s=m[1]!,n=spokenDurationMonths(s)??(/^\d/u.test(s)?parseInt(s)*(s.includes('месяц')?1:12):NaN);
   if(n>=1&&n<=600&&!neg.test(src.slice(0,m.index).split(/[;.!?,]/u).at(-1)??''))add({field:'months',value:String(n),unit:'months',quote:s});
  }

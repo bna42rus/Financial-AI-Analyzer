@@ -44,13 +44,15 @@ class Successor(unittest.TestCase):
    self.assertEqual(json.loads((old/'campaign.json').read_bytes()),st)
 
  def test_reconciled_failed_predecessor_and_unsent_dependents_only(self):
-  for third in (False,True):self.check_history(third)
- def check_history(self,third):
+  for level in (2,3,4):self.check_history(level)
+ def check_history(self,level):
+  third=level==3;fourth=level==4
   with tempfile.TemporaryDirectory() as td:
    root=Path(td);state=root/'state';perm=root/'permit';perm.mkdir()
    pred='664ec89440368aefd6c69d5a6bd90b7b86393687';cost='9457697714';cap='64.60';cid=str(uuid.uuid4())
    if third:pred='172d14d4be84d32994ee8ea7e094db6a9ddfbf5d';cost='10452655539';cap='54.14'
-   priorCap='64.60' if third else '74.06';trial='diag-advice-02' if third else 'diag-advice-01';sent=27 if third else 24;bad=3 if third else 11
+   if fourth:pred='d9cc3ffa957e1065ceaa86bcffd26d14e9591247';cost='9279564049';cap='44.86'
+   priorCap='54.14' if fourth else '64.60' if third else '74.06';trial='diag-advice-03' if fourth else 'diag-advice-02' if third else 'diag-advice-01';sent=25 if fourth else 27 if third else 24;bad=4 if fourth else 3 if third else 11
    old=state/pred/'advice-v1'/trial;old.mkdir(parents=True)
    h=lambda b:hashlib.sha256(b).hexdigest()
    def write(f,v,exclusive=False,public=False):
@@ -61,14 +63,14 @@ class Successor(unittest.TestCase):
    p=dict(runId=run,dataset='empty_workspace',releaseSha=pred,userId='owner',campaignId=cid,campaignCapRub=priorCap,price='P',requests=[{'id':i} for i in ids])
    write(perm/('paused-'+run),1);write(perm/('agent-targeted-authorization-'+run+'.json'),p);write(perm/('agent-retained-liability-'+cid+'.json'),dict(nextSha=pred,successor=cid))
    j=dict(state='closed',ds='empty_workspace',run=run,turns={i:{'status':'BLOCKED_DEPENDENCY' if n>=sent else 'FAIL' if n<bad else 'PASS'} for n,i in enumerate(ids)},permit=p,spent=cost)
-   st=dict(sha=pred,trial=trial,package='advice-v1',manifest='M',capRub=priorCap,price='P',campaignId=cid,closed={c['id']:'PASS' if n<(15 if third else 7) else 'FAIL' for n,c in enumerate(cases)},jobs=[j]);write(old/'campaign.json',st)
+   st=dict(sha=pred,trial=trial,package='advice-v1',manifest='M',capRub=priorCap,price='P',campaignId=cid,closed={c['id']:'PASS' if n<(14 if fourth else 15 if third else 7) else 'FAIL' for n,c in enumerate(cases)},jobs=[j]);write(old/'campaign.json',st)
    marker=state/'active-trial.json';write(marker,dict(closed=True,trialPath=str(old/'campaign.json')))
    rows=[dict(id=i,state='reconciled',calls=1) if n<sent else dict(id=i,state='unseen',calls=0) for n,i in enumerate(ids)]
-   def report(j):return dict(results=rows,modelCalls=34,spentAtoms=cost,projectSpentAtoms=cost,heldAtoms='0',projectHeldAtoms='0')
-   a=N(trial='diag-advice-03' if third else 'diag-advice-02',package='advice-v1',dataset='all',slots=3,max_rub=cap,reviewed_free_public_search=False,sha='c'*40)
+   def report(j):return dict(results=rows,modelCalls=27 if fourth else 34,spentAtoms=cost,projectSpentAtoms=cost,heldAtoms='0',projectHeldAtoms='0')
+   a=N(trial='diag-advice-04' if fourth else 'diag-advice-03' if third else 'diag-advice-02',package='advice-v1',dataset='all',slots=3,max_rub=cap,reviewed_free_public_search=False,sha='c'*40)
    io=N(a=a,home=root,file=state/'new'/'campaign.json',cases=suites,price='P',meta={'manifestSha256':'M'},resolve=lambda _: 'owner',report=report)
    go=lambda:ns['handover'](m,io,marker,True)
-   a.max_rub='54.15' if third else '64.61'
+   a.max_rub='44.87' if fourth else '54.15' if third else '64.61'
    with self.assertRaises(ValueError):go()
    a.max_rub=cap;rows[-1]['state']='uncertain'
    with self.assertRaises(ValueError):go()

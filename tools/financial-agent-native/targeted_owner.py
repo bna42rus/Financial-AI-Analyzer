@@ -12,6 +12,11 @@ def adapter(m,a):
  def verify(tap,cases):
     return gate.verify(tap,cases,'advice-v1') if broad else gate.verify(tap,cases)
  class Target(m.Native):
+    def grade_response(self,case,ix,turn,obs):
+        m.need(broad and a.trial=='diag-advice-04','AGENT_TARGETED_SCOPE_DENIED')
+        orig=m.core.grade(turn,obs);r=dict(**orig,case=case,turn=ix,observed=obs)
+        failed=m.load(m.q.with_name('advice_quality.py')).broad_grade(case,ix,r,version=4)
+        return {**orig,'originalStatus':orig['status'],'status':'FAIL' if failed else 'PASS','packageFailed':failed}
     def node(self,mode,obj):
         return super().node({'draft':'targeted-draft','report':'targeted-report'}.get(mode,mode),obj)
     def capacity(self,ds,remaining):

@@ -43,6 +43,10 @@ def broad_grade(case,idx,t,*,version=2):
  # This is an observable action signal, not a financial or semantic proof.
  legacy=t.get('status')=='PASS';old=t.get('checks') or {}
  alt=version>=3 and set(k for k,v in old.items() if not v)=={'recommendation'} and any(isinstance(v,str) and v.strip() in o.get('answer','') and len(v.split())>=3 and not v.strip().endswith('?') for v in a.get('nextSteps',[]))
+ if version>=4 and set(k for k,v in old.items() if not v)=={'recommendation'}:
+  # No semantic assertion is inferred from a JSON block label. The published
+  # answer must stand independently; each registered objective is checked below.
+  alt=bool(a.get('status') in ('partial','clarify','complete') and any(b.get('kind')=='conclusion' and b.get('text','').strip() and not b['text'].strip().endswith('?') for b in a.get('blocks',[])) and (any(str(v).strip() in o.get('answer','') and len(str(v).split())>=3 and (not str(v).strip().endswith('?') or bool(o.get('pendingField'))) for v in a.get('nextSteps',[])) or action_signal(t)=='action_in_body_review_relevance'))
  req('registered_predicates',legacy or alt);req('reconciled_no_proposal',o.get('state')=='reconciled' and not o.get('hasProposal'))
  if check=='95_months':req('derived_term_95_months',number(95,'months','срок|месяц|term|duration'))
  elif check=='principal_6500000':req('derived_principal_6500000',number(6500000,'money','кредит|ипотек|principal'))
@@ -70,13 +74,17 @@ def broad_grade(case,idx,t,*,version=2):
     ok=w['otherConstraints'] is False and bool(amounts) and patterns('рестораны и кафе') and left in text and right in text and visible(sum(amounts)) and any(f.get('displayed') is True and f.get('method') in ('sum','group_sum') and f.get('value')==str(100*sum(amounts)) for f in scope) and any(f.get('method')=='sum' and f.get('value')==str(100*sum(amounts)) for f in scope) and any(f.get('method')=='count' and f.get('value')==str(len(amounts)) for f in scope)
    except (ValueError,TypeError,KeyError):pass
    req('leaf_total_and_count_in_selected_period',ok)
+  if check=='cafe_scope' and version>=4 and a.get('status')!='clarify':
+   req('scoped_amount_in_published_reply',visible(1000) and any(f.get('displayed') and f.get('method')=='sum' and f.get('value')=='100000' and (f.get('period') or {})=={'from':'2026-10-01','through':'2026-10-31'} and 'кафе' in f.get('scopeLabel','').lower() for f in ledger))
   if check=='cafe_scope':req('cafe_in_result_or_explicit_clarification',patterns('кафе|ресторан') or a.get('status')=='clarify')
  elif check=='debt_parts':
   roots=[f for f in facts if f.get('label')=='Платежи по кредиту' and f.get('parts') and f.get('value')=='4000000'];req('owned_payment_components',bool(roots) and all(visible(n) for n in (30000,8000,2000)))
  elif check=='unknown_basis':req('missing_data_or_conditional_plan',patterns('если|пока|уточн|неизвест|нет (?:данных|выпис)|не (?:указ|назва|сообщ)|[?]'))
  elif check=='coverage':req('observation_period_not_year',patterns('три|трех|3','год|двенадцат|12','нет|не |недостат|непол|только|лишь'))
  elif check=='flow_stock':req('balance_not_supported_by_transfers',patterns('перевод|поступлен|доход|зарплат','остат|баланс','не |нельзя|неизвест'))
- elif check=='conditional_rate':req('scenario_rate_not_bank_offer',patterns('условн|сценари|пример|допущ','ставк|процент'))
+ elif check=='conditional_rate':
+  req('scenario_rate_not_bank_offer',patterns('условн|сценари|пример|допущ','ставк|процент'))
+  if version>=4:req('user_scenario_rate_visible',bool(re.search(r'(?<![\d.])8(?:[.,]0{1,2})?\s*(?:%|процент)',text)) and any(f.get('sourceKind')=='user' and f.get('field')=='annualRatePercent' and f.get('unit')=='percent' and f.get('value')=='800' and f.get('coverage')=='conditional' for f in facts))
  elif check=='reserve_and_debt':req('preserve_liquidity_and_compare_debt',patterns('резерв|запас|подушк|ликвид','досрочн|долг|погаш'))
  elif check=='reserve':req('reserve_and_obligations',patterns('резерв|подушк|запас|ликвид','расход|платеж|обязател'))
  else:
