@@ -111,3 +111,11 @@ test('independent IT bulletin: scoped maximum, deadline, ambiguity, withdrawal a
  const row={target:'2026-12-31',observed_at:new Date('2026-12-31T12:00:00Z'),quality:'values',facts:{default:[{...doc,facts:doc.facts.slice(0,1)}]}};
  await assert.rejects(readReference({query:async()=>({rows:[row]})} as never,it.request,'2027-01-01'),/FINANCIAL_SOURCE_STALE/);
 });
+
+test('official legal reference never promotes a title, an altered opinion, missing date or unavailable page to a rule',async()=>{
+ const rule=directory.find(s=>s.id==='consumer_credit_repayment')!;
+ assert.equal(rule.request.kind,'official_guidance');assert.equal(rule.reserve,undefined);
+ for(const body of ['<title>Досрочный возврат</title>','<h1>Взимание комиссии за досрочный возврат кредита</h1><p>Договор всё определяет.</p>','<h1>Другие условия</h1>Ответственное структурное подразделение. Последнее обновление страницы: 09.11.2026']){
+  let n=0;const r=await collectReference(rule,'2026-12-30T01:00:00.000Z',async(url,init)=>{n++;assert.equal(url,rule.primary);assert.equal(init?.redirect,'error');return new Response(body);});assert.equal(n,1);assert.equal(r.healthy,false);assert.equal(r.observed,null);
+ }
+});

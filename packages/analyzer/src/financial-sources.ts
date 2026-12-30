@@ -23,10 +23,11 @@ export type PublishedBankTerms={
  balanceBasis:'daily'|'monthly_minimum';dayBasis:'act365'|'actact';accrualStart:'opening'|'following_day';accrualEnd:'before_closing'|'closing';rounding:'daily'|'at_credit';
  creditPeriod:'monthly'|'end';capitalization:'none'|'monthly';
  limitMinor:string|null;excessRatePercent:string|null;introductoryLength:number;introductoryUnit:'days'|'calendar_months'|'months_from_opening';introductoryRatePercent:string|null});
-export type FinancialSourceRequest=BankOfferRequest|MarketReferenceRequest|{kind:'key_rate';date?:string}|{kind:'currency';currency:string;date?:string;amount?:string}|{kind:'official_guidance';topic:'tax_deposits'|'tax_deductions'|'deposit_insurance'|'credit_insurance'|'investment_risks'};
+export const regulatedGuidanceSchema=closed({kind:{type:'string',enum:['official_guidance']},topic:{type:'string',enum:['consumer_credit_repayment']}});
+export type FinancialSourceRequest=BankOfferRequest|MarketReferenceRequest|{kind:'key_rate';date?:string}|{kind:'currency';currency:string;date?:string;amount?:string}|{kind:'official_guidance';topic:'tax_deposits'|'tax_deductions'|'deposit_insurance'|'credit_insurance'|'investment_risks'|'consumer_credit_repayment'};
 export type VerifiedSource={id:string;title:string;url:string;retrievedAt:string;publishedDate?:string;facts:{label:string;value:string;unit:'text'|'percent'|'money';minor?:string}[];notice?:string;publishedBankTerms?:PublishedBankTerms[];bankPdfEvidence?:{documentSha256:string;reviewSha256:string;captureManifestSha256:string;evidenceManifestSha256:string;sourceUrl:string}};
 export type FinancialSourcesResult={version:'cashneuro-financial-sources/1';request:FinancialSourceRequest;sources:VerifiedSource[]};
-export function parseFinancialSourceRequest(value:unknown):FinancialSourceRequest{assertClosedSchema(value,{anyOf:[...financialSourceSchema.anyOf,marketReferenceSchema,bankOfferSchema]});const q=structuredClone(value) as FinancialSourceRequest;if('date'in q&&q.date)dateFact({precision:'day',date:q.date});return q;}
+export function parseFinancialSourceRequest(value:unknown):FinancialSourceRequest{assertClosedSchema(value,{anyOf:[...financialSourceSchema.anyOf,regulatedGuidanceSchema,marketReferenceSchema,bankOfferSchema]});const q=structuredClone(value) as FinancialSourceRequest;if('date'in q&&q.date)dateFact({precision:'day',date:q.date});return q;}
 
 /** Source values must have exactly one label and the expected unit. A
  * contradictory duplicate with another unit is not an independent fact. */

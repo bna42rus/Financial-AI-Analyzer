@@ -42,7 +42,7 @@ export async function reconcileAgentJob(db:PoolClient,a:AgentSpendScope){
   const an=complete?task.reply.answer:undefined;
   // Diagnostic evidence only, taken from the confirmed synthetic request. A
   // changed/expired fixture never substitutes a new selection for the old one.
-  let exactLabels:number[]|null=null,foodCategoryVerified=false;
+  let exactLabels:number[]|null=null,foodCategoryVerified=false,transportCategoryVerified=false;
   if(an?.query?.name==='query_finances'&&a.dataset==='standard_ledger'){
    const {readAcceptanceSeal,inspectAcceptanceSeal}=await import('./analyzer-acceptance-seal.ts');
    const seal=await readAcceptanceSeal('standard_ledger',a.userId),snap=seal&&await inspectAcceptanceSeal(db,a.userId,a.sourceSha256,seal);
@@ -51,10 +51,11 @@ export async function reconcileAgentJob(db:PoolClient,a:AgentSpendScope){
     const found=await operationsSelection(db,a.userId,{generation:a.generation,revision:a.dataRevision,query:{filter:{...an.query.filter,metric:an.query.metric}}});
     exactLabels=found.operationIds.map((id:string)=>snap.labels.indexOf(id)+1).sort((a:number,b:number)=>a-b);
     const cats=an.query.filter?.categoryIds;if(Array.isArray(cats)&&cats.length===1)foodCategoryVerified=(await db.query("SELECT 1 FROM finance.category WHERE user_id=$1 AND id=$2 AND parent_id IS NULL AND role='expense' AND name='Продукты'",[a.userId,cats[0]])).rowCount===1;
+    if(Array.isArray(cats)&&cats.length===1)transportCategoryVerified=(await db.query("SELECT 1 FROM finance.category WHERE user_id=$1 AND id=$2 AND parent_id IS NULL AND role='expense' AND name='Транспорт'",[a.userId,cats[0]])).rowCount===1;
    }
   }
   results.push({id:r.id,state,calls:rows.filter(c=>c.state==='settled').length,inputTokens:ins,outputTokens:outs,spentAtoms:String(spend),heldAtoms:String(h),...(complete?{
-   exactLabels,foodCategoryVerified,windowBasis:summary.receipt.result.timings?.agent?.windowBasis??null,claimStats:summary.receipt.result.timings?.agent?.claimStats??null,answerOrigin:summary.receipt.result.timings?.agent?.answerOrigin??null,actionIssues:summary.receipt.result.timings?.agent?.actionIssues??[],pendingField:summary.receipt.result.timings?.agent?.pendingField??null,reviewNotes:summary.receipt.result.timings?.agent?.reviewNotes??[],status:task.reply.result.status,hasProposal:!!an.proposal,facts:summary.receipt.result.timings?.agent?.nativeFacts??(summary.receipt.toolSteps??[]).flatMap((s:any)=>s.payload?.result?.facts??[]).map((f:any)=>({label:f.label,unit:f.unit,value:f.value,sourceKind:f.sourceKind})),question:task.body.text,answer:String(an.text??'').slice(0,12000),advice:an.advice,calculation:an.calculation,query:an.query,analysis:an.analysis,
+   exactLabels,foodCategoryVerified,transportCategoryVerified,windowBasis:summary.receipt.result.timings?.agent?.windowBasis??null,claimStats:summary.receipt.result.timings?.agent?.claimStats??null,answerOrigin:summary.receipt.result.timings?.agent?.answerOrigin??null,actionIssues:summary.receipt.result.timings?.agent?.actionIssues??[],pendingField:summary.receipt.result.timings?.agent?.pendingField??null,reviewNotes:summary.receipt.result.timings?.agent?.reviewNotes??[],status:task.reply.result.status,hasProposal:!!an.proposal,facts:summary.receipt.result.timings?.agent?.nativeFacts??(summary.receipt.toolSteps??[]).flatMap((s:any)=>s.payload?.result?.facts??[]).map((f:any)=>({label:f.label,unit:f.unit,value:f.value,sourceKind:f.sourceKind})),question:task.body.text,answer:String(an.text??'').slice(0,12000),advice:an.advice,calculation:an.calculation,query:an.query,analysis:an.analysis,
    toolSteps:(summary.receipt.toolSteps??[]).map((s:any)=>({step:s.key,state:s.state,tool:s.payload?.result?.toolId,status:s.payload?.result?.status,warnings:s.payload?.result?.warnings,publicTransfers:s.payload?.result?.web?.transfers??0})),
    slots:rows.map((c,i)=>({wireModel:calls[i]?.usage?.wireModel??c.am,step:c.step,state:c.state,input:c.ai,output:c.ao,model:c.am,spentAtoms:c.settled_atoms,priceVersion:c.price.version})),runtimeMs:summary.receipt.result.timings?.agent?.elapsedMs??summary.receipt.result.timings?.serverWallBeforeCommitMs??null}: {})});
  }

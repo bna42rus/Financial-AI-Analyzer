@@ -2,6 +2,7 @@
 import {familyRuleReserve,nisReserve} from '../../../packages/analyzer/src/next/goal-mortgage.ts';
 import type {FinancialSourceRequest} from '../../../packages/analyzer/src/financial-sources.ts';
 export const dom='https://xn--h1alcedd.xn--d1aqf.xn--p1ai',explainer='https://xn--90aivcdt6dxbc.xn--p1ai';
+import {repaymentRule} from './reference-rule.ts';
 const cbr='https://www.cbr.ru';
 export const periodIndex=cbr+'/statistics/bank_sector/int_rat/';
 const military='https://rosvoenipoteka.ru/kontakti_new/tipovie_voprosi_otveti/priobretenie_kvartiri/?fullsite=1';
@@ -41,6 +42,7 @@ export const directory:SourceSpec[]=[
  market('mortgage_family','Семейная ипотека',explainer+'/articles/news/v-programmu-semeynaya-ipoteka-vneseny-izmeneniya/',familyRuleReserve),
  market('nis_contribution','Ежегодный взнос НИС',nis,nisReserve),
  ...Object.entries(programs).map(([id,p])=>({...market(id as Program,p.title,p.primary,p.reserve,['mortgage_it','mortgage_rural'].includes(id)?'values':'guidance'),...(id==='mortgage_it'?{independent:itFiscalBulletin,numericThrough:itFederalWindow.through}:{})})),
+ {id:repaymentRule.topic,title:repaymentRule.title,request:{kind:'official_guidance',topic:repaymentRule.topic},primary:repaymentRule.url,maxAgeDays:7,wanted:'guidance'},
  ...Object.entries(official).map(([topic,[title,primary]]):SourceSpec=>({id:topic,title,primary,reserve:guidanceReserves[topic as keyof typeof guidanceReserves],request:{kind:'official_guidance',topic:topic as keyof typeof official},wanted:'guidance',maxAgeDays:7}))
 ];
-export const approvedReferencePages=new Set<string>([itFiscalBulletin,familyRuleReserve,...Object.values(guidanceReserves),...Object.values(programs).flatMap(p=>[p.primary,p.reserve])]);
+export const approvedReferencePages=new Set<string>([repaymentRule.url,itFiscalBulletin,familyRuleReserve,...Object.values(guidanceReserves),...Object.values(programs).flatMap(p=>[p.primary,p.reserve])]);

@@ -1,3 +1,4 @@
+import {repaymentRule,readRuleSection} from './reference-rule.ts';
 import {approvedReferencePages} from './reference-directory-spec.ts';
 import {X509Certificate} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -379,6 +380,7 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
    const retrievedAt=new Date(at).toISOString();
    if(request.kind==='market_reference')return marketReference(request,date,fetcher,retrievedAt,onPartial);
    if(request.kind==='official_guidance'){
+    if(request.topic===repaymentRule.topic){const body=await bounded(fetcher,repaymentRule.url,{},'html',2_000_000);return readRuleSection(body,retrievedAt,clean)??error('FINANCIAL_SOURCE_RULE_NOT_VERIFIED');}
     const source=guidance[request.topic],html=await bounded(fetcher,source.url,{},'html'),title=clean(/<title[^>]*>([\s\S]*?)<\/title>/iu.exec(html)?.[1]??'');if(!title)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
     return {id:'s1',title:source.title,url:source.url,retrievedAt,facts:[{label:'Проверенная официальная страница',value:title.slice(0,240),unit:'text' as const}],notice:'Проверена доступность первичного источника. Сама ссылка не подтверждает применимость конкретной нормы. Для точного налога/страхового покрытия нужны период, статус и условия; числовые правила без проверки документа не подставляются.'};
    }

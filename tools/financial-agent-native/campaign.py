@@ -39,7 +39,7 @@ def new_state(sha,pkg,trial,cap,slots,ds,manifest,evidence):
     return {'version':'cashneuro-native-agent-campaign/1','sha':sha,'package':pkg,'trial':trial,'capRub':cap,'slots':slots,'datasets':ds,'manifest':manifest,'evidence':evidence,'jobs':[],'closed':{},'blocked':False}
 def execute(st,suites,unit,io):
     cap=atoms(st['capRub']);maximum=unit*st['slots'];need(maximum>0,'AGENT_ZERO_QUOTE')
-    usable=('PASS','REVIEW') if (st.get('trial'),st.get('package'))==('diag-advice-06','advice-v1') else ('PASS',)
+    usable=('PASS','REVIEW') if (st.get('trial'),st.get('package'))in (('diag-advice-06','advice-v1'),('diag-field-07','field-v1')) else ('PASS',)
     while True:
         if io.cancelled():return {'status':'CANCELLED_NO_NEW_DISPATCH','formalAcceptance':False}
         j=next((x for x in st['jobs'] if x['state']!='closed'),None)
@@ -77,7 +77,7 @@ def execute(st,suites,unit,io):
                     j['turns'][ident]={'status':'send_requested'};io.save(st);io.send(j,chat,ident,t)
                     rec=io.report(j);obs=next(r for r in rec['results'] if r['id']==ident)
                 need(obs['state']=='reconciled' and int(rec['heldAtoms'])==0 and spent+int(rec['spentAtoms'])<=cap,'AGENT_ACCOUNTING_RECONCILIATION_REQUIRED')
-                result={**(io.grade_response(s['id'],ix+1,t,obs) if st.get('trial') in ('diag-advice-04','diag-advice-05','diag-advice-06') and st['package']=='advice-v1' else grade(t,obs)),'case':s['id'],'turn':ix+1,'observed':obs};j['turns'][ident]=result;io.save(st);io.emit(result);failed=result['status'] not in usable
+                result={**(io.grade_response(s['id'],ix+1,t,obs) if st.get('trial') in ('diag-advice-04','diag-advice-05','diag-advice-06') and st['package']=='advice-v1' or (st.get('trial'),st['package'])==('diag-field-07','field-v1') else grade(t,obs)),'case':s['id'],'turn':ix+1,'observed':obs};j['turns'][ident]=result;io.save(st);io.emit(result);failed=result['status'] not in usable
         rec=io.report(j);need(int(rec['projectSpentAtoms'])==spent+int(rec['spentAtoms']) and int(rec['projectHeldAtoms'])==int(rec['heldAtoms'])==0 and all(r['state'] in ('reconciled','unseen') for r in rec['results']) and spent+int(rec['spentAtoms'])<=cap,'AGENT_ACCOUNTING_RECONCILIATION_REQUIRED')
         # Retire authorization and absent/skipped requests before the unused
         # headroom can be made available to another group.
@@ -107,7 +107,9 @@ def validate_root_plan(p,j,st,tariff,bound,picks,fixture,owner,now,*,targeted=Fa
     uid,gen,rev,gr,seal,parent,cohort=fixture;need(uid==owner and str(uuid.UUID(gen))==gen and str(uuid.UUID(st['campaignId']))==st['campaignId'] and str(uuid.UUID(j['run']))==j['run'] and j['run']!=st['campaignId'],'AGENT_FROZEN_DATASET_CHANGED')
     a=dt.datetime.fromisoformat(p['startsAt']);b=dt.datetime.fromisoformat(p['expiresAt'])
     need(dt.datetime.fromisoformat(st['campaignStartsAt'])<=a<=now<b<=dt.datetime.fromisoformat(st['campaignExpiresAt']) and b-a<=dt.timedelta(minutes=110,seconds=1),'AGENT_DRAFT_EXPIRED_NO_SEND')
-    if targeted and st.get('trial')=='diag-advice-06':
+    if targeted and st.get('trial')=='diag-field-07':
+        need(st['package']=='field-v1' and st['slots']==2 and st['capRub']=='18.35' and not st.get('webDigest') and 0<len(req)<=2 and j['ds'] in ('goal_history','standard_ledger','credit_ledger') and st['questionCorpusSha256']=='9ad9a2e0e29e0c11dba647db499803bf269cbf73ced590239f30330747faf3a5','AGENT_FIELD_SCOPE_DENIED')
+    elif targeted and st.get('trial')=='diag-advice-06':
         allowed={'risk-horizon','six-million-no-history','year-vs-quarter','deposit-capitalization','deadline-gap','loan-principal-interest'}
         need(st['package']=='advice-v1' and st['slots']==2 and st['capRub']=='23.30' and not st.get('webDigest') and 0<len(req)<=4 and all(c['id'] in allowed for c in picks),'AGENT_FOCUSED_SCOPE_DENIED')
     elif targeted:need(st['package'] in ('smoke-v1','advice-v1') and (st['package']=='smoke-v1' or st['trial'] in ('diag-advice-01','diag-advice-02','diag-advice-03','diag-advice-04','diag-advice-05') and atoms(st['capRub'])<=(33050000000 if st['trial']=='diag-advice-05' else 44860000000 if st['trial']=='diag-advice-04' else 54140000000 if st['trial']=='diag-advice-03' else 64600000000 if st['trial']=='diag-advice-02' else 74060000000)) and not st.get('webDigest') and 0<st['slots']<=3 and len(req)<=4 and atoms(st['capRub'])<=100*ATOM,'AGENT_TARGETED_SCOPE_DENIED')

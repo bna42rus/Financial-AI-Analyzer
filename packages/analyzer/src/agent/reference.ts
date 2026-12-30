@@ -1,6 +1,6 @@
 import {calculatorRublesMinor} from '../calculators.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
-import {financialSourceSchema,marketReferenceSchema,parseFinancialSourceRequest,sourceEvidenceChronology,uniqueSourceFact,type VerifiedSource,type FinancialSourceRequest,type FinancialSourcesResult} from '../financial-sources.ts';
+import {financialSourceSchema,regulatedGuidanceSchema,marketReferenceSchema,parseFinancialSourceRequest,sourceEvidenceChronology,uniqueSourceFact,type VerifiedSource,type FinancialSourceRequest,type FinancialSourcesResult} from '../financial-sources.ts';
 import {canonicalFinancial} from '../next/financial-equality.ts';
 import {assertSameAgentBasis,type AgentBasis,type NewFact} from './facts.ts';
 import {resultSummary,type ToolAdapter} from './registry.ts';
@@ -33,8 +33,8 @@ export function publishedReferenceScope(args:Record<string,unknown>|undefined){
 }
 export function referenceAdapter(basis:AgentBasis,sources:SourceBook,read:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>):ToolAdapter{
  // readReference does not implement bank_offers. Do not expose that schema here.
- const input={anyOf:[...financialSourceSchema.anyOf,marketReferenceSchema]};
- return {descriptor:{id:'sources.reference',version:'1',effect:'read',title:'Проверенные справочные данные',description:'Проверка значения по справочнику. market_reference возвращает опубликованный рыночный ориентир, не тариф конкретного договора. Для общего объяснения без таких утверждений не требуется.',inputSchema:input,outputSchema:resultSummary},
+ const input={anyOf:[...financialSourceSchema.anyOf,regulatedGuidanceSchema,marketReferenceSchema]};
+ return {descriptor:{id:'sources.reference',version:'1',effect:'read',title:'Проверенные справочные данные',description:'Датированная официальная справка: consumer_credit_repayment — применимость платы за досрочный возврат потребительского кредита в РФ. market_reference возвращает опубликованный рыночный ориентир, не тариф конкретного договора. Для общего объяснения без таких утверждений не требуется.',inputSchema:input,outputSchema:resultSummary},
   parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)throw new TypeError('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,input);return parseFinancialSourceRequest(c.args);},
   async execute(raw,x){
    const request=raw as FinancialSourceRequest;const result=await read(request);
@@ -51,7 +51,7 @@ export function referenceAdapter(basis:AgentBasis,sources:SourceBook,read:(reque
      const money=f.unit==='money'&&typeof f.minor==='string'&&/^-?(0|[1-9]\d{0,31})$/.test(f.minor);
      const rate=f.unit==='percent'&&request.kind==='market_reference'&&request.product==='deposit'&&/(?:ставк|годов)/iu.test(f.label)
       ?/^(\d{1,2}(?:[.,]\d{1,2})?)\s*%(?: годовых)?$/iu.exec(f.value.trim()):null;
-     facts.push({label:f.label,value:rate?calculatorRublesMinor(rate[1]!):money?f.minor!:f.value,unit:rate?'percent':money?'money':'text',coverage:rate?'conditional':'exact',sourceKind:'public',dependencies:[],sourceRefs:[source],...(rate?{bindFields:['annualRatePercent']}:{})});
+     facts.push({...(request.kind==='official_guidance'?{meaning:'observation' as const}:{}),label:f.label,value:rate?calculatorRublesMinor(rate[1]!):money?f.minor!:f.value,unit:rate?'percent':money?'money':'text',coverage:rate?'conditional':'exact',sourceKind:'public',dependencies:[],sourceRefs:[source],...(rate?{bindFields:['annualRatePercent']}:{})});
     }
    }
    return {status:facts.length?'ok':'unavailable',facts,warnings:facts.length?[]:['AGENT_SOURCE_UNAVAILABLE']};

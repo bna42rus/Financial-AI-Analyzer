@@ -1,3 +1,4 @@
+import {repaymentRule} from './reference-rule.ts';
 import {randomUUID} from 'node:crypto';
 import type {Pool} from 'pg';
 import {parseFinancialSourceRequest,validSourceDay,type FinancialSourcesResult} from '../../../packages/analyzer/src/financial-sources.ts';
@@ -44,6 +45,7 @@ export async function readReference(db:DB,raw:unknown,currentDate:string):Promis
   if(historical&&['key_rate','currency'].includes(id)){const q=await db.query('SELECT public_reference.request_history($1,$2::date) AS queued',[id,date]);return unavailable(q.rows[0]?.queued?'FINANCIAL_SOURCE_HISTORY_PENDING':'FINANCIAL_SOURCE_UNAVAILABLE');}
   return unavailable();
  }
+ if(id===repaymentRule.topic&&(s.incident_since||s.facts.default?.length!==1||s.facts.default?.[0]?.url!==repaymentRule.url||!s.facts.default?.[0]?.publishedDate||s.facts.default?.[0]?.facts.length!==1||s.facts.default[0].facts[0]?.value!==repaymentRule.scope+' '+repaymentRule.statement))return unavailable('FINANCIAL_SOURCE_RULE_NOT_VERIFIED');
  if(!ageOK(spec,s,date))return unavailable('FINANCIAL_SOURCE_STALE');
  const sources=structuredClone(r.kind==='currency'?s.facts[r.currency]:s.facts.default);if(!sources?.length)return unavailable('FINANCIAL_SOURCE_CURRENCY_UNKNOWN');
  // Keep source evidence dates intact; never mark an old quote retrieved today.

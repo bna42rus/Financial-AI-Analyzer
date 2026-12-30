@@ -5,14 +5,15 @@ from pathlib import Path
 TARGET='cashneuro-agent-targeted-diagnostic/1'
 def adapter(m,a):
  m.need(m.q==m.RELEASES/a.sha/'tools/financial-agent-native/staging_owner.py' and not m.hotfix and not m.installed,'TARGET_CURRENT_RELEASE_REQUIRED')
- broad=a.package=='advice-v1'
+ field=a.package=='field-v1';broad=field or a.package=='advice-v1'
  gate=m.load(m.q.with_name('registered_target_gate.py' if broad else 'target_gate.py'))
- version=gate.BROAD_VERSION if broad else gate.VERSION
- expected_tests=len(gate.BROAD_NAMES) if broad else 5
+ version=gate.spec(a.package)[2] if broad else gate.VERSION
+ expected_tests=len(gate.spec(a.package)[0]) if broad else 5
  def verify(tap,cases):
-    return gate.verify(tap,cases,'advice-v1') if broad else gate.verify(tap,cases)
+    return gate.verify(tap,cases,a.package) if broad else gate.verify(tap,cases)
  class Target(m.Native):
     def grade_response(self,case,ix,turn,obs):
+        if field:return m.load(m.q.with_name('field07.py')).grade(case,ix,turn,obs)
         m.need(broad and a.trial in ('diag-advice-04','diag-advice-05','diag-advice-06'),'AGENT_TARGETED_SCOPE_DENIED')
         if getattr(self,'recoveryOld',None) and case=='deadline-gap':
             m.need(ix==1 and turn==next(c for c in self.cases['goal_history'] if c['id']==case)['turns'][1],'AGENT_RECOVERY_SUFFIX_CHANGED')
@@ -26,7 +27,7 @@ def adapter(m,a):
     def node(self,mode,obj):
         return super().node({'draft':'targeted-draft','report':'targeted-report'}.get(mode,mode),obj)
     def emit(self,r):
-        if getattr(self,'recoveryOld',None) or a.trial=='diag-advice-06':
+        if getattr(self,'recoveryOld',None) or a.trial in ('diag-advice-06','diag-field-07'):
             o=r['observed'];return m.show({'case':r['case'],'turn':2 if getattr(self,'recoveryOld',None) and r['case']=='deadline-gap' else r['turn'],'status':r['status'],'calls':o['calls'],'spentRub':str(m.core.D(o['spentAtoms'])/m.core.ATOM),'privateAnswerSaved':True})
         return super().emit(r)
     def capacity(self,ds,remaining):
@@ -34,7 +35,7 @@ def adapter(m,a):
         if not broad:return base
         # A diagnostic grant binds at most four requests. Constrain planning
         # as well as root publication without changing the historical executor.
-        return min(base,4*a.slots*int(self.node('unit',dict(price=self.price))['quoteAtoms']))
+        return min(base,(2 if field else 4)*a.slots*int(self.node('unit',dict(price=self.price))['quoteAtoms']))
     def inventory(self,ds,**scope):
         if ds=='empty_workspace' and getattr(self,'retainedCampaign',None):scope['retainedCampaign']=self.retainedCampaign
         return super().inventory(ds,**scope)
@@ -42,12 +43,13 @@ def adapter(m,a):
         m.need(type(h)is str and re.fullmatch('[a-f0-9]{64}',h),'AGENT_TARGETED_PROOF_REQUIRED')
         raw=m.read(m.PERMITS/('agent-targeted-proof-'+h+'.json'),16384);p=json.loads(raw)
         m.need(m.sha(raw)==h and p['version']==version and p['releaseSha']==self.a.sha and p['sourceSha256']==self.source and p['manifestSha256']==self.meta['manifestSha256'] and p['tests']==expected_tests and p['paidProviderCalls']==0 and p['formalAcceptance'] is False and p['method']=='isolated-loopback-pg18-synthetic' and re.fullmatch('[a-f0-9]{64}',p['testLogSha256']),'AGENT_TARGETED_PROOF_INVALID')
+        if field:m.need(p.get('questionCorpusSha256')==self.meta['questionCorpusSha256'],'AGENT_FIELD_CORPUS_CHANGED')
         age=dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(p['completedAt']);m.need(dt.timedelta()<=age<dt.timedelta(days=1),'AGENT_TARGETED_PROOF_EXPIRED')
         log=m.read(m.STATE/a.sha/('targeted-log-'+p['testLogSha256']+'.json'));tap=json.loads(log)['tap'].encode()
         m.need(m.sha(tap)==p['testLogSha256'] and verify(tap,self.cases)==p['rows'],'AGENT_TARGETED_TRANSCRIPT_INVALID')
         return h
     def evidence(self,preferred=None):
-        self.active();directory=m.private(m.private(m.STATE)/a.sha);marker=directory/('targeted-proof-index.json' if a.package=='smoke-v1' else 'targeted-advice-proof-index.json')
+        self.active();directory=m.private(m.private(m.STATE)/a.sha);marker=directory/('targeted-proof-index.json' if a.package=='smoke-v1' else 'targeted-field-proof-index.json' if field else 'targeted-advice-proof-index.json')
         fd=os.open(directory/'targeted-proof.lock',os.O_CREAT|os.O_NOFOLLOW|os.O_RDWR,0o600)
         try:
             try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -57,9 +59,9 @@ def adapter(m,a):
                 h=json.loads(m.read(marker))['proof']
                 try:return self.check_proof(h)
                 except ValueError as e:
-                    if str(e)!='AGENT_TARGETED_PROOF_EXPIRED' or a.mode!='prepare-fixtures' and not (a.trial=='diag-advice-06' and a.mode=='run' and not self.file.exists()):raise
-            m.need(a.mode=='prepare-fixtures' or getattr(a,'recover',False) or a.trial=='diag-advice-06' and a.mode=='run','AGENT_TARGETED_PROOF_REQUIRED')
-            m.show({'phase':'RUNNING_ISOLATED_TARGETED_TESTS','package':a.package,'registeredTurns':(28 if broad else 14),'paidCalls':0,'formalAcceptance':False})
+                    if str(e)!='AGENT_TARGETED_PROOF_EXPIRED' or a.mode!='prepare-fixtures' and not (a.trial in ('diag-advice-06','diag-field-07') and a.mode=='run' and not self.file.exists()):raise
+            m.need(a.mode=='prepare-fixtures' or getattr(a,'recover',False) or a.trial in ('diag-advice-06','diag-field-07') and a.mode=='run','AGENT_TARGETED_PROOF_REQUIRED')
+            m.show({'phase':'RUNNING_ISOLATED_TARGETED_TESTS','package':a.package,'registeredTurns':(8 if field else 28 if broad else 14),'paidCalls':0,'formalAcceptance':False})
             tap,p=gate.isolated(self);self.active()
             m.write(directory/('targeted-log-'+p['testLogSha256']+'.json'),{'tap':tap.decode()},True)
             raw=(json.dumps(p,ensure_ascii=False,sort_keys=True,separators=(',',':'))+'\n').encode();h=m.sha(raw)

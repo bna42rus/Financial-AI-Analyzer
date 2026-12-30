@@ -1,3 +1,4 @@
+import {repaymentRule,readRuleSection} from './reference-rule.ts';
 import {bounded,clean,FinancialSourceError,marketReference,nisContribution,familyReferences,readAnalyzerFinancialSources} from './financial-sources.ts';
 import {itFederalWindow,itFiscalBulletin,programs,type Program,type SourceSpec} from './reference-directory-spec.ts';
 import {validSourceDay,type VerifiedSource} from '../../../packages/analyzer/src/financial-sources.ts';
@@ -111,6 +112,7 @@ async function candidate(spec:SourceSpec,reserve:boolean,day:string,at:string,fe
  const url=reserve?spec.reserve!:spec.primary;
  if(spec.request.kind==='official_guidance'){
   const html=await bounded(fetcher,url,{},'html',2_000_000),text=clean(html),heading=clean(/<h1\b[^>]*>([\s\S]*?)<\/h1>/iu.exec(html)?.[1]??'');
+  if(spec.request.topic===repaymentRule.topic){const s=readRuleSection(html,at,clean);if(!s||url!==s.url)throw new FinancialSourceError('FINANCIAL_SOURCE_RULE_NOT_VERIFIED');return {default:[s]};}
   const anchors={tax_deposits:/вклад|процентн.{0,18}доход/iu,tax_deductions:/налогов.{0,12}вычет/iu,deposit_insurance:/страхован.{0,18}вклад/iu,credit_insurance:/страхо[вх]/iu,investment_risks:/инвестор|ценны.{0,8}бумаг/iu};
   if(!heading||!anchors[spec.request.topic].test(text))invalid();
   return {default:[{id:'s1',url,title:spec.title,retrievedAt:at,facts:[{label:'Проверенный официальный раздел',value:heading.slice(0,200),unit:'text'}],notice:'Справочный материал. Числовые нормы и их применимость к вашему случаю не проверены.'}]};

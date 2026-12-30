@@ -145,7 +145,7 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
   for(const s of prior.citations??[]){const id=tools.sources.add(basis,{...s,id:s.ref,facts:[]});sourceMap.set(s.ref,id);}
   for(const f of prior.facts??[]){
    // An illustrative, unadopted option is not a remembered budget.
-   if(f.outputKey?.startsWith('conditional_monthly_')||f.outputKey==='conditional_adjusted_surplus')continue;
+   if(f.outputKey?.startsWith('illustrative_')||f.outputKey?.startsWith('conditional_monthly_')||f.outputKey==='conditional_adjusted_surplus')continue;
    if(f.dependencies.some(d=>!refMap.has(d))||f.sourceRefs.some(r=>!sourceMap.has(r)))continue;
    const already=tools.facts.list(basis).find(k=>k.queryKey===f.queryKey&&k.observationKey===f.observationKey&&k.scenarioMonths===f.scenarioMonths&&k.direction===f.direction&&k.scopeLabel===f.scopeLabel&&k.comparisonKey===f.comparisonKey&&k.method===f.method&&k.meaning===f.meaning&&!k.wholeRef&&!f.wholeRef&&k.label===f.label&&k.unit===f.unit&&k.value===f.value&&k.sourceKind===f.sourceKind&&k.coverage===f.coverage&&canonicalFinancial(k.period)===canonicalFinancial(f.period)&&canonicalFinancial(k.bindFields)===canonicalFinancial(f.bindFields)&&k.dependencies.length===0&&f.dependencies.length===0&&k.sourceRefs.length===0&&f.sourceRefs.length===0);
    const id=already?.ref??tools.facts.add(basis,{...(f.queryKey?{queryKey:f.queryKey}:{}),...(f.observationKey?{observationKey:f.observationKey}:{}),...(f.scenarioMonths?{scenarioMonths:f.scenarioMonths}:{}),...(f.direction?{direction:f.direction}:{}),...(f.scopeLabel?{scopeLabel:f.scopeLabel}:{}),...(f.comparisonKey?{comparisonKey:f.comparisonKey}:{}),...(f.method?{method:f.method}:{}),...(f.wholeRef?{wholeRef:refMap.get(f.wholeRef)!}:{}),...(f.outputKey?{outputKey:f.outputKey}:{}),label:f.label,value:f.value,...(f.reserveBasis?{reserveBasis:f.reserveBasis}:{}),...(f.meaning?{meaning:f.meaning}:{}),...(f.parts?{parts:f.parts}:{}),...(f.bindKind?{bindKind:f.bindKind}:{}),unit:f.unit,coverage:f.coverage,sourceKind:f.sourceKind,bindFields:f.bindFields,period:f.period,dependencies:f.dependencies.map(d=>refMap.get(d)!),sourceRefs:f.sourceRefs.map(r=>sourceMap.get(r)!)});
@@ -186,6 +186,15 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  }
  const inheritedFlow=task==='income-stress'&&input.previous&&prior?.date===e.date&&mayPrepare(input.previous.question,'reserve-flow')&&closedWindow(input.previous.question,e.date)?.months===3&&!/[0-9«»\x22]|(?:банк|счет|категори|кроме|только|вместо|прошл|следующ|месяц|год)/iu.test(e.question);
  const prepared:{tool:string;args:Record<string,unknown>}[]=[];
+ // Optional comparison basis only. Unknown personal savings/rates remain
+ // unknown: these handles cannot bind a calculator operand or become user inputs.
+ if(!shifted&&!input.conflicts.length&&!input.unassigned.length&&evidence.goal&&role('targetRubles')&&role('months')&&!role('initialRubles')&&!role('annualRatePercent')){
+  const calc=safeCalc({kind:'savings_goal',targetRubles:rub(BigInt(role('targetRubles')!.value)),initialRubles:'0',months:Number(role('months')!.value),annualRatePercent:'0'});
+  const amount=calc&&sectionFacts({index:1,label:'Сценарный ориентир',calculation:calc}).find(f=>f.unit==='money'&&/пополн|взнос/i.test(f.label));
+  if(amount){const what=tools.facts.add(basis,{label:'Только для примера',value:'Начать с нуля и не учитывать доходность',outputKey:'illustrative_origin',unit:'text',coverage:'conditional',sourceKind:'assumption',dependencies:[],sourceRefs:[]});
+   tools.facts.add(basis,{label:'Если начать с нуля без процентов: взнос за месяц',outputKey:'illustrative_contribution',value:amount.value,unit:'money',coverage:'conditional',meaning:'forecast',sourceKind:'calculation',dependencies:[...refs('targetRubles','months'),what],sourceRefs:[]});
+  }
+ }
  if(!input.previous&&!shifted&&sourceByRole.get('incomeBasis')?.value==='На руки'&&!/(?:^|\s)(?:не|без|кроме|исключая|только)(?:\s|$)/iu.test(e.question)&&consultationIntent(e.question)&&!sourceByRole.has('annualRatePercent')&&tools.facts.list(basis).some(f=>f.sourceKind==='calculation'&&f.unit==='months'&&f.label.includes('базовый сценарий'))&&tools.registry.admitted('sources.reference','1')){
   prepared.push({tool:'sources.reference',args:{kind:'market_reference',product:'deposit'}});
  }

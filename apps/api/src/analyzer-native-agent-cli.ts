@@ -21,14 +21,14 @@ const bound=model.bound;
 const fail=(s:string):never=>{throw Error(s);};
 async function input(){const chunks:Buffer[]=[];let size=0;for await(const c of process.stdin){size+=c.length;if(size>18000000)fail('AGENT_INPUT_LIMIT');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString());}
 async function main(){
- const x=await input(),mode=process.argv[2],suites:Cases=x.package==='advice-v1'?definition.broad:x.package==='smoke-v1'?definition.datasets:fail('AGENT_REGISTERED_SUITE_REQUIRED');if(process.argv.length!==3)fail('AGENT_OPERATOR_ARGUMENT_INVALID');
+ const x=await input(),field=x.package==='field-v1',extra=field?await readFile(new URL('tools/financial-agent-native/field07.json',root)):null,mode=process.argv[2],suites:Cases=extra?JSON.parse(extra.toString()).datasets:x.package==='advice-v1'?definition.broad:x.package==='smoke-v1'?definition.datasets:fail('AGENT_REGISTERED_SUITE_REQUIRED');if(process.argv.length!==3)fail('AGENT_OPERATOR_ARGUMENT_INVALID');
  if(mode==='web-policy')return {digest:(await (await import('./analyzer-native-agent-grant.ts')).readNativeFreeWeb()).digest,networkRequests:0};
  if(mode==='unit')return {quoteAtoms:String(nativeAgentQuote(1,1,bound,tokenPrice(x.price)))};
  if(mode==='evidence'){verifyOfflineAcceptanceEvidence(await loadPublicAcceptanceFixtures(),x.evidence,x.sha);return {verified:true,planned:x.evidence.planned};}
  if(mode==='manifest'){const rows=Object.fromEntries(Object.entries(suites).map(([k,cs])=>[k,{scenarios:cs.length,turns:cs.flatMap(c=>c.turns).length}]));
-  return {version:nativeAgentVersion,manifestSha256,rows,bound,...(x.runtime?{sourceSha256:(await assistantRuntimeManifest()).sourceSha256}:{})};}
+  return {version:nativeAgentVersion,manifestSha256,...(extra?{questionCorpusSha256:nativeHash(extra)}:{}),rows,bound,...(x.runtime?{sourceSha256:(await assistantRuntimeManifest()).sourceSha256}:{})};}
  if(mode==='draft'||mode==='targeted-draft'){
-  const diag=mode==='targeted-draft';if(diag&&!(x.package==='smoke-v1'||x.package==='advice-v1'&&rubAmount(x.campaignCapRub)<=74060000000n&&!x.webPolicySha256))return fail('AGENT_TARGETED_SUITE_REQUIRED');
+  const diag=mode==='targeted-draft';if(field&&(!diag||x.campaignCapRub!=='18.35'||x.slots!==2||x.webPolicySha256||x.dataset==='empty_workspace'))return fail('AGENT_FIELD_SCOPE_DENIED');if(diag&&!(field||x.package==='smoke-v1'||x.package==='advice-v1'&&rubAmount(x.campaignCapRub)<=74060000000n&&!x.webPolicySha256))return fail('AGENT_TARGETED_SUITE_REQUIRED');
   const all=suites[x.dataset]??fail('AGENT_REGISTERED_SUITE_REQUIRED');const cs=all.filter(c=>x.ids?.includes(c.id));if(!cs.length||!Array.isArray(x.ids)||x.ids.length!==cs.length||!Array.isArray(x.chats)||cs.length!==x.chats.length)return fail('AGENT_REGISTERED_SUITE_REQUIRED');
   const req=cs.flatMap((c,i)=>c.turns.map((t,j)=>({id:x.chats[i].ids[j],chatId:x.chats[i].id,chatEpoch:x.chats[i].epoch,questionSha256:acceptanceQuestionHash(t.text),publicResearch:!!x.webPolicySha256&&t.expect==='source_or_explicit_limitation'})));
   const webPolicySha256=req.some(r=>r.publicResearch)?x.webPolicySha256:null,policy={...defaultNativeLimits(x.slots),maxExternalRequests:webPolicySha256?2:0},price=tokenPrice(x.price),quoteAtoms=String(nativeAgentQuote(req.length,x.slots,bound,price));

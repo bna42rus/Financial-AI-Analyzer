@@ -122,6 +122,7 @@ class Tests(unittest.TestCase):
         hook=b"(io.grade_response(s['id'],ix+1,t,obs) if st.get('trial') in ('diag-advice-04','diag-advice-05') and st['package']=='advice-v1' else grade(t,obs))"
         # Only focused-review grade propagation differs. Normalize the precise
         # audited grade hooks, not the network, money, permit or journal path.
+        state_machine=state_machine.replace(b"in (('diag-advice-06','advice-v1'),('diag-field-07','field-v1'))",b"==('diag-advice-06','advice-v1')").replace(b" or (st.get('trial'),st['package'])==('diag-field-07','field-v1') else grade",b" else grade")
         replacements=[
           (b"    usable=('PASS','REVIEW') if (st.get('trial'),st.get('package'))==('diag-advice-06','advice-v1') else ('PASS',)\n",b''),
           (b"if st.get('trial') in ('diag-advice-04','diag-advice-05','diag-advice-06')",b"if st.get('trial') in ('diag-advice-04','diag-advice-05')"),

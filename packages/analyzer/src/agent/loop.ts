@@ -19,7 +19,7 @@ import type {AgentStep} from './progress.ts';
 import type {Query} from '../registry.ts';
 import {canonicalFinancial,canonicalQuery} from '../next/financial-equality.ts';
 type Port={priorEvidence?:{pastObservation:'period_cashflow';balance:'not_established_by_flow'};contextCandidate?:{question:string;kind:'previous_user_topic_not_bound'}|null;deriveNative?:(results:readonly ToolResult[])=>{ref:string;label:string;note:string}|undefined;scopedDerivations?:boolean;changes?:readonly {status:'applied';remainingQuestion?:string;field:string;before:string;current:string;results:string[]}[];stockConcept?:boolean;positionFocus?:boolean;task?:import('./advice-basis.ts').AdvisoryTask;prepared?:readonly {tool:string;args:Record<string,unknown>}[];limits:AgentLimits;basis:AgentBasis;facts:AgentFacts;sources:SourceBook;registry:AgentRegistry;question:string;date:string;timezone:string;previous:unknown;
- scopes:{id:string;label:string}[];known:{field:string;ref:string;quote?:string;source?:'user_statement';conditional?:true;estimate?:true}[];initialSchemas:{tool:string;schema:unknown;kind?:string}[];missingFields:string[];consultation?:boolean;webPolicy?:string;restoreWeb?:(w:WebEvidence)=>void;deadline:number;
+ scopes:{id:string;label:string;exploratory?:boolean}[];known:{field:string;ref:string;quote?:string;source?:'user_statement';conditional?:true;estimate?:true}[];initialSchemas:{tool:string;schema:unknown;kind?:string}[];missingFields:string[];consultation?:boolean;webPolicy?:string;restoreWeb?:(w:WebEvidence)=>void;deadline:number;
  ask:(index:number,prompt:string,input:unknown)=>Promise<unknown>;guard:()=>Promise<void>;digest:(s:string)=>string;
  records:()=>readonly AgentStep[];record:(s:AgentStep)=>Promise<void>;now:()=>number};
 const safeCode=(e:unknown)=>e instanceof Error&&/^[A-Z][A-Z_0-9]{2,79}$/u.test(e.message)?e.message:'AGENT_TOOL_FAILED';
@@ -142,6 +142,10 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
   if(!p.positionFocus&&!p.stockConcept&&!requiredFacts.some(f=>f.parts?.length)){
    const totals=new Map<string,typeof requiredFacts[number]>();
    for(const r of observed.filter(r=>['ledger.query','ledger.details','calculator.run'].includes(r.toolId)&&['ok','partial'].includes(r.status))){
+    // An exploratory subtotal gathered to build a scenario is not itself a
+    // requested report. It stays in the ledger trace and may still be cited.
+    // Explicit/locked scopes and stand-alone reports keep their totals.
+    if(optionFacts.length&&r.toolId==='ledger.query'&&p.scopes.some(s=>s.exploratory&&s.id===delivered.get(r)?.args.scopeRef))continue;
     const f=r.facts.find(f=>f.method==='sum'&&f.unit==='money'&&f.period&&f.scopeLabel)||r.facts.find(f=>f.outputKey==='total'&&f.unit==='money'&&f.period&&f.scopeLabel);
     if(f)totals.set(f.queryKey??f.scopeLabel!,f);
    }
@@ -230,7 +234,7 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
     // Publish the exact completed operations even if the writer only asks a
     // question or uses a heading. Never treat a free numeral as its evidence.
     const refs=new Set(action.blocks.flatMap(b=>b.segments.flatMap(s=>'factRef'in s?[s.factRef]:[])));
-    if(optionFacts.slice(1).some(f=>refs.has(f.ref)))requiredFacts.push(...optionFacts,...optionFacts[1]!.dependencies.slice(1).map(ref=>p.facts.get(p.basis,ref)));
+    if(optionFacts.slice(1).some(f=>refs.has(f.ref)))requiredFacts.push(...optionFacts);
     const displayed=new Set([...refs].map(r=>p.facts.get(p.basis,r).observationKey??r));
     for(const f of requiredFacts){if(!displayed.has(f.observationKey??f.ref)){action.blocks.push({kind:'explanation',segments:[{factRef:f.ref}]});refs.add(f.ref);displayed.add(f.observationKey??f.ref);composed=true;joined++;}}
     if(refs.size)composed=true;
