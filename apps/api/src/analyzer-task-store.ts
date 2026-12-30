@@ -1,3 +1,4 @@
+import {requireNewAnalyzerAllowance} from './customer-ai-budget.ts';
 import type { Pool, PoolClient } from 'pg';
 import { object, uuid, choice } from '../../../packages/finance-core/src/model.ts';
 import { safeQuestion } from '../../../packages/analyzer/src/yandex-contract.ts';
@@ -104,6 +105,7 @@ export async function executeAnalyzerTask(pool: Pool, userId: string, value: unk
       if (existing.state === 'cancelled') throw new HttpError(409, 'AI_REQUEST_CANCELLED');
       return existing as Claim;
     }
+   await requireNewAnalyzerAllowance(db,userId);
     // Commercial tombstones prevent request-ID reuse after financial deletion.
     if ((await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 UNION ALL SELECT 1 FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2', [userId, id])).rowCount) throw new HttpError(409, 'ACTION_REUSED');
     const chat = (await db.query('SELECT epoch FROM finance.analyzer_chat WHERE user_id=$1 AND id=$2', [userId, chatId])).rows[0];

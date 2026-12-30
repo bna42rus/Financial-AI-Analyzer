@@ -78,3 +78,5 @@
 .legendPrincipal {background:var(--color-primary);opacity:.65}.legendInterest {background:#e9a23b;border-style:dashed!important}.legendExtra {background:#42a68a}
 
 .layout .answerActions{gap:.65rem 1rem;flex-wrap:wrap}
+
+.resultLead{font:inherit;line-height:1.45;margin:0}.resultLead strong{font-weight:600}

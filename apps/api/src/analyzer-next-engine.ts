@@ -187,7 +187,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
   if(pendingRegistry||revisionRegistry||localRegistryRequest?.kind==='plan'||registryReferenceSignal(env.question)&&!localRegistryRequest)env.registrySnapshot=await within(db=>timed('readMs',()=>obligationRegistrySnapshot(db,userId,env.dataRevision)));
   const execution=await executeNextTurn(session,env,()=>observed(provider.forNextRequest()),journal,()=>within(async()=>{}),
    (query,task,modelVersion)=>within(db=>read(db,query,modelVersion,task.parent!==null)), 'allow',{
-    ...(journal.receipt.agent?{wantsAgent:(i:import('../../../packages/analyzer/src/next/intent.ts').Intent|undefined)=>handOffToAgent(env.question,i,ctx)}:{}),
+    ...(journal.receipt.agent?{wantsAgent:(i:import('../../../packages/analyzer/src/next/intent.ts').Intent|undefined,whole:boolean)=>handOffToAgent(i,ctx,whole)}:{}),
     refreshEvidence:(previous,currentIds)=>within(async db=>{
      // The old answer and dependencies belong to the authenticated chat.
      // Return only aggregate journal evidence; no private fields, IDs or
@@ -290,7 +290,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    }).catch(async error=>{
     const policy=journal.receipt.agent;if(!policy||!(error instanceof FinancialAgentHandoff))throw error;
     const deadline=performance.now()+Math.max(0,policy.turnDeadlineMs-Math.max(0,Date.now()-calendar.now.getTime()));
-    return executeAgentTurn(ctx,error.local,error.scopedIntent,observed(provider.forNextRequest()),deadline,web);
+    return executeAgentTurn(ctx,error.local,error.scopedIntent,observed(provider.forNextRequest()),deadline,web,error.unresolvedScope);
    });
   timings.serverWallBeforeCommitMs=Math.round(performance.now()-received);
   if(journal.receipt.route)timings.routeReason=journal.receipt.route.reason;

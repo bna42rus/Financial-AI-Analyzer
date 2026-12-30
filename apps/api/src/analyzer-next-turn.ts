@@ -116,9 +116,9 @@ type GraphRun=Parameters<import('../../../packages/analyzer/src/next/tasks.ts').
 export type NextDiagnosticCode=WireNormalization|WireIssue|InterpretationDetail|'bare_intent_v1'|'invalid_wire'|'missing_evidence'|'confirmed_truncation'|'semantic_contradiction'|'review_invalid'|'review_reject';
 export type NextReviewDecision='not_reached'|'local_grammar'|'server_proof'|'model_review';
 export class FinancialAgentHandoff extends Error{
- constructor(readonly local:Intent|undefined,readonly scopedIntent:Intent|undefined){super('FINANCIAL_AGENT_HANDOFF');}
+ constructor(readonly local:Intent|undefined,readonly scopedIntent:Intent|undefined,readonly unresolvedScope=false){super('FINANCIAL_AGENT_HANDOFF');}
 }
-export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{wantsAgent?:(local:Intent|undefined)=>boolean;ordinaryAbstention?:true;conditionProof?:(rule:'source_goal_roles_v1'|'source_calculator_edits_v1'|'saved_pair_metric_v1'|'fresh_operand_terms_v1')=>void;reviewRisk?:(r:ReviewRisk)=>void;entityNames?:(question:string)=>Promise<ExtraEntities>;refreshEvidence?:(previous:ReadTask,currentDependencyIds:string[])=>Promise<string>;classification?:(request:ClassificationDialogRequest)=>Promise<{text:string;dependencyIds:string[]}>;strong?:()=>AssistantModel;weakReady?:boolean;weakRecovery?:boolean;diagnose?:(code:NextDiagnosticCode,stage?:'retry')=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[];scopedContextAccepted?:true}>;savingsFollowup?:(request:SavingsFollowup,prior:SavingsReviewPrior|null)=>Promise<SavingsReviewResult>;monthlyReport?:(request:Extract<MonthlyFinancialReport,{kind:'month'}>,global:Environment['global'])=>Promise<{answer:Answer;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget:boolean|undefined,parentBound:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void,onEvidence:(ids:readonly string[])=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest,freshBankTerms?:true)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>;obligations?:(request:NonNullable<ReturnType<typeof obligationDialogRequest>>)=>Promise<ObligationDialogResult>;registryRead?:(request:RegistryReadRequest)=>Promise<ObligationDialogResult>}){
+export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{wantsAgent?:(local:Intent|undefined,whole:boolean)=>boolean;ordinaryAbstention?:true;conditionProof?:(rule:'source_goal_roles_v1'|'source_calculator_edits_v1'|'saved_pair_metric_v1'|'fresh_operand_terms_v1')=>void;reviewRisk?:(r:ReviewRisk)=>void;entityNames?:(question:string)=>Promise<ExtraEntities>;refreshEvidence?:(previous:ReadTask,currentDependencyIds:string[])=>Promise<string>;classification?:(request:ClassificationDialogRequest)=>Promise<{text:string;dependencyIds:string[]}>;strong?:()=>AssistantModel;weakReady?:boolean;weakRecovery?:boolean;diagnose?:(code:NextDiagnosticCode,stage?:'retry')=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[];scopedContextAccepted?:true}>;savingsFollowup?:(request:SavingsFollowup,prior:SavingsReviewPrior|null)=>Promise<SavingsReviewResult>;monthlyReport?:(request:Extract<MonthlyFinancialReport,{kind:'month'}>,global:Environment['global'])=>Promise<{answer:Answer;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget:boolean|undefined,parentBound:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void,onEvidence:(ids:readonly string[])=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest,freshBankTerms?:true)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>;obligations?:(request:NonNullable<ReturnType<typeof obligationDialogRequest>>)=>Promise<ObligationDialogResult>;registryRead?:(request:RegistryReadRequest)=>Promise<ObligationDialogResult>}){
   env={...env,marketSourcesOnly:true};
   const routeStarted=performance.now();
   const deadline=additional?.deadline??routeStarted+nextModelDeadlineMs;
@@ -172,6 +172,11 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    localText===env.question?planLedgerEntities(env,await names(),affirmed,hasRoute,namedOperation):null;
   if(roleScope?.status==='ask'){
    await authorize();recordRoutingTime();
+   // An unmatched mention is NOT itself a request to read financial records.
+   // Preserve the actual deterministic choice UI for multiple owned matches.
+   // Otherwise an available agent receives the original message with no read
+   // grant. This cannot expose a wider scope or create a synthetic choice.
+   if(!roleScope.options.length&&!affirmed.length&&localOnly===null&&additional?.wantsAgent?.(undefined,false))throw new FinancialAgentHandoff(undefined,undefined,true);
    if(roleScope.options.length)session.rememberLedgerEntityChoice({question:env.question,request:env.requestId,revision:env.dataRevision,access:env.accessRevision,global:env.global.revision,date:env.date,until:Date.now()+900000,selected:affirmed,options:roleScope.options});
    return ask('TASK_ENTITY_CHOICE_REQUIRED',roleScope.text,roleScope.options);
   }
@@ -477,14 +482,15 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const specialized=scoped&&!scoped.complete&&!hasRoute?proveSpecializedLedger(scoped,env,session.snapshot()):null;
   const authoritative=specialized&&isDeepStrictEqual(priorLocal,specialized.source)?specialized:null;
   const local=complete&&scoped?scoped.intent:scoped&&!scoped.complete&&priorLocal?.action==='read'?authoritative?.intent:priorLocal;
-  if(additional?.wantsAgent?.(local??undefined)){
-   // A compilable subset is NOT proof of the requested selection.
-   if(scoped&&!complete&&!authoritative&&!local) {
-    await authorize();const recognized=scoped.locked.filter(k=>k.quote).slice(0,5).map(k=>'«'+k.quote.slice(0,80)+'»').join(', ');
-    const next=/(?:дороже|дешевле|больше|меньше|выше|ниже|[<>≥≤])/iu.test(env.question)&&!scoped.locked.some(k=>k.field==='amount')?'Ограничение суммы относится к каждой операции или к итогу группы?':'Какое ещё условие, кроме распознанных, должно ограничивать выборку?';
-    return ask('TASK_READ_SCOPE_CONFLICT',(recognized?'Распознано: '+recognized+'. ':'')+next+' Более широкую сумму не считал.');
-   }
-   throw new FinancialAgentHandoff(local??undefined,complete&&scoped?scoped.intent:undefined);
+  // Local execution needs an attested complete read, a full calculator/composition
+  // grammar, or an exact reply to the current pending operation. A candidate
+  // alone cannot close a mixed request. Incomplete scopes have NO read grant.
+  const whole=!!local&&!!(complete||authoritative||composed||localProof?.proof||explicitCalculatorLocal||
+   (local.action==='calculate'||local.action==='read')&&isDeepStrictEqual(local,proveLocalTask(session.snapshot(),env)?.intent)||
+   local===refreshLocal||local===revisionLocal||local===switchLocal||local===clarification||
+   local.action==='propose'||local.binding.mode==='answer'&&freshCheckpoint.pending);
+  if(localOnly===null&&additional?.wantsAgent?.(local??undefined,whole)){
+   throw new FinancialAgentHandoff(undefined,complete&&scoped?scoped.intent:authoritative?.intent,!!scoped&&!complete&&!authoritative);
   }
   recordRoutingTime();
   if(localOnly!==null&&!local){

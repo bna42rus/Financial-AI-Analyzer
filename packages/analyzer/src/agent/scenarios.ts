@@ -31,6 +31,18 @@ export function currentDerivation(id:string,facts:readonly AgentFact[]){
 }
 /** Caller proves comparability and shared basis for the particular decision.
  * Same currency is not sufficient to compare *income* and *capital*. */
+export function portionAdapter():ToolAdapter{
+ const schema={type:'object',additionalProperties:false,required:['base','percent'],properties:{base:ref,percent:ref}};
+ return {descriptor:{id:'scenario.portion',version:'1',title:'Процент от суммы',description:'Посчитать часть подтверждённой суммы по указанному пользователем проценту. Это величина изменения, не новый остаток и не фактическая операция.',effect:'calculate',inputSchema:schema,outputSchema:resultSummary},
+  parse(c,x){assertClosedSchema(c.args,schema);if(c.bindings.length)throw Error('AGENT_BINDING_CONFLICT');
+   const a=x.facts.get(x.basis,c.args.base as string),p=x.facts.get(x.basis,c.args.percent as string);
+   if(a.unit!=='money'||a.sourceKind!=='ledger'||!a.period||!a.direction||!['sum','group_sum'].includes(a.method??'')||p.unit!=='percent'||p.sourceKind!=='user'||p.outputKey!=='stated_percentage')throw Error('AGENT_PERCENT_BASIS_INVALID');return {a,p};},
+  async execute(raw){const {a,p}=raw as {a:AgentFact;p:AgentFact};
+   const values:Fact[]=[{ref:a.ref,value:a.value,display:a.display,label:a.label,unit:'money'},{ref:p.ref,value:p.value,display:p.display,label:p.label,unit:'percent'}];
+   const result=deriveReportFact({kind:'derive',operation:'percentage',left:a.ref,right:{ref:p.ref},label:'Доля от суммы'},1,values).value;
+   return {status:a.coverage==='partial'?'partial':'ok',facts:[{outputKey:'portion_amount',label:'Доля от суммы: '+a.label,value:String(result),unit:'money',method:'percentage',meaning:'forecast',sourceKind:'calculation',coverage:a.coverage==='partial'?'partial':'conditional',period:a.period,dependencies:[a.ref,p.ref],sourceRefs:[]}],warnings:[]};}
+ };
+}
 export function scenarioAdapters(comparable:(a:AgentFact,b:AgentFact,op:Operation)=>boolean):ToolAdapter[]{
  return (['compose','compare'] as const).map(mode=>{
   const input={type:'object',properties:{op:{type:'string',enum:mode==='compare'?['difference','ratio']:operations},left:ref,right:ref},required:['op','left','right'],additionalProperties:false};

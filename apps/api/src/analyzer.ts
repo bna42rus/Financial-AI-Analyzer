@@ -1,3 +1,4 @@
+import {requireNewAnalyzerAllowance} from './customer-ai-budget.ts';
 import type { ObserveBankContributors, ObserveMetricContributors } from '../../../packages/analyzer/src/analysis.ts';
 import {groupPredicate} from '../../../packages/analyzer/src/group-filter.ts';
 import {maxCompositionSections} from '../../../packages/analyzer/src/next/independent-composition.ts';
@@ -70,6 +71,9 @@ export async function analyzerQuery(db:PoolClient,userId:string,value:unknown,ad
  if(prior?.kind==='recognition')throw new HttpError(409,'CONTEXT_UNAVAILABLE');
  const previous=await readOwnedLegacyAnalyzerMessage(db,userId,id);
  if(previous){if(previous.kind!=='legacy'||stableJSON(previous.request)!==stableJSON(request))throw new HttpError(409,'ACTION_REUSED');return {id,answer:previous.answer,quota:await analyzerQuota(db,userId,!!yandex)};}
+ // Preserve the established journal route for an existing provider request.
+ const ownedAttempt=(await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 LIMIT 1',[userId,id])).rowCount;
+ if(!ownedAttempt)await requireNewAnalyzerAllowance(db,userId);
  const chat=(await db.query(`SELECT c.id,COALESCE(${retiredRecognitionHeadSql('a')},false) AS retired
   FROM finance.analyzer_chat c LEFT JOIN finance.assistant_conversation a
     ON (a.user_id,a.chat_id,a.chat_epoch)=(c.user_id,c.id,c.epoch)

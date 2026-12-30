@@ -122,6 +122,9 @@ class Tests(unittest.TestCase):
         hook=b"(io.grade_response(s['id'],ix+1,t,obs) if st.get('trial') in ('diag-advice-04','diag-advice-05') and st['package']=='advice-v1' else grade(t,obs))"
         # Only focused-review grade propagation differs. Normalize the precise
         # audited grade hooks, not the network, money, permit or journal path.
+        addition=b"('diag-route-08','route-v1'),('diag-authority-09','authority-v1')"
+        self.assertEqual(state_machine.count(addition),2)
+        state_machine=state_machine.replace(addition,b"('diag-route-08','route-v1')")
         state_machine=state_machine.replace(b"in (('diag-advice-06','advice-v1'),('diag-field-07','field-v1'),('diag-route-08','route-v1'))",b"in (('diag-advice-06','advice-v1'),('diag-field-07','field-v1'))").replace(b"(st.get('trial'),st['package'])in (('diag-field-07','field-v1'),('diag-route-08','route-v1')) else grade",b"(st.get('trial'),st['package'])==('diag-field-07','field-v1') else grade")
         state_machine=state_machine.replace(b"in (('diag-advice-06','advice-v1'),('diag-field-07','field-v1'))",b"==('diag-advice-06','advice-v1')").replace(b" or (st.get('trial'),st['package'])==('diag-field-07','field-v1') else grade",b" else grade")
         replacements=[

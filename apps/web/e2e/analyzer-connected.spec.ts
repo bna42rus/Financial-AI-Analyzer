@@ -25,7 +25,7 @@ let server:ViteDevServer,base:string;
 test.beforeAll(async()=>{server=await createServer({root:fileURLToPath(new URL('..',import.meta.url)),cacheDir:fileURLToPath(new URL('../node_modules/.vite-overview-'+process.pid,import.meta.url)),server:{host:'127.0.0.1',port:0},define:{'import.meta.env.VITE_API_ORIGIN':JSON.stringify('http://127.0.0.1:3000')}});await server.listen();base=server.resolvedUrls!.local[0]!;});
 test.afterAll(async()=>{await server?.close();});
 type SyntheticNativeReply = (body:PendingTask,state:FinanceState,quota:Quota)=>TaskReply;
-async function setup(page:Page,beforeOpen?:()=>Promise<void>,customerBudget?:{limit:number;remaining:number;extra:number;resetAt:string},nativeReply?:SyntheticNativeReply,replay?:NativeReplayRow){await page.clock.setFixedTime(new Date('2026-09-10T12:00:00Z'));const consoleKeys:string[]=[];page.on('console',m=>{if(m.text().includes('same key'))consoleKeys.push(m.text());});const detail=syntheticDetail(),category=crypto.randomUUID(),other=crypto.randomUUID(),op={...detail.projection,classification:detail.semantics,comment:''};op.date={precision:'day',date:'2026-09-03'};op.amountMinor='-10000';op.parts=op.parts.map(p=>({...p,amountMinor:'-10000',categoryId:category,role:'expense' as const,included:true}));op.classification.category.value=category;op.classification.merchant.value='Synthetic shop';op.reviewReasons=[];const second=structuredClone(op);second.id=crypto.randomUUID();second.amountMinor='-20000';second.parts[0]!.amountMinor='-20000';second.parts[0]!.categoryId=other;second.classification.category.value=other;second.classification.merchant.value='Synthetic shop plus';second.date={precision:'day',date:'2026-09-05'};
+async function setup(page:Page,beforeOpen?:()=>Promise<void>,customerBudget?:{limit:number;remaining:number;extra:number;resetAt:string;exhausted?:boolean;awaitingSettlement?:boolean},nativeReply?:SyntheticNativeReply,replay?:NativeReplayRow){await page.clock.setFixedTime(new Date('2026-09-10T12:00:00Z'));const consoleKeys:string[]=[];page.on('console',m=>{if(m.text().includes('same key'))consoleKeys.push(m.text());});const detail=syntheticDetail(),category=crypto.randomUUID(),other=crypto.randomUUID(),op={...detail.projection,classification:detail.semantics,comment:''};op.date={precision:'day',date:'2026-09-03'};op.amountMinor='-10000';op.parts=op.parts.map(p=>({...p,amountMinor:'-10000',categoryId:category,role:'expense' as const,included:true}));op.classification.category.value=category;op.classification.merchant.value='Synthetic shop';op.reviewReasons=[];const second=structuredClone(op);second.id=crypto.randomUUID();second.amountMinor='-20000';second.parts[0]!.amountMinor='-20000';second.parts[0]!.categoryId=other;second.classification.category.value=other;second.classification.merchant.value='Synthetic shop plus';second.date={precision:'day',date:'2026-09-05'};
  const state:FinanceState={generation:detail.generation,revision:'1',accounts:[{id:detail.source.accountId,name:'Synthetic account',bankId:'tbank',type:'bank_account',analyticsEnabled:true,defaultVisible:true,loanMode:null}],mergedAccounts:[],categories:[{id:category,name:'Synthetic food',parentId:null,role:'expense',hidden:false},{id:other,name:'Synthetic other',parentId:null,role:'expense',hidden:false}],counterparties:[],rules:[],operations:[op,second],summary:aggregate([op,second])},views:any[]=[],calls:{path:string;body:Record<string,any>}[]=[],pending=new Map<string,Record<string,any>>();let blocked=false;const chats:Chat[]=[];let failNext=false,failActionNext=false;
  const quota:Quota={available:false,limit:null,used:0,remaining:null,periodStart:null,resetAt:null,warning:null};
  if(replay){
@@ -513,3 +513,34 @@ if(replayPath&&replayPin){
   expect(errors).toEqual([]);
  });
 }
+
+test('A9 UI: exhausted account keeps history and uses a single existing top-up dialog without resend',async({page})=>{
+ const allowance={limit:10,remaining:0,extra:0,resetAt:'2026-10-01T00:00:00Z',exhausted:true};let checks=0,settled=0,paymentConfirmed=false;
+ const h=await setup(page,async()=>{
+  await page.route('http://127.0.0.1:3000/finance/ai-packages',async route=>{
+   if(route.request().method()==='OPTIONS')return route.fallback();
+   checks++;await route.fulfill({headers:{'Access-Control-Allow-Origin':new URL(base).origin,'Access-Control-Allow-Credentials':'true'},json:{enabled:paymentConfirmed,pending:paymentConfirmed?[{id:'synthetic-existing-order',status:'pending',units:100,redirect:null}]:[],packages:[]}});
+  });
+  await page.route('http://127.0.0.1:3000/finance/ai-topup',async route=>{
+   if(route.request().method()==='OPTIONS')return route.fallback();
+   expect(route.request().postDataJSON()).toEqual({id:'synthetic-existing-order'});settled++;
+   Object.assign(allowance,{extra:100,exhausted:false});
+   await route.fulfill({headers:{'Access-Control-Allow-Origin':new URL(base).origin,'Access-Control-Allow-Credentials':'true'},json:{id:'synthetic-existing-order',units:100,status:'paid',redirect:null}});
+  });
+ },allowance);
+ const input=page.getByRole('textbox',{name:'Ваш финансовый вопрос'});
+ await expect(input).toBeDisabled();await expect(page.getByRole('button',{name:'Отправить вопрос'})).toBeDisabled();
+ await expect(page.getByText('Лимит ИИ исчерпан',{exact:true})).toBeVisible();
+ await page.getByRole('region',{name:'Лимит ИИ'}).getByRole('button',{name:'Докупить лимит'}).click();
+ const purchase=page.getByRole('dialog',{name:'Пополнить лимит Анализатора'});await expect(purchase).toBeVisible();await expect(page.getByRole('dialog')).toHaveCount(1);await purchase.getByRole('button',{name:'Закрыть',exact:true}).click();paymentConfirmed=true;
+ await page.getByRole('button',{name:'Лимит Анализатора',exact:true}).click();
+ await page.getByRole('dialog',{name:'Лимит Анализатора'}) .getByRole('button',{name:'Докупить лимит'}).click();const paid=page.getByRole('dialog',{name:'Оплата подтверждена'});await expect(paid).toBeVisible();await paid.getByRole('button',{name:'Понятно'}).click();await expect(input).toBeEnabled();await expect(purchase).toHaveCount(0);expect(checks).toBeGreaterThanOrEqual(2);expect(settled).toBe(1);
+ expect(h.calls.filter(c=>['/finance/analyzer-query','/finance/analyzer-task','/finance/ai-topup'].includes(c.path))).toHaveLength(0);
+});
+test('A9 UI: selected figures and ordinary explanations are visible; basis stays expandable',async({page})=>{
+ const h=await setup(page);const z=new Date().toISOString(),id=crypto.randomUUID();
+ h.chats.unshift({id,title:'Синтетическая разбивка',pinned:false,createdAt:z,modifiedAt:z,messages:[{id:crypto.randomUUID(),question:'На что уходят деньги?',createdAt:z,actionId:null,answer:{mode:'ai',registryVersion,text:'Тестовый ответ',advice:{version:'cashneuro-agent/1',status:'partial',blocks:[{kind:'conclusion',text:'По учтённым операциям за октябрь: 6 100 ₽.'},{kind:'explanation',prominent:true,text:'Продукты: 4 000 ₽; транспорт: 600 ₽.'},{kind:'recommendation',text:'Начните с продуктов.'}],basisNotes:['Период выписки: октябрь 2026 года.'],sources:[],unresolved:[],nextSteps:['Хотите разобрать крупные покупки?']}}}]});
+ await page.reload();const answer=page.getByRole('region',{name:'Ответ финансового помощника'});await expect(answer).toBeVisible();
+ await expect(answer.getByText(/6 100/)).toBeVisible();await expect(answer.getByText(/Продукты: 4 000/)).toBeVisible();await expect(answer.getByText('Хотите разобрать крупные покупки?')).toBeVisible();await expect(answer.getByText('Следующий шаг',{exact:true})).toHaveCount(0);
+ await expect(answer.getByText('Период выписки: октябрь 2026 года.')).toBeHidden();await answer.getByText('На чём основан вывод').click();await expect(answer.getByText('Период выписки: октябрь 2026 года.')).toBeVisible();
+});

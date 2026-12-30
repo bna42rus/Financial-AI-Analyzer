@@ -94,7 +94,7 @@ export function claimsSchema(refs:readonly string[],missing:readonly string[],co
  const subjects=accepted.length===1?literal:{anyOf:accepted};
  return {anyOf:[ordinary,obj({...others,ask:subjects},['kind','parts','ask'])]};
 }
-export type ClaimScope={noIntake?:boolean;limits?:readonly Boundary[];relations?:readonly ClaimRelation[];date?:string;getFact:(ref:string)=>AgentFact;dated:(ref:string)=>boolean;incompatible:(s:string)=>string|undefined;required:readonly string[]};
+export type ClaimScope={agency?:boolean;noIntake?:boolean;limits?:readonly Boundary[];relations?:readonly ClaimRelation[];date?:string;getFact:(ref:string)=>AgentFact;dated:(ref:string)=>boolean;incompatible:(s:string)=>string|undefined;required:readonly string[]};
 // Never discard an authored clause when attaching evidence. Inline handles are
 // mechanically checked and rendered with their authoritative label, not as a bare number.
 function segmentsFor(t:string,scope:AgentActionScope,c:ClaimScope):TrustedSegments {
@@ -218,7 +218,7 @@ const usedBoundaries:Boundary[]=[],parts=raw.parts as unknown[],issues:ClaimIssu
  if(Object.hasOwn(raw,'show')&&(raw.show!=='prepared'||!c.required.length))issues.push({code:'AGENT_PREPARED_NOT_AVAILABLE',path:'show'});
  // The server provides required evidence even if it wasn't explicitly
  // repeated. This is marked separately and never upgrades the model grade.
- let appended=0;for(const ref of c.required)if(!refs.has(ref)){scope.fact(ref);blocks.push({kind:'explanation',segments:[{factRef:ref}]});appended++;}
+ let appended=0;for(const ref of (!c.agency||raw.show==='prepared'?c.required:[]))if(!refs.has(ref)){scope.fact(ref);blocks.push({kind:'explanation',segments:[{factRef:ref}]});appended++;}
  check(authored>0,'AGENT_NO_SUPPORTED_CLAIMS');
  if(!blocks.some(b=>b.kind==='conclusion')){
   const first=blocks.find(b=>b.kind==='explanation');
@@ -248,14 +248,14 @@ const usedBoundaries:Boundary[]=[],parts=raw.parts as unknown[],issues:ClaimIssu
   if(validFollow(raw.next,'next'))next=[raw.next.trim()];
   else issues.push({code:'AGENT_OPTIONAL_NEXT_REMOVED',path:'next'});
  }
- if(!pending&&scope.missingField('ledger_scope')){
+ if(!c.agency&&!pending&&scope.missingField('ledger_scope')){
   pending={field:'ledger_scope',question:'Какую категорию, карту или банк выбрать для этой выборки?'};next=[pending.question];
  }
- if(!pending&&scope.missingField('amount_role')){
+ if(!c.agency&&!pending&&scope.missingField('amount_role')){
   pending={field:'amount_role',question:'Указанная сумма уже накоплена или её ещё предстоит собрать?'};next=[pending.question];
   blocks.unshift({kind:'conclusion',segments:[{text:'Если сумма уже есть, она уменьшает остаток цели; если её ещё предстоит собрать, это будущий взнос, а не имеющиеся деньги.'}]});appended++;
  }
- if(pending&&!blocks.some(b=>b.kind==='limitation'))blocks.push({kind:'limitation',segments:[{text:'Точный расчёт зависит от ответа на уточнение.'}]});
+ if(!c.agency&&pending&&!blocks.some(b=>b.kind==='limitation'))blocks.push({kind:'limitation',segments:[{text:'Точный расчёт зависит от ответа на уточнение.'}]});
  const action:Extract<AgentAction,{kind:'finish'}>={kind:'finish',version:agentVersion,blocks,sourceRefs:[],unresolved:[],nextSteps:next};
  return {action,errors:[] as ClaimIssue[],pending,claimMeta:{issues,authored,prose,factual,appended,usedBoundaries,review:[...review],reviewNotes}};
 }

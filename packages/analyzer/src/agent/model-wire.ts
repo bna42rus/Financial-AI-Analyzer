@@ -142,12 +142,14 @@ export function modelAction(raw:unknown,scope:AgentActionScope,catalog:Catalog,s
 
 // Optional, qualitative relationship on an existing action. No numeric
 // operands, filters, rights, confirmation or separate classifier can result.
-export function topicActionSchema(raw:ReturnType<typeof actionSchema>,offered:boolean):unknown{
- if(!offered)return raw;
+export function topicActionSchema(raw:ReturnType<typeof actionSchema>,offered:boolean,reportViews:readonly string[]=[]):unknown{
+ if(!offered&&!reportViews.length)return raw;
  const extend=(v:unknown):unknown=>{
   if(!obj(v))return v;
   if(Array.isArray(v.anyOf))return {...v,anyOf:v.anyOf.map(extend)};
-  return obj(v.properties)?{...v,properties:{...v.properties,topicLink:fieldFrom(['continue','independent'])}}:v;
+  if(!obj(v.properties))return v;
+  const finish=obj(v.properties.kind)&&Array.isArray(v.properties.kind.enum)&&v.properties.kind.enum.includes('finish');
+  return {...v,properties:{...v.properties,...(offered?{topicLink:fieldFrom(['continue','independent'])}:{}),...(finish&&reportViews.length?{report:fieldFrom(reportViews)}:{})}};
  };
  return extend(raw);
 }

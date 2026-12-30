@@ -24,3 +24,12 @@ test('discovery shrinks by exact calculator kind, explanation does not start a c
  for(const q of ['Как сравнить и посчитать мой платёж?','Как сравнить при ставке 10%?','Объясни разницу и сравни мои два сценария.'])assert.equal(methodQuestion(q),false);
  assert.ok(!discoveryMenu(entries,true).some(s=>s.tool.startsWith('calculator.')));assert.deepEqual((entries[0]!.schema as any).properties.kind.enum,['a','b']);
 });
+
+test('scalar local proof consumes the entire source, not a financial word or the last sentence alone',async()=>{
+ const {scalarSource}=await import('../src/agent/scalar-proof.ts');
+ const q='Если квартира 10 млн, а взнос 3,5 млн, какую сумму кредита использовать до комиссий?';
+ assert.equal(scalarSource(q),'principal');
+ assert.equal(scalarSource(q+' А как снизить платёж?'),undefined);
+ assert.equal(scalarSource('Сначала подбери страховку. '+q),undefined);
+ assert.equal(scalarSource('Если квартира 10 млн, а взнос 3,5 млн, какую сумму кредита использовать после комиссий?'),undefined);
+});

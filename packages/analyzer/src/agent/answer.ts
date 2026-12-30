@@ -4,24 +4,25 @@ import type {AgentAction} from './contracts.ts';
 import {agentVersion} from './contracts.ts';
 import type {AgentBasis,AgentFact,AgentFacts} from './facts.ts';
 import type {SourceBook} from './reference.ts';
-export type AdviceBlock={kind:'conclusion'|'explanation'|'recommendation'|'limitation';text:string};
+export type AdviceBlock={kind:'conclusion'|'explanation'|'recommendation'|'limitation';text:string;prominent?:true};
 export type AgentAdvice={version:typeof agentVersion;status:'complete'|'partial'|'clarify'|'unavailable';blocks:AdviceBlock[];
- sources:{title:string;url:string;retrievedAt:string;publishedDate?:string}[];nextSteps:string[];unresolved:string[]};
+ basisNotes?:string[];sources:{title:string;url:string;retrievedAt:string;publishedDate?:string}[];nextSteps:string[];unresolved:string[]};
 export type AgentMemo={version:typeof agentVersion;requestId:string;question:string;answer:string;date:string;dataRevision:string;accessRevision:string;globalRevision:number;
- status:AgentAdvice['status'];topicParent?:string;privateReadsDeclined?:true;rootQuestion?:string;scopeHash?:string;periods?:{source:string;period:{from?:string;through?:string}}[];selection?:{label:string;filter:import('../registry.ts').Query['filter']};facts?:AgentFact[];citations?:ReturnType<SourceBook['get']>[];field?:string;known:import('./input-evidence.ts').Known[]};
+ status:AgentAdvice['status'];publishedRefs?:readonly string[];topicParent?:string;privateReadsDeclined?:true;rootQuestion?:string;scopeHash?:string;periods?:{source:string;period:{from?:string;through?:string}}[];selection?:{label:string;filter:import('../registry.ts').Query['filter']};facts?:AgentFact[];citations?:ReturnType<SourceBook['get']>[];field?:string;known:import('./input-evidence.ts').Known[]};
 export type AgentTurnResult={advice:true;replayed:boolean;historical:boolean;understandingCalls:number;asOfRevision:string}&(
  {status:'completed';outcome:{kind:'agent_answer';requestId:string}}|{status:'ambiguous'|'partial'|'unavailable';code:string});
 export function describeParts(f:AgentFact){
  const row=(p:AmountPart):string=>p.label+' — '+factDisplay(p.value,'money')+(p.parts?.length?' (в том числе '+p.parts.map(row).join('; ')+')':'');
  return f.parts?.length?'Разбивка '+f.display+': '+f.parts.map(row).join('; ')+'.':undefined;
 }
-export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentBasis,facts:AgentFacts,book:SourceBook,typedCards=false,boundaries:readonly string[]=[]):AgentAdvice{
+export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentBasis,facts:AgentFacts,book:SourceBook,typedCards=false,boundaries:readonly string[]=[],compact=false):AgentAdvice{
  if(!a.blocks.some(b=>b.kind==='conclusion'))throw new TypeError('AGENT_CONCLUSION_MISSING');
  const used=new Map<string,AgentFact>();
  // Legacy linked references receive a labelled value without replacing their sentence.
  if(typedCards)a={...a,blocks:a.blocks.map(b=>({...b,segments:b.segments.flatMap((s):typeof b.segments=>
   'text'in s?[s]:[{text:facts.get(basis,s.factRef).label+': '},s])}))};
  const described=new Set<string>();
+ const routine='Вывод относится к учтённым операциям. Полнота личных данных не подтверждена.';
  const blocks=a.blocks.map(b=>({kind:b.kind,text:b.segments.map((seg,i,segments)=>{
   if('text'in seg){
    const prev=segments[i-1];if(!prev||!('factRef'in prev))return seg.text;
@@ -32,10 +33,10 @@ export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentB
  }).join('').trim()})).map((block,i)=>{
   const rows=a.blocks[i]!.segments.flatMap(v=>'factRef'in v?[facts.get(basis,v.factRef)]:[]);
   const scope=rows.filter(f=>f.sourceKind==='ledger'&&f.scopeLabel&&f.period&&f.unit==='money').map(f=>'Выборка: '+f.scopeLabel+' ('+f.period!.from+' — '+f.period!.through+').');
-  for(const name of new Set(scope))if(!described.has(name)){described.add(name);block.text+=' '+name;}
-  return block;
+  for(const name of new Set(scope))described.add(name);
+  return rows.length?{...block,prominent:true as const}:block;
  });
- for(const f of used.values()){const line=describeParts(f);if(line)blocks.push({kind:'explanation',text:line});}
+ for(const f of used.values()){const line=describeParts(f);if(line)blocks.push({kind:'explanation',text:line,...(compact?{prominent:true as const}:{})});}
  if(blocks.some(b=>!b.text))throw new TypeError('AGENT_EMPTY_ANSWER');
  // Carry the actual hypothetical inputs and source dates through derived
  // results. Do not hide a chosen rate behind a generic “not guaranteed”.
@@ -46,8 +47,12 @@ export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentB
  const ids=new Set(a.sourceRefs);for(const f of used.values())for(const s of f.sourceRefs)ids.add(s);
  const sources=[...ids].map(ref=>{const {ref:_ref,...s}=book.get(basis,ref);return s;});
  const conditional=[...used.values()].some(f=>f.coverage==='conditional'&&(f.sourceKind!=='public'||usedAsInputs.has(f.ref))),partial=[...used.values()].some(f=>f.coverage==='partial'||f.coverage==='unknown');
+ if(compact&&used.size&&blocks.some(b=>b.text===routine)){described.add(routine);for(let n=blocks.length-1;n>=0;n--)if(blocks[n]!.text===routine&&blocks.length>1)blocks.splice(n,1);}
  if(conditional&&!boundaries.includes('scenario_not_actual'))blocks.push({kind:'limitation',text:'Это сценарий при указанных условиях, а не гарантированный результат.'});
- if(partial&&!boundaries.includes('partial_not_complete'))blocks.push({kind:'limitation',text:'Расчёт опирается на доступные записи. Полнота данных не подтверждена.'});
- return {version:agentVersion,status:partial||a.unresolved.length?'partial':'complete',blocks,sources,nextSteps:a.nextSteps,unresolved:a.unresolved};
+ if(partial&&!boundaries.includes('partial_not_complete')){
+  if(compact&&[...used.values()].every(f=>f.sourceKind==='ledger'&&f.coverage!=='unknown'))described.add(routine);
+  else blocks.push({kind:'limitation',text:'Расчёт опирается на доступные записи. Полнота данных не подтверждена.'});
+ }
+ return {version:agentVersion,...(described.size?{basisNotes:[...described]}:{}),status:partial||a.unresolved.length?'partial':'complete',blocks,sources,nextSteps:a.nextSteps,unresolved:a.unresolved};
 }
 export function adviceText(v:AgentAdvice){return [...new Set([...v.blocks.map(b=>b.text),...v.unresolved,...v.nextSteps].map(s=>s.trim()).filter(Boolean))].join('\n\n');}
