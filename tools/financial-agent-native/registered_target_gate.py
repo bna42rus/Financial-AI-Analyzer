@@ -9,8 +9,8 @@ ENV={'LANG':'C.UTF-8','PATH':'/usr/bin:/bin','HOME':'/tmp','NODE_DISABLE_COLORS'
 def need(b,c):
  if not b:raise ValueError(c)
 def digest(data):return hashlib.sha256(data).hexdigest()
-BROAD_VERSION='cashneuro-advice-targeted-proof/5'
-BROAD_NAMES=(CHECK,'B1: archived Flash continuation with a confirmed month goes from API to publication unchanged')+tuple('B1: registered advice conversations through isolated HTTP and PostgreSQL: '+d for d in DS)+tuple('B2: archived advisory actions, native values and scoped evidence: '+d for d in DS)+tuple('B3: publication and scope contract with prior live actions: '+d for d in DS)+tuple('B4: public advice and nonblocking trace: '+d for d in DS)+('B4: admin drilldown binds receipt to published chat with fresh admin proof','B5: completed public read is reused, length retains only verified evidence','B5: monthly alternatives use a common scoped flow and are not adopted',)
+BROAD_VERSION='cashneuro-advice-targeted-proof/6'
+BROAD_NAMES=(CHECK,'B1: archived Flash continuation with a confirmed month goes from API to publication unchanged')+tuple('B1: registered advice conversations through isolated HTTP and PostgreSQL: '+d for d in DS)+tuple('B2: archived advisory actions, native values and scoped evidence: '+d for d in DS)+tuple('B3: publication and scope contract with prior live actions: '+d for d in DS)+tuple('B4: public advice and nonblocking trace: '+d for d in DS)+('B4: admin drilldown binds receipt to published chat with fresh admin proof','B5: completed public read is reused, length retains only verified evidence','B5: monthly alternatives use a common scoped flow and are not adopted','B6: scoped flow survives as context, not a balance or a new private read','B6: conditional recurring bases never bind capital and remain bound to observed period',)
 def spec(pkg):
  need(pkg in ('smoke-v1','advice-v1'),'TARGET_PACKAGE_INVALID')
  return (NAMES,14,VERSION) if pkg=='smoke-v1' else (BROAD_NAMES,28,BROAD_VERSION)
@@ -72,7 +72,7 @@ def cluster_suite(src,pg,node,clean_env,pkg='smoke-v1'):
   checked('PG_START',[pg/'pg_ctl','-D',data,'-l',d/'pg.log','-o',f"-h 127.0.0.1 -p {port} -k ''",'-w','start'],src,clean_env)
   try:
    env={**clean_env,'TMPDIR':t,'SECURITY_TEST_DATABASE_URL':f'postgresql://postgres:{pw}@127.0.0.1:{port}/postgres'}
-   raw=checked('NODE',[node,'--import','tsx','--test','--test-reporter=tap','--test-concurrency=1','--test-name-pattern='+('^N: (smoke-v2 public texts|targeted diagnostic)' if pkg=='smoke-v1' else '^(?:B[12345]:|N: targeted diagnostic)'),'test/analyzer-next-http.test.ts'],src/'apps/api',env,230)
+   raw=checked('NODE',[node,'--import','tsx','--test','--test-reporter=tap','--test-concurrency=1','--test-name-pattern='+('^N: (smoke-v2 public texts|targeted diagnostic)' if pkg=='smoke-v1' else '^(?:B[123456]:|N: targeted diagnostic)'),'test/analyzer-next-http.test.ts'],src/'apps/api',env,230)
    need(len(raw)<=2_000_000,'TARGET_LOG_LIMIT');sys.stdout.buffer.write(raw)
   finally:checked('PG_STOP',[pg/'pg_ctl','-D',data,'-m','fast','-w','stop'],src,clean_env)
 def isolated(io):

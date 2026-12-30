@@ -6940,10 +6940,12 @@ test('N: targeted diagnostic is loopback-only, distinct from formal authority an
   const proof={version:targetGate,completedAt:new Date().toISOString(),formalAcceptance:false,paidProviderCalls:0,method:'isolated-loopback-pg18-synthetic',releaseSha:formal.releaseSha,sourceSha256:formal.sourceSha256,manifestSha256:nativeHash(raw),rows,tests:5,testLogSha256:'d'.repeat(64)};
   const bytes=Buffer.from(JSON.stringify(proof)),{offlineSha256:_,...rest}=formal,diag=parseTargetedPermit({...rest,version:targetedVersion,targetedSha256:nativeHash(bytes)});checkTargetedProof(bytes,raw,diag,Date.now());
   const broad=JSON.parse(raw.toString()).broad,broadRows=['empty_workspace','standard_ledger','goal_history','credit_ledger'].flatMap(d=>broad[d].flatMap((c:any)=>c.turns.map((t:any,i:number)=>[d,c.id,i+1,nativeHash(t.text)])));
-  const other=Buffer.from(JSON.stringify({...proof,version:'cashneuro-advice-targeted-proof/5',tests:21,rows:broadRows})),scope={...diag,campaignCapRub:'33.05',capRub:'33.05',targetedSha256:nativeHash(other)};
+  const other=Buffer.from(JSON.stringify({...proof,version:'cashneuro-advice-targeted-proof/6',tests:23,rows:broadRows})),scope={...diag,policy:{...diag.policy,maxModelCalls:2},campaignCapRub:'23.30',capRub:'23.30',targetedSha256:nativeHash(other)};
   assert.throws(()=>checkTargetedProof(other,raw,scope,Date.now())); // smoke question vs advice proof
   const req={...scope.requests[0]!,questionSha256:broadRows[0]![3]};checkTargetedProof(other,raw,{...scope,requests:[req]},Date.now());
-  assert.throws(()=>checkTargetedProof(other,raw,{...scope,requests:[req],campaignCapRub:'33.06'},Date.now()));
+  assert.throws(()=>checkTargetedProof(other,raw,{...scope,requests:[req],campaignCapRub:'23.31'},Date.now()));
+  assert.throws(()=>checkTargetedProof(other,raw,{...scope,requests:[req],policy:{...scope.policy,maxModelCalls:3}},Date.now()));
+  assert.throws(()=>checkTargetedProof(other,raw,{...scope,requests:[{...req,questionSha256:broadRows.find((r:any)=>r[1]==='income-options')[3]}]},Date.now()));
   assert.throws(()=>checkTargetedProof(other,raw,{...scope,dataset:'credit_ledger',requests:[req]},Date.now()));
   for(const patch of [{rows:rows.slice(1)},{formalAcceptance:true},{releaseSha:'9'.repeat(40)},{paidProviderCalls:1},{tests:2220},{completedAt:'2000-01-01T00:00:00.000Z'}]){
    const v=Buffer.from(JSON.stringify({...proof,...patch}));assert.throws(()=>checkTargetedProof(v,raw,{...diag,targetedSha256:nativeHash(v)},Date.now()));}
@@ -7296,6 +7298,9 @@ test('A10: read-only recovery proves old two-slot length incident without releas
   const previous04={...previous,releaseSha:'bddb4bc192f4ebc962803fcb7aee5886d4478530',campaignCapRub:'44.86',campaignId:randomUUID(),runId:randomUUID()};
   const cap05={...scope,campaignCapRub:'33.05'},cert05={...record10,predecessor:previous04.releaseSha,priorRun:previous04.runId,spentAtoms:'11803758176',capRub:'33.05'};
   checkCompletedSuccessor(cert05,cap05,previous04,hash,prior);
+  const previous05={...previous,releaseSha:'e3d19f7fd0522607adf72b2bf5c226577b367374',campaignCapRub:'33.05',campaignId:randomUUID(),runId:'694aeba5-8cf9-4da5-b92e-5374d15c42d6'},scope06={...scope,campaignCapRub:'23.30'},cert06={...record10,predecessor:previous05.releaseSha,priorRun:previous05.runId,spentAtoms:'9775159648',capRub:'23.30'};
+  checkCompletedSuccessor(cert06,scope06,previous05,hash,prior);
+  for(const [patched,parent,cap] of [[{...cert06,spentAtoms:'5262309285'},previous05,scope06],[cert06,{...previous05,runId:randomUUID()},scope06],[{...cert06,capRub:'23.31'},previous05,{...scope06,campaignCapRub:'23.31'}]] as const)assert.throws(()=>checkCompletedSuccessor(patched,cap,parent,hash,prior));
   assert.throws(()=>checkCompletedSuccessor({...cert05,capRub:'33.06'},{...cap05,campaignCapRub:'33.06'},previous04,hash,prior));
   assert.throws(()=>checkCompletedSuccessor({...cert05,spentAtoms:'0'},cap05,previous04,hash,prior));
   checkCompletedSuccessor(cert04,cap04,previous03,hash,prior);
@@ -7619,5 +7624,39 @@ test('B5: monthly alternatives use a common scoped flow and are not adopted',asy
   for(const amount of ['174500','5000','179500','70500','250000'])assert.ok(a.text.replace(/\s/gu,'').includes(amount+',00'),a.text);
   assert.match(a.text,/Еда вне дома/);assert.match(a.text,/наблюдаемого минимума/);assert.ok(!a.proposal);
   const n=calls;assert.deepEqual((await run(b,app)).json().answer,a);assert.equal(calls,n);
+ }finally{await app.close();}
+});
+
+test('B6: scoped flow survives as context, not a balance or a new private read',async()=>{
+ const {seedAnalyzerGoalHistory}=await import('../src/analyzer-standard-ledger.ts');await within(async db=>{await db.query("DELETE FROM finance.transaction WHERE user_id='first'");await seedAnalyzerGoalHistory(db,'first',new Date(),account);});
+ const sets=JSON.parse((await import('node:fs')).readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8')).broad.goal_history;
+ const sc=sets.find((c:any)=>c.id==='year-vs-quarter');const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});const b=await body();
+ try{
+  agentResponder=w=>{const f=w.confirmed.find((f:any)=>f.outputKey==='monthly_net_flow');assert.ok(f);return {kind:'finish',parts:[{type:'answer',text:'Это оценка потока за наблюдаемые месяцы.'},{type:'fact',ref:f.ref}]};};
+  assert.equal((await run({...b,id:randomUUID(),text:sc.turns[0].text},app)).statusCode,200);
+  agentResponder=w=>{assert.deepEqual(w.priorEvidence,{pastObservation:'period_cashflow',balance:'not_established_by_flow'});assert.equal(w.previous.answer,null);assert.ok(!w.confirmed.some((f:any)=>f.sourceKind==='ledger'));assert.deepEqual(w.evidenceState.privateReads,[]);
+   return {kind:'finish',parts:[{type:'answer',text:'Нет, движение за период не подтверждает остаток на дату; прежняя оценка потока от этого не меняется. Переводы между своими счетами не заработок.'}]};};
+  const q={...b,id:randomUUID(),text:sc.turns[1].text};const r=await run(q,app);assert.match(r.json().answer.text,/прежняя оценка потока/);
+  agentResponder=w=>{assert.equal(w.priorEvidence,undefined);return {kind:'finish',parts:[{type:'answer',text:'Баланс на дату не подтверждён.'}]};};
+  const other=await run({...await body(),id:randomUUID(),text:sc.turns[1].text},app);assert.match(other.json().answer.text,/на дату/);
+ }finally{await app.close();}
+});
+
+test('B6: conditional recurring bases never bind capital and remain bound to observed period',async()=>{
+ const {seedAnalyzerGoalHistory}=await import('../src/analyzer-standard-ledger.ts');await within(async db=>{await db.query("DELETE FROM finance.transaction WHERE user_id='first'");await seedAnalyzerGoalHistory(db,'first',new Date(),account);});
+ const sc=JSON.parse((await import('node:fs')).readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url),'utf8')).broad.goal_history.find((c:any)=>c.id==='deposit-capitalization');
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});const b=await body();
+ try{
+  agentResponder=w=>{const f=w.confirmed.find((f:any)=>f.outputKey==='monthly_net_flow');if(!f)return {kind:'tools',calls:[{tool:'analytics.cashflow',args:{window:'three_closed_months'}}]};return {kind:'finish',parts:[{type:'answer',text:'Сравним варианты на одной сумме ежемесячного взноса.'},{type:'fact',ref:f.ref}]};};
+  assert.equal((await run({...b,id:randomUUID(),text:sc.turns[0].text},app)).statusCode,200);
+  let proved=false;agentResponder=w=>{const options=w.confirmed.filter((x:any)=>x.outputKey==='conditional_monthly_contribution');
+   if(!options.length&&w.canUseTools)return {kind:'tools',calls:[{tool:'analytics.cashflow',args:{window:'three_closed_months'}}]};
+   assert.equal(options.length,2);assert.deepEqual(options.map((x:any)=>x.value).sort(),['169500.00','174500.00']);for(const f of options){assert.equal(f.coverage,'conditional');assert.deepEqual(f.bindFields,['monthlyAdditionRubles']);const basis=w.confirmed.find((x:any)=>x.ref===f.dependencies[0]);assert.equal(basis.meaning,'flow');assert.deepEqual(f.period,basis.period);}
+   const rate=w.confirmed.find((f:any)=>f.bindFields?.includes('annualRatePercent'));assert.equal(rate.value,'8.00');proved=true;
+   return {kind:'finish',parts:[{type:'answer',text:'Сравним при одинаковых ежемесячных пополнениях. Начальный капитал отдельно не задан.'},{type:'fact',ref:options[0].ref},{type:'fact',ref:rate.ref}],ask:{field:'horizon',question:'Какой срок использовать для точного сравнения?'}};
+  };const q={...b,id:randomUUID(),text:sc.turns[1].text};const r=await run(q,app);assert.ok(proved,r.body);assert.match(r.json().answer.text,/начальн/iu);assert.match(r.json().answer.text,/174\s?500/);const n=calls;assert.deepEqual((await run(q,app)).json().answer,r.json().answer);assert.equal(calls,n);
+  assert.equal(r.json().answer.advice.status,'partial');assert.ok(r.json().answer.advice.nextSteps.some((s:string)=>s.includes('срок')));
+  let continued=false;agentResponder=w=>{assert.ok(w.previous);const duration=w.confirmed.find((x:any)=>x.bindFields?.includes('months'));assert.equal(duration.value,'12');const rate=w.confirmed.find((x:any)=>x.bindFields?.includes('annualRatePercent'));assert.equal(rate.value,'8.00');assert.ok(!w.missing.includes('horizon'));continued=true;return {kind:'finish',parts:[{type:'answer',text:'Срок получен. Используем его в обоих вариантах.'},{type:'fact',ref:duration.ref}]};};
+  const third=await run({...b,id:randomUUID(),text:'12 месяцев'},app);assert.ok(continued,third.body);assert.match(third.json().answer.text,/12/);
  }finally{await app.close();}
 });

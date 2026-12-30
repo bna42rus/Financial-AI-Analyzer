@@ -168,8 +168,15 @@ const usedBoundaries:Boundary[]=[],parts=raw.parts as unknown[],issues:ClaimIssu
     const name=p.measure==='sample_count'?'Число примеров для проверки':p.measure==='days_of_observation'?'Период для сбора данных, дней':'Период для сбора данных, месяцев';
     // The integer cannot be attached to a financial noun, used in a
     // calculation, restored as a user input, or confused with observed history.
-    const range=String(lo)+(hi===lo?'':'–'+hi);const quoted=t.replace(/(?<=\d)\s*[-–—]\s*(?=\d)/gu,'–');
-    const body=new RegExp('(?<![0-9])'+range+'(?![0-9])','u').test(quoted)?t:t+(t.match(/[.!?]$/u)?' ':'. ')+name+': '+range+'.';
+    const range=String(lo)+(hi===lo?'':'–'+hi);
+    // Free prose is never parsed as a calculator operand. If it already
+    // supplies a measure, preserve it without appending a competing number.
+    // An uncertain dual representation goes to review, not a paid repair.
+    const measureWords=p.measure==='sample_count'?/пример|вариант|способ|выборк/iu:/дн[ея]|день|сут[ко]|недел|месяц|квартал|год|лет/iu;
+    const quant=/[0-9]|(?:^|[^а-яё])(?:один|одн[оуа]|дв[ае]|тр[иеё]х?|четыр[её]|пят[ьи]|шест[ьи]|сем[ьи]|восем[ьи]|девят[ьи]|десят[ьи]|несколько)/iu;
+    const hasMeasure=measureWords.test(t)&&quant.test(t);
+    if(hasMeasure&&reviewNotes.length<48){review.add('REVIEW_PROCEDURE_MEASURE_IN_TEXT');reviewNotes.push({code:'REVIEW_PROCEDURE_MEASURE_IN_TEXT',path:'parts['+i+'].text'});}
+    const body=hasMeasure?t:t+(t.match(/[.!?]$/u)?' ':'. ')+name+': '+range+'.';
     b={kind:'recommendation',segments:(body.match(/[\s\S]{1,400}/gu)??[]).map(text=>({text}))};rawText=t;
    }else{
     check(only(p,['type','text','after','evidence'])&&['answer','recommendation','assumption','limit'].includes(String(p.type))&&typeof p.text==='string'&&p.text.trim()&&p.text.length<=2400,'AGENT_CLAIM_SHAPE');

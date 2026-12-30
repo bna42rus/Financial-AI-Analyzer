@@ -81,3 +81,18 @@ export function monthlyExpenseOption(book:AgentFacts,basis:AgentBasis,rows:reado
  ]);
  return [base,...fresh];
 }
+
+// Reclassify *only* as an offered, unadopted recurring scenario input. A
+// sample can be partial; that does not turn it into a pledge or a stock.
+export function contributionOptions(book:AgentFacts,basis:AgentBasis,visible:readonly AgentFact[]){
+ const options:AgentFact[]=[];
+ for(const f of visible){
+  if(options.length>=8)break;
+  if(f.sourceKind!=='ledger'||!f.period||f.unit!=='money'||f.meaning!=='flow'||!['partial','exact'].includes(f.coverage)||BigInt(f.value)<=0n)continue;
+  const definition=f.outputKey==='monthly_net_flow'&&f.method==='mean'?'среднему':f.outputKey==='monthly_net_flow_minimum'&&f.method==='minimum'?'минимальному':undefined;if(!definition)continue;
+  const key='conditional_monthly_contribution';
+  const old=book.list(basis).find(x=>x.outputKey===key&&x.dependencies.length===1&&x.dependencies[0]===f.ref);
+  options.push(old??book.get(basis,book.add(basis,{label:'Если взнос в месяц равен '+definition+' наблюдаемому потоку',outputKey:key,value:f.value,unit:'money',sourceKind:'calculation',coverage:'conditional',meaning:'forecast',method:'modelled',period:f.period,bindFields:['monthlyAdditionRubles'],dependencies:[f.ref],sourceRefs:[]})));
+ }
+ return options;
+}

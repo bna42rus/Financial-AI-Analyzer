@@ -120,6 +120,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(old).hexdigest(),'8b448a3da5a49abbbb45e9b6dab054c47d2f198f92282af4e96d95b2f197fb95')
         state_machine=(root/'campaign.py').read_bytes().split(b'FLASH_PRICE=')[0]
         hook=b"(io.grade_response(s['id'],ix+1,t,obs) if st.get('trial') in ('diag-advice-04','diag-advice-05') and st['package']=='advice-v1' else grade(t,obs))"
+        # Only focused-review grade propagation differs. Normalize the precise
+        # audited grade hooks, not the network, money, permit or journal path.
+        replacements=[
+          (b"    usable=('PASS','REVIEW') if (st.get('trial'),st.get('package'))==('diag-advice-06','advice-v1') else ('PASS',)\n",b''),
+          (b"if st.get('trial') in ('diag-advice-04','diag-advice-05','diag-advice-06')",b"if st.get('trial') in ('diag-advice-04','diag-advice-05')"),
+          (b"in (*usable,'FAIL','BLOCKED_DEPENDENCY')",b"in ('PASS','FAIL','BLOCKED_DEPENDENCY')"),
+          (b"failed|=entry['status'] not in usable",b"failed|=entry['status']!='PASS'"),(b"failed=result['status'] not in usable",b"failed=result['status']!='PASS'"),
+          (b"for s,chat in zip(picks,j['chats'],strict=True):\n            grades=[j['turns'][r]['status'] for r in chat['ids']];st['closed'][s['id']]='PASS' if all(g=='PASS' for g in grades) else 'REVIEW' if 'REVIEW' in usable and all(g in usable for g in grades) else 'FAIL'",b"for s,chat in zip(picks,j['chats'],strict=True):st['closed'][s['id']]='PASS' if all(j['turns'][r]['status']=='PASS' for r in chat['ids']) else 'FAIL'")]
+        for current,original in replacements:
+            self.assertEqual(state_machine.count(current),1);state_machine=state_machine.replace(current,original)
         self.assertEqual(state_machine.count(hook),1)
         self.assertEqual(state_machine.replace(hook,b'grade(t,obs)'),old.split(b'def validate_root_plan')[0])
         self.assertEqual(hashlib.sha256((root/'suites.json').read_bytes()).hexdigest(),'5c61b470cdce4f265d860953cda768397e40637720c586fe97c32cbcf131976e')

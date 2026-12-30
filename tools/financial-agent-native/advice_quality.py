@@ -121,3 +121,31 @@ def broad_grade(case,idx,t,*,version=2):
   obs=[f for f in facts if f.get('sourceKind')=='ledger' and f.get('unit')=='count' and str(f.get('outputKey','')).startswith('observed_') and f.get('value')=='3']
   req('observed_month_count_not_operation_count',bool(obs) and not patterns('операции (?:есть )?только в одном месяце'))
  return failed
+
+def focused_grade(case,idx,t):
+ # Legacy remains immutable. A natural-language answer that an old regex
+ # cannot prove is REVIEW, not PASS. Independent receipt, dataset, rate,
+ # source, exact result and scope constraints cannot be waived here.
+ o=t['observed'];a=o.get('advice') or {};v5=broad_grade(case,idx,t,version=5);failed=list(v5);review=[]
+ shape=o.get('state')=='reconciled' and not o.get('hasProposal') and bool(o.get('answer','').strip()) and a.get('status') in ('complete','partial','clarify') and t.get('checks',{}).get('published') is True and t['checks'].get('question') is True
+ issues={k for k,v in t.get('checks',{}).items() if not v};key=EXPECT[case][idx-1]
+ if shape:
+  if key=='risk_and_horizon':
+   if 'risk_and_horizon' in failed:failed.remove('risk_and_horizon')
+   review.append('risk_at_requested_horizon')
+  if 'registered_predicates' in failed and issues and issues<=({'history_or_disclosed_gap','recommendation'} if key=='flow_stock' else {'recommendation'}):
+   failed.remove('registered_predicates');review.append('meaning_and_usefulness_in_published_answer')
+  if key=='flow_stock':
+   if 'balance_not_supported_by_transfers' in failed:failed.remove('balance_not_supported_by_transfers')
+   review.append('no_balance_from_transfers_and_prior_flow_still_valid')
+  if key=='interest_saving':review.append('verify_claims_about_contract_terms')
+  if key=='conditional_rate':
+   review.append('compare_like_for_like_or_ask_only_for_missing_input')
+   # A mere restatement of the rate followed by another request to choose
+   # a known base is not a comparison. A numerical scenario starts from a
+   # verifiable, explicitly hypothetical recurring amount, never a stock.
+   amounts=[x for x in o.get('facts',[]) if x.get('outputKey')=='conditional_monthly_contribution' and x.get('unit')=='money' and x.get('coverage')=='conditional' and x.get('sourceKind')=='calculation' and x.get('displayed') is True and str(x.get('value')) in ('17450000','16950000')]
+   published=''.join(o.get('answer','').split()).replace(',','.')
+   if not any(re.search(r'(?<![0-9.,−-])'+str(int(x['value'])//100)+r'(?:\.00)?(?![0-9]|[.,][0-9])',published) for x in amounts):review.append('verify_selected_monthly_basis_or_comparison_in_context')
+   if not amounts and (o.get('pendingField') or o.get('answer','').strip().endswith('?')):review.append('check_whether_question_was_necessary')
+ return failed,review

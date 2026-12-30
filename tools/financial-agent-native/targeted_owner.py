@@ -13,18 +13,21 @@ def adapter(m,a):
     return gate.verify(tap,cases,'advice-v1') if broad else gate.verify(tap,cases)
  class Target(m.Native):
     def grade_response(self,case,ix,turn,obs):
-        m.need(broad and a.trial in ('diag-advice-04','diag-advice-05'),'AGENT_TARGETED_SCOPE_DENIED')
+        m.need(broad and a.trial in ('diag-advice-04','diag-advice-05','diag-advice-06'),'AGENT_TARGETED_SCOPE_DENIED')
         if getattr(self,'recoveryOld',None) and case=='deadline-gap':
             m.need(ix==1 and turn==next(c for c in self.cases['goal_history'] if c['id']==case)['turns'][1],'AGENT_RECOVERY_SUFFIX_CHANGED')
             ix=2
         orig=m.core.grade(turn,obs);r=dict(**orig,case=case,turn=ix,observed=obs)
+        if a.trial=='diag-advice-06':
+            failed,review=m.load(m.q.with_name('advice_quality.py')).focused_grade(case,ix,r)
+            return {**orig,'originalStatus':orig['status'],'status':'FAIL' if failed else 'REVIEW' if review else 'PASS','packageFailed':failed,'semanticReview':review}
         failed=m.load(m.q.with_name('advice_quality.py')).broad_grade(case,ix,r,version=5 if a.trial=='diag-advice-05' else 4)
         return {**orig,'originalStatus':orig['status'],'status':'FAIL' if failed else 'PASS','packageFailed':failed}
     def node(self,mode,obj):
         return super().node({'draft':'targeted-draft','report':'targeted-report'}.get(mode,mode),obj)
     def emit(self,r):
-        if getattr(self,'recoveryOld',None):
-            o=r['observed'];return m.show({'case':r['case'],'turn':2 if r['case']=='deadline-gap' else r['turn'],'status':r['status'],'calls':o['calls'],'spentRub':str(m.core.D(o['spentAtoms'])/m.core.ATOM),'privateAnswerSaved':True})
+        if getattr(self,'recoveryOld',None) or a.trial=='diag-advice-06':
+            o=r['observed'];return m.show({'case':r['case'],'turn':2 if getattr(self,'recoveryOld',None) and r['case']=='deadline-gap' else r['turn'],'status':r['status'],'calls':o['calls'],'spentRub':str(m.core.D(o['spentAtoms'])/m.core.ATOM),'privateAnswerSaved':True})
         return super().emit(r)
     def capacity(self,ds,remaining):
         base=super().capacity(ds,remaining)
@@ -54,8 +57,8 @@ def adapter(m,a):
                 h=json.loads(m.read(marker))['proof']
                 try:return self.check_proof(h)
                 except ValueError as e:
-                    if str(e)!='AGENT_TARGETED_PROOF_EXPIRED' or a.mode!='prepare-fixtures':raise
-            m.need(a.mode=='prepare-fixtures' or getattr(a,'recover',False),'AGENT_TARGETED_PROOF_REQUIRED')
+                    if str(e)!='AGENT_TARGETED_PROOF_EXPIRED' or a.mode!='prepare-fixtures' and not (a.trial=='diag-advice-06' and a.mode=='run' and not self.file.exists()):raise
+            m.need(a.mode=='prepare-fixtures' or getattr(a,'recover',False) or a.trial=='diag-advice-06' and a.mode=='run','AGENT_TARGETED_PROOF_REQUIRED')
             m.show({'phase':'RUNNING_ISOLATED_TARGETED_TESTS','package':a.package,'registeredTurns':(28 if broad else 14),'paidCalls':0,'formalAcceptance':False})
             tap,p=gate.isolated(self);self.active()
             m.write(directory/('targeted-log-'+p['testLogSha256']+'.json'),{'tap':tap.decode()},True)

@@ -183,3 +183,10 @@ test('a different clarification can cite an intact verified role without assigni
   const denied=decodeClaims({...raw,ask:{...raw.ask,question:q}},scope2,c);assert.ok(denied.pending);assert.equal(f.get(basis,ref).value,'71234500');
  }
 });
+
+test('a separately written procedural interval is published once, not a second conflicting caption',()=>{
+ const {scope,c,f,book}=fixture();for(const [measure,text] of [['months_of_observation','Соберите историю за 2–3 месяца.'],['days_of_observation','Сравните записи за три дня.'],['sample_count','Проверьте 4 варианта.']]){
+  const raw={kind:'finish',parts:[{type:'answer',text:'Посмотрите данные.'},{type:'procedure',measure,text,from:1,through:3}]};
+  const d=decodeClaims(raw,scope,c),out=renderAdvice(d.action,basis,f,book);assert.equal(out.blocks.at(-1)!.text,text);assert.deepEqual(d.claimMeta.issues,[]);assert.ok(d.claimMeta.reviewNotes.some(n=>n.code==='REVIEW_PROCEDURE_MEASURE_IN_TEXT'));
+ }
+});

@@ -16,7 +16,7 @@ class Broad(unittest.TestCase):
   suites=json.loads((HERE/'suites.json').read_text());ds=gate['DS'];names,count,_=gate['spec']('advice-v1')
   self.assertEqual(count,28)
   expected=[[d,c['id'],i+1,gate['digest'](t['text'].encode())] for d in ds for c in suites['broad'][d] for i,t in enumerate(c['turns'])]
-  log='\n'.join(['TAP version 13',*['ok '+str(i+1)+' - '+k for i,k in enumerate(names)],*['# AGENT_TARGETED_ROW '+json.dumps(v) for v in expected],'1..21','# tests 21','# pass 21','# fail 0','# cancelled 0','# skipped 0','# todo 0'])
+  log='\n'.join(['TAP version 13',*['ok '+str(i+1)+' - '+k for i,k in enumerate(names)],*['# AGENT_TARGETED_ROW '+json.dumps(v) for v in expected],f'1..{len(names)}',f'# tests {len(names)}',f'# pass {len(names)}','# fail 0','# cancelled 0','# skipped 0','# todo 0'])
   fixture=json.loads((HERE.parents[1]/'apps/api/test/fixtures/agent/advice01-synthetic-actions.json').read_bytes())
   log+='\n'+'\n'.join('# ADVICE_ORIGINAL_REPLAY '+json.dumps([r['case'],r['turn'],len(r['actions']),0]) for r in fixture)
   latest=json.loads((HERE.parents[1]/'apps/api/test/fixtures/agent/advice02-synthetic-actions.json').read_bytes())
@@ -24,7 +24,7 @@ class Broad(unittest.TestCase):
   present=json.loads((HERE.parents[1]/'apps/api/test/fixtures/agent/advice03-synthetic-actions.json').read_bytes())
   log+='\n'+'\n'.join('# ADVICE_REVIEW_REPLAY '+json.dumps([r['case'],r['turn'],len(r['actions']),len(r['actions'])]) for r in present)
   self.assertEqual(gate['verify'](log.encode(),suites['broad'],'advice-v1'),expected)
-  for raw,selected in [(log.replace(expected[1][3],expected[0][3]),'broad'),(log,'datasets'),(log.replace('# pass 21','# pass 18'),'broad')]:
+  for raw,selected in [(log.replace(expected[1][3],expected[0][3]),'broad'),(log,'datasets'),(log.replace(f'# pass {len(names)}','# pass 18'),'broad')]:
    with self.assertRaises(ValueError):gate['verify'](raw.encode(),suites[selected],'advice-v1')
 
  def test_period_oracle_requires_the_actual_published_total_not_a_coincident_minimum(self):

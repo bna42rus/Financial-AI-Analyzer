@@ -281,16 +281,19 @@ class Native:
                 try:self.bridge.bridge_http({'op':'http','method':'POST','path':'/auth/sign-out','body':{}},'00000000-0000-4000-8000-000000000001',set(),self.accounts[ds],jar,lambda _:None)
                 except Exception:pass
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('mode',choices=['preflight','prepare-fixtures','fix-empty-zone','run','status','cancel','targeted-prepare','targeted-run','targeted-status','targeted-cancel','targeted-recover']);parser.add_argument('sha');parser.add_argument('--package',choices=['smoke-v1','advice-v1'],default='smoke-v1');parser.add_argument('--trial',default='first');parser.add_argument('--max-rub',required=True);parser.add_argument('--slots',type=int,default=3);parser.add_argument('--dataset',choices=['all',*ALLOWED],default='all');parser.add_argument('--confirm');parser.add_argument('--renew-existing-test-seals',action='store_true');parser.add_argument('--reviewed-free-public-search',action='store_true')
+    parser=argparse.ArgumentParser();parser.add_argument('mode',choices=['preflight','prepare-fixtures','fix-empty-zone','run','status','cancel','targeted-prepare','targeted-run','targeted-status','targeted-cancel','targeted-recover','targeted-focused']);parser.add_argument('sha');parser.add_argument('--package',choices=['smoke-v1','advice-v1'],default='smoke-v1');parser.add_argument('--trial',default='first');parser.add_argument('--max-rub',required=True);parser.add_argument('--slots',type=int,default=3);parser.add_argument('--dataset',choices=['all',*ALLOWED],default='all');parser.add_argument('--confirm');parser.add_argument('--renew-existing-test-seals',action='store_true');parser.add_argument('--reviewed-free-public-search',action='store_true')
     parser.add_argument('--retain-prior-unknown',action='store_true'); a=parser.parse_args();need(re.fullmatch('[a-f0-9]{40}',a.sha) and re.fullmatch('[a-z][a-z0-9-]{0,40}',a.trial) and 1<=a.slots<=8,'AGENT_ARGUMENT_INVALID');core.atoms(a.max_rub)
     isTarget=a.mode.startswith('targeted-')
     a.recover=a.mode=='targeted-recover'
     if a.recover:need(a.trial=='diag-advice-05' and a.package=='advice-v1' and a.max_rub=='27.78' and a.slots==3 and a.dataset=='all' and a.confirm=='targeted-advice-v1' and a.retain_prior_unknown and not a.renew_existing_test_seals and not a.reviewed_free_public_search,'AGENT_RECOVERY_SCOPE_DENIED')
     if a.retain_prior_unknown:need(a.mode in ('targeted-prepare','targeted-run','targeted-recover') and ((a.trial,a.package)==('diag-smoke-10','smoke-v1') and core.atoms(a.max_rub)<=79330000000 or a.package=='advice-v1' and a.trial in ('diag-advice-01','diag-advice-02','diag-advice-03','diag-advice-04','diag-advice-05') and core.atoms(a.max_rub)<=(33050000000 if a.trial=='diag-advice-05' else 44860000000 if a.trial=='diag-advice-04' else 54140000000 if a.trial=='diag-advice-03' else 64600000000 if a.trial=='diag-advice-02' else 74060000000)) and a.slots==3 and a.confirm=='targeted-'+a.package,'AGENT_RETAINED_SCOPE_DENIED')
-    if isTarget:
+    focused=a.trial=='diag-advice-06'
+    if focused:need(isTarget and not installed and not hotfix and q==RELEASES/a.sha/'tools/financial-agent-native/staging_owner.py' and a.mode in ('targeted-focused','targeted-status','targeted-cancel') and a.package=='advice-v1' and a.max_rub=='23.30' and a.slots==2 and a.dataset=='all' and not(a.reviewed_free_public_search or a.retain_prior_unknown or a.renew_existing_test_seals) and (a.mode=='targeted-status' or a.confirm=='targeted-advice-v1'),'AGENT_FOCUSED_SCOPE_DENIED')
+    if isTarget and not focused:
         need(not installed and not hotfix and q==RELEASES/a.sha/'tools/financial-agent-native/staging_owner.py' and (a.package=='smoke-v1' or a.package=='advice-v1' and a.trial in ('diag-advice-01','diag-advice-02','diag-advice-03','diag-advice-04','diag-advice-05') and core.atoms(a.max_rub)<=(33050000000 if a.trial=='diag-advice-05' else 44860000000 if a.trial=='diag-advice-04' else 54140000000 if a.trial=='diag-advice-03' else 64600000000 if a.trial=='diag-advice-02' else 74060000000) and (a.mode in ('targeted-status','targeted-cancel') or a.retain_prior_unknown)) and a.trial.startswith('diag-') and 1<=a.slots<=3 and core.atoms(a.max_rub)<=100*core.ATOM and a.dataset=='all' and not a.reviewed_free_public_search,'AGENT_TARGETED_SCOPE_DENIED')
         a.mode={'targeted-prepare':'prepare-fixtures','targeted-run':'run','targeted-recover':'run','targeted-status':'status','targeted-cancel':'cancel'}[a.mode]
         if a.mode!='status':need(a.confirm=='targeted-'+a.package,'AGENT_EXPLICIT_TARGETED_OWNER_REQUIRED')
+    elif focused:a.mode={'targeted-focused':'run','targeted-status':'status','targeted-cancel':'cancel'}[a.mode]
     else:need(not a.trial.startswith('diag-'),'AGENT_DIAGNOSTIC_TRIAL_SEPARATE')
     if hotfix:need(a.sha==HOTFIX_TARGET and a.mode in ('preflight','prepare-fixtures') and not a.reviewed_free_public_search,'AGENT_HOTFIX_READ_OR_FIXTURES_ONLY')
     if installed:
@@ -329,6 +332,10 @@ def main():
                 io.acquire();marker=STATE/'active-trial.json'
                 if marker.exists() and json.loads(read(marker)).get('trialPath')==str(io.file):write(marker,{'trialPath':str(io.file),'closed':True})
             show({'phase':'report',**({'inheritedEvaluated':16,'inheritedCalls':17,'inheritedRub':'5.262309285','reportedTotalsScope':'successor_only'} if st.get('recovery') else {}),'closed':st['closed'],'jobs':result,'modelCalls':sum(v['modelCalls'] for v in result),'spentRub':str(core.D(totals[0])/core.ATOM),'heldRub':str(core.D(totals[1])/core.ATOM),'reconciled':allknown,'privateReport':str(io.file),'formalAcceptance':False});return
+        if focused:
+            rc=load(q.with_name('focused06.py')).plan(sys.modules[__name__],io)
+            if rc:sys.exit(rc)
+            return
         if a.recover:
             rc=load(q.with_name('recovery05.py')).plan(sys.modules[__name__],io)
             if rc:sys.exit(rc)
