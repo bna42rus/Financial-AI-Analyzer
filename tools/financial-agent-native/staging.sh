@@ -8,7 +8,7 @@ mode=${1:?plan|preflight|prepare-fixtures|update-and-prepare|update-and-prefligh
 test "$(git -C "$repo" rev-parse "$sha^{commit}")" = "$sha"
 test "$(git -C "$repo" rev-parse "$sha^{tree}")" = "$tree"
 git -C "$repo" merge-base --is-ancestor d66afaa9c3563f666c395eb17d4a1da3422581a6 "$sha"
-case "$mode" in update-and-targeted-prepare|targeted-prepare|targeted-status|targeted-run|targeted-cancel|quality|plan|preflight|prepare-fixtures|update-and-prepare|update-and-preflight|update-and-run|run|status|cancel);;*)exit 2;;esac
+case "$mode" in update-and-targeted-recover|targeted-recover|update-and-targeted-prepare|targeted-prepare|targeted-status|targeted-run|targeted-cancel|quality|plan|preflight|prepare-fixtures|update-and-prepare|update-and-preflight|update-and-run|run|status|cancel);;*)exit 2;;esac
 pkg=smoke-v1;ds=all;trial=first;cap='';slots=3;confirm='';from='';free=0;renew=0;web=0;retain=0
 while (($#)); do case "$1" in
 --package)pkg=${2:?};shift 2;; --dataset)ds=${2:?};shift 2;; --trial)trial=${2:?};shift 2;;
@@ -18,7 +18,11 @@ while (($#)); do case "$1" in
 [[ "$pkg" =~ ^(smoke-v1|advice-v1)$ && "$ds" =~ ^(all|empty_workspace|standard_ledger|goal_history|credit_ledger)$ && "$trial" =~ ^[a-z][a-z0-9-]{0,40}$ && "$slots" =~ ^[1-8]$ ]]
 [[ "$cap" =~ ^(0|[1-9][0-9]{0,3})(\.[0-9]{1,2})?$ ]]
 python3 -I -c 'from decimal import Decimal as D;import sys;sys.exit(0 if 0<D(sys.argv[1])<=1000 else 2)' "$cap"
-if ((retain));then [[ ( $mode == update-and-targeted-prepare || $mode == targeted-prepare || $mode == targeted-run ) && ( $trial == diag-smoke-10 && $pkg == smoke-v1 || ( $trial == diag-advice-01 || $trial == diag-advice-02 || $trial == diag-advice-03 || $trial == diag-advice-04 || $trial == diag-advice-05 ) && $pkg == advice-v1 ) && $confirm == targeted-"$pkg" && $slots == 3 ]] || exit 2;fi
+if [[ $mode == targeted-recover || $mode == update-and-targeted-recover ]];then
+ [[ "$pkg:$trial:$slots:$cap:$confirm:$retain:$free:$web:$renew:$ds" == advice-v1:diag-advice-05:3:27.78:targeted-advice-v1:1:0:0:0:all ]]
+ [[ "$mode" != update-and-targeted-recover || "$from" == e3d19f7fd0522607adf72b2bf5c226577b367374 ]]
+fi
+if ((retain));then [[ ( $mode == targeted-recover || $mode == update-and-targeted-recover || $mode == update-and-targeted-prepare || $mode == targeted-prepare || $mode == targeted-run ) && ( $trial == diag-smoke-10 && $pkg == smoke-v1 || ( $trial == diag-advice-01 || $trial == diag-advice-02 || $trial == diag-advice-03 || $trial == diag-advice-04 || $trial == diag-advice-05 ) && $pkg == advice-v1 ) && $confirm == targeted-"$pkg" && $slots == 3 ]] || exit 2;fi
 if [[ $mode == *targeted-* ]];then
  [[ $free == 0 && $web == 0 && ( $pkg == smoke-v1 || $pkg == advice-v1 && ( $trial == diag-advice-01 || $trial == diag-advice-02 || $trial == diag-advice-03 || $trial == diag-advice-04 || $trial == diag-advice-05 ) ) && $ds == all && $trial == diag-* && $slots -le 3 ]] || { echo TARGET_SCOPE_DENIED >&2;exit 2; }
  [[ $mode == targeted-status || $confirm == targeted-"$pkg" ]] || { echo TARGET_CONFIRM_REQUIRED >&2;exit 2; }
@@ -32,8 +36,8 @@ root=/srv/cashneuro/staging/backend-releases;release="$root/$sha"
 if [[ $mode == quality ]];then
  sudo /usr/bin/python3 -IB "$release/tools/financial-agent-native/quality-report.py" "$sha" "$pkg" "$trial";exit
 fi
-if [[ $mode == update-and-run || $mode == update-and-preflight || $mode == update-and-prepare || $mode == update-and-targeted-prepare ]];then
- [[ ( "$confirm" == "$pkg" || $mode == update-and-targeted-prepare && "$confirm" == targeted-"$pkg" ) && "$from" =~ ^[0-9a-f]{40}$ ]]; git -C "$repo" merge-base --is-ancestor "$from" "$sha"
+if [[ $mode == update-and-run || $mode == update-and-preflight || $mode == update-and-prepare || $mode == update-and-targeted-prepare || $mode == update-and-targeted-recover ]];then
+ [[ ( "$confirm" == "$pkg" || ( $mode == update-and-targeted-prepare || $mode == update-and-targeted-recover ) && "$confirm" == targeted-"$pkg" ) && "$from" =~ ^[0-9a-f]{40}$ ]]; git -C "$repo" merge-base --is-ancestor "$from" "$sha"
  active=$(systemctl show --no-pager -p WorkingDirectory --value cashneuro-staging-api@finance.service)
  if [[ "$active" != "$release/apps/api" ]]; then
   [[ "$active" == "$root/$from/apps/api" ]] || { echo STAGING_BASE_CHANGED >&2;exit 1; }
@@ -49,7 +53,7 @@ if [[ $mode == update-and-run || $mode == update-and-preflight || $mode == updat
   flash_switch=(); if [[ $mode == update-and-targeted-prepare && $trial == diag-smoke-07 && $from == 195272f64a1e59854dd3f1a74184a321dd8fd2a3 ]];then flash_switch=(--switch-analyzer-flash);fi
   sudo /usr/bin/python3 -B "$b/scripts/update-staging-release.py" --source "$b" --sha "$sha" --full-staging --preserve-active-ai --analyzer-next-all ${flash_switch[@]}
  fi
- case "$mode" in update-and-targeted-prepare)mode=targeted-prepare;;update-and-run)mode=run;;update-and-prepare)mode=prepare-fixtures;;*)mode=preflight;;esac
+ case "$mode" in update-and-targeted-recover)mode=targeted-recover;;update-and-targeted-prepare)mode=targeted-prepare;;update-and-run)mode=run;;update-and-prepare)mode=prepare-fixtures;;*)mode=preflight;;esac
 fi
 if [[ $mode == preflight ]] && ! sudo test -f "$release/tools/financial-agent-native/staging_owner.py";then echo AGENT_CANDIDATE_NOT_INSTALLED_NO_DISPATCH;exit 2;fi
 if [[ $mode == run || ( $mode == preflight || $mode == prepare-fixtures ) && $free == 1 ]];then
@@ -72,4 +76,19 @@ if ((retain));then args+=(--retain-prior-unknown);fi
 if ((web));then args+=(--reviewed-free-public-search);fi
 [[ -z "$confirm" ]]||args+=(--confirm "$confirm")
 if ((renew));then [[ ( $mode == run || $mode == prepare-fixtures ) && "$confirm" == "$pkg" || $mode == targeted-prepare && "$confirm" == targeted-"$pkg" ]];args+=(--renew-existing-test-seals);fi
+if [[ $mode == targeted-recover ]];then
+ [[ "$pkg:$trial:$slots:$cap:$confirm:$retain" == advice-v1:diag-advice-05:3:27.78:targeted-advice-v1:1 ]]
+ unitname="cashneuro-advice-recovery-${sha:0:12}.service"
+ rc=0
+ echo "RECOVERY_SERVICE=$unitname"
+ if ! systemctl is-active --quiet "$unitname";then
+  # The worker is an installed root-owned file, never a repository checkout or
+  # user-controlled shell. It has no SSH pipe/pty and survives terminal loss.
+  sudo /usr/bin/systemd-run --quiet --collect --wait --property=Type=exec --unit="$unitname" -- /usr/bin/python3 -IB "$release/tools/financial-agent-native/staging_owner.py" "${args[@]}" || rc=$?
+ fi
+ while systemctl is-active --quiet "$unitname";do sleep 4;done
+ sudo /usr/bin/journalctl --no-pager -o cat -u "$unitname" -n 22
+ # A verified quality-fail/incomplete exit is distinct from an operational stop.
+ exit "$rc"
+fi
 sudo /usr/bin/python3 -IB "$release/tools/financial-agent-native/staging_owner.py" "${args[@]}"

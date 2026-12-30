@@ -14,11 +14,18 @@ def adapter(m,a):
  class Target(m.Native):
     def grade_response(self,case,ix,turn,obs):
         m.need(broad and a.trial in ('diag-advice-04','diag-advice-05'),'AGENT_TARGETED_SCOPE_DENIED')
+        if getattr(self,'recoveryOld',None) and case=='deadline-gap':
+            m.need(ix==1 and turn==next(c for c in self.cases['goal_history'] if c['id']==case)['turns'][1],'AGENT_RECOVERY_SUFFIX_CHANGED')
+            ix=2
         orig=m.core.grade(turn,obs);r=dict(**orig,case=case,turn=ix,observed=obs)
         failed=m.load(m.q.with_name('advice_quality.py')).broad_grade(case,ix,r,version=5 if a.trial=='diag-advice-05' else 4)
         return {**orig,'originalStatus':orig['status'],'status':'FAIL' if failed else 'PASS','packageFailed':failed}
     def node(self,mode,obj):
         return super().node({'draft':'targeted-draft','report':'targeted-report'}.get(mode,mode),obj)
+    def emit(self,r):
+        if getattr(self,'recoveryOld',None):
+            o=r['observed'];return m.show({'case':r['case'],'turn':2 if r['case']=='deadline-gap' else r['turn'],'status':r['status'],'calls':o['calls'],'spentRub':str(m.core.D(o['spentAtoms'])/m.core.ATOM),'privateAnswerSaved':True})
+        return super().emit(r)
     def capacity(self,ds,remaining):
         base=super().capacity(ds,remaining)
         if not broad:return base
@@ -48,7 +55,7 @@ def adapter(m,a):
                 try:return self.check_proof(h)
                 except ValueError as e:
                     if str(e)!='AGENT_TARGETED_PROOF_EXPIRED' or a.mode!='prepare-fixtures':raise
-            m.need(a.mode=='prepare-fixtures','AGENT_TARGETED_PROOF_REQUIRED')
+            m.need(a.mode=='prepare-fixtures' or getattr(a,'recover',False),'AGENT_TARGETED_PROOF_REQUIRED')
             m.show({'phase':'RUNNING_ISOLATED_TARGETED_TESTS','package':a.package,'registeredTurns':(28 if broad else 14),'paidCalls':0,'formalAcceptance':False})
             tap,p=gate.isolated(self);self.active()
             m.write(directory/('targeted-log-'+p['testLogSha256']+'.json'),{'tap':tap.decode()},True)
@@ -56,10 +63,22 @@ def adapter(m,a):
             m.write(m.PERMITS/('agent-targeted-proof-'+h+'.json'),p,True,True)
             self.check_proof(h);m.write(marker,{'proof':h});return h
         finally:os.close(fd)
+    def prepare(self,j,picks):
+        if j.get('suffix'):
+            return m.load(m.q.with_name('recovery05.py')).prepare_suffix(m,self,j,picks)
+        return super().prepare(j,picks)
+    def send(self,j,c,id,t):
+        if j.get('suffix'):
+            m.need(getattr(a,'recover',False),'AGENT_RECOVERY_SCOPE_DENIED')
+            m.load(m.q.with_name('recovery05.py')).check_prefix(m,self,self.recoveryOld,j['suffix'])
+        return super().send(j,c,id,t)
     def publish(self,j):
         self.active();m.need(not self.cancelled(),'AGENT_PAUSED');self.check_proof(self.state['evidence'])
         p=j['permit'];ds=j['ds'];owner=self.owners.get(ds) or self.resolve(ds)
         picks=[next(s for s in self.cases[ds] if s['id']==name) for name in j['cases']]
+        if j.get('suffix'):
+            m.need(getattr(a,'recover',False) and j['cases']==['deadline-gap'] and j['suffix']['offset']==1,'AGENT_RECOVERY_SCOPE_DENIED')
+            picks=[{**picks[0],'turns':picks[0]['turns'][1:]}]
         m.core.validate_root_plan(p,j,self.state,self.price,self.unit,picks,self.state['fixtures'][ds],owner,dt.datetime.now(dt.timezone.utc),targeted=True)
         m.need(p['version']==TARGET and all(not os.path.lexists(m.PERMITS/(s+j['run']+e)) for s,e in [('authorization-','.json'),('agent-authorization-','.json'),('paused-','')]),'AGENT_DIAGNOSTIC_GRANT_COLLISION')
         m.write(m.PERMITS/('agent-targeted-authorization-'+j['run']+'.json'),p,True,True)
