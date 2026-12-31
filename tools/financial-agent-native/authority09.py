@@ -20,33 +20,39 @@ def grade(case,ix,t,o):
  bad=[k for k,v in checks.items() if not v];review=[] if e=='deposit' else ['read_visible_result_and_usefulness']
  return dict(status='FAIL' if bad else 'REVIEW' if review else 'PASS',checks=checks,packageFailed=bad,semanticReview=review,formalAcceptance=False)
 def verify_previous(m,io,marker):
- check=lambda b:m.need(b,'AGENT_ROUTE_PREDECESSOR_NOT_VERIFIED');F=m.load(m.q.with_name('route08.py'));f=m.STATE/BASE/F.PACKAGE/F.TRIAL/'campaign.json';st=json.loads(m.read(f))
- check(marker==dict(closed=True,trialPath=str(f)) and not st['blocked'] and st['sha']==BASE and (st['package'],st['trial'],st['slots'],st['capRub'])==(F.PACKAGE,F.TRIAL,3,F.CAP) and st['price']==io.price and st['manifest']==io.meta['manifestSha256'])
- raw=m.read(io.home/'tools/financial-agent-native/route08.json');check(m.sha(raw)==st['questionCorpusSha256']=='471d9340a18db352fe0f855dc865bf8ae62c4a1420ceb53607381ff8bdcadb86')
+ return checked_predecessor(m,io,marker,BASE,'route08.py','route08.json','471d9340a18db352fe0f855dc865bf8ae62c4a1420ceb53607381ff8bdcadb86','field-v1/diag-field-07/campaign.json',PREV_SPENT,24,86521057024,CAP)
+
+def checked_predecessor(m,io,marker,base,module,corpus,pin,parent,expected_spent,expected_calls,cumulative,cap):
+ check=lambda b:m.need(b,'AGENT_ROUTE_PREDECESSOR_NOT_VERIFIED');F=m.load(m.q.with_name(module));f=m.STATE/base/F.PACKAGE/F.TRIAL/'campaign.json';st=json.loads(m.read(f))
+ check(marker==dict(closed=True,trialPath=str(f)) and not st['blocked'] and st['sha']==base and (st['package'],st['trial'],st['slots'],st['capRub'])==(F.PACKAGE,F.TRIAL,3,F.CAP) and st['price']==io.price and st['manifest']==io.meta['manifestSha256'])
+ raw=m.read(io.home/'tools/financial-agent-native'/corpus);check(m.sha(raw)==st['questionCorpusSha256']==pin)
  old=json.loads(raw)['datasets'];expected={(ds,c['id'],i+1):t['text'] for ds,cases in old.items() for c in cases for i,t in enumerate(c['turns'])}
- pf=m.STATE/F.BASE/'field-v1/diag-field-07/campaign.json'
+ pf=m.STATE/F.BASE/parent
  check(st['previous']['journalSha256']==m.sha(m.read(pf)))
  check(F.verify_previous(m,io,dict(closed=True,trialPath=str(pf)))==st['previous'])
  found=set();ids=set();spent=calls=0
  for j in st['jobs']:
-  ds=j['ds'];p=j['permit'];rid=str(uuid.UUID(j['run']));check(j['state']=='closed' and p['runId']==rid and p['userId']==io.resolve(ds) and p['releaseSha']==BASE and p['campaignId']==st['campaignId'] and p['dataset']==ds and p['campaignCapRub']==F.CAP and p['policy']['maxModelCalls']==3 and p['price']==st['price'] and p['sourceSha256']==st['source'] and p['bound']==st['bound'] and p['manifestSha256']==st['manifest'])
+  ds=j['ds'];p=j['permit'];rid=str(uuid.UUID(j['run']));check(j['state']=='closed' and p['runId']==rid and p['userId']==io.resolve(ds) and p['releaseSha']==base and p['campaignId']==st['campaignId'] and p['dataset']==ds and p['campaignCapRub']==F.CAP and p['policy']['maxModelCalls']==3 and p['price']==st['price'] and p['sourceSha256']==st['source'] and p['bound']==st['bound'] and p['manifestSha256']==st['manifest'])
   check(json.loads(m.read(m.PERMITS/('paused-'+rid)))==1 and json.loads(m.read(m.PERMITS/('agent-targeted-authorization-'+rid+'.json'),32768))==p)
-  rec=io.report(j);grant={r['id']:r for r in p['requests']};rr=rec['results'];check(rec['projectSpentAtoms']==str(PREV_SPENT) and rec['heldAtoms']==rec['projectHeldAtoms']=='0' and len(rr)==len(grant)==len(p['requests']) and {r['id'] for r in rr}==set(grant)==set(j['turns']) and not ids.intersection(grant))
+  rec=io.report(j);grant={r['id']:r for r in p['requests']};rr=rec['results'];check(rec['projectSpentAtoms']==str(expected_spent) and rec['heldAtoms']==rec['projectHeldAtoms']=='0' and len(rr)==len(grant)==len(p['requests']) and {r['id'] for r in rr}==set(grant)==set(j['turns']) and not ids.intersection(grant))
   check(sum(int(r['spentAtoms']) for r in rr)==int(rec['spentAtoms']) and sum(r['calls'] for r in rr)==rec['modelCalls'])
   ids.update(grant);spent+=int(rec['spentAtoms']);calls+=rec['modelCalls']
   for r in rr:
    t=j['turns'][r['id']];k=(ds,t['case'],t['turn']);check(k in expected and k not in found and r['state']=='reconciled' and r['question']==expected[k] and grant[r['id']]['questionSha256']==m.sha(r['question'].encode()) and r['spentAtoms']==t['observed']['spentAtoms'] and r['calls']==t['observed']['calls']);found.add(k)
- check(set(st['closed'])=={k[1] for k in expected} and all(v in ('PASS','REVIEW') for v in st['closed'].values()) and found==set(expected) and (spent,calls)==(PREV_SPENT,24))
- check(86521057024+3492555879+40000000+m.core.atoms(CAP)<=200*m.core.ATOM)
- return dict(sha=BASE,campaignId=st['campaignId'],journalSha256=m.sha(m.read(f)),completedTurns=len(found),modelCalls=calls,spentAtoms=str(spent),heldAtoms='0')
+ check(set(st['closed'])=={k[1] for k in expected} and all(v in ('PASS','REVIEW') for v in st['closed'].values()) and found==set(expected) and (spent,calls)==(expected_spent,expected_calls))
+ check(cumulative+3492555879+40000000+m.core.atoms(cap)<=200*m.core.ATOM)
+ return dict(sha=base,campaignId=st['campaignId'],journalSha256=m.sha(m.read(f)),completedTurns=len(found),modelCalls=calls,spentAtoms=str(spent),heldAtoms='0')
 def plan(m,io):
+ return run_registered(m,io,PACKAGE,TRIAL,CAP,PIN,verify_previous,'AUTHORITY_READY')
+
+def run_registered(m,io,package,trial,cap,pin,verify,phase):
  a=io.a;check=lambda b:m.need(b,'AGENT_ROUTE_SCOPE_DENIED')
- check((a.mode,a.package,a.trial,a.slots,a.max_rub,a.dataset,a.confirm)==('run',PACKAGE,TRIAL,3,CAP,'all','targeted-authority-v1') and not a.reviewed_free_public_search)
+ check((a.mode,a.package,a.trial,a.slots,a.max_rub,a.dataset,a.confirm)==('run',package,trial,3,cap,'all','targeted-'+package) and not a.reviewed_free_public_search)
  io.acquire();io.active();check(not io.cancelled());marker=m.STATE/'active-trial.json'
  if io.file.exists():m.show({'status':'EXISTING_TRIAL_REPORT_ONLY_NO_RESEND','paidCallsAdded':0});return 4
- prior=verify_previous(m,io,json.loads(m.read(marker)));h=io.evidence();cases=io.cases
- SCOPE={ds:[c["id"] for c in rows] for ds,rows in cases.items() if rows};check(cases["empty_workspace"]==[] and set(SCOPE)=={"standard_ledger","goal_history","credit_ledger"} and io.meta["questionCorpusSha256"]==PIN)
- unit=int(io.node('unit',dict(price=io.price))['quoteAtoms']);check(0<unit*9<=m.core.atoms(CAP))
+ prior=verify(m,io,json.loads(m.read(marker)));h=io.evidence();cases=io.cases
+ SCOPE={ds:[c["id"] for c in rows] for ds,rows in cases.items() if rows};check(cases["empty_workspace"]==[] and set(SCOPE)=={"standard_ledger","goal_history","credit_ledger"} and io.meta["questionCorpusSha256"]==pin)
+ unit=int(io.node('unit',dict(price=io.price))['quoteAtoms']);check(0<unit*9<=m.core.atoms(cap))
  for ds in SCOPE:
   for i in range(3):
    try:io.renew(ds);break
@@ -54,12 +60,12 @@ def plan(m,io):
     if i==2 or m.getcode(e)!='STAGING_PROMOTION_LOCK_BUSY':raise
     time.sleep(3)
   r=io.inventory(ds,remainingIds=SCOPE[ds]);check(r['fixtureVerified'] is True and r['capFits'] is True)
- st=m.core.new_state(a.sha,PACKAGE,TRIAL,CAP,3,list(SCOPE),io.meta['manifestSha256'],h);now=dt.datetime.now(dt.timezone.utc)
+ st=m.core.new_state(a.sha,package,trial,cap,3,list(SCOPE),io.meta['manifestSha256'],h);now=dt.datetime.now(dt.timezone.utc)
  st.update(webDigest=None,campaignId=str(uuid.uuid4()),previous=prior,questionCorpusSha256=io.meta['questionCorpusSha256'],price=io.price,source=io.source,bound=io.unit,campaignStartsAt=m.stamp(now),campaignExpiresAt=m.stamp(now+dt.timedelta(hours=24)),fixtures={ds:[io.owners[ds],io.snap[ds]['generation'],io.snap[ds]['dataRevision'],io.snap[ds]['globalRevision'],io.snap[ds]['sealSha256'],io.snap[ds]['parentScope'],io.snap[ds]['budgetCohort']] for ds in SCOPE})
  io.save(st);m.write(marker,dict(closed=False,trialPath=str(io.file)))
- m.show(dict(phase='AUTHORITY_READY',scenarios=10,turns=11,slots=3,capRub=CAP,prior=prior,paidCallsAdded=0))
+ m.show(dict(phase=phase,scenarios=sum(map(len,cases.values())),turns=sum(len(c['turns']) for cs in cases.values() for c in cs),slots=3,capRub=cap,prior=prior,paidCallsAdded=0))
  r=m.core.execute(st,cases,unit,io)
  if r['status'] in ('FINISHED','OWNER_CAP_REACHED_NO_NEW_DISPATCH','ACCOUNT_CAPACITY_BLOCKED_NO_SEND'):m.write(marker,dict(closed=True,trialPath=str(io.file)))
  ts=[t for j in st['jobs'] for t in j['turns'].values()];obs=[t['observed'] for t in ts if 'observed' in t]
- m.show({**r,'completedTurns':len(obs),'objectivePassed':sum(t['status']=='PASS' for t in ts),'semanticReview':sum(t['status']=='REVIEW' for t in ts),'failedTurns':sum(t['status']=='FAIL' for t in ts),'dependentNotSent':sum(t['status']=='BLOCKED_DEPENDENCY' for t in ts),'modelCalls':sum(o['calls'] for o in obs),'spentRub':str(m.core.D(sum(int(o['spentAtoms']) for o in obs))/m.core.ATOM),'capRub':CAP,'formalAcceptance':False})
+ m.show({**r,'completedTurns':len(obs),'objectivePassed':sum(t['status']=='PASS' for t in ts),'semanticReview':sum(t['status']=='REVIEW' for t in ts),'failedTurns':sum(t['status']=='FAIL' for t in ts),'dependentNotSent':sum(t['status']=='BLOCKED_DEPENDENCY' for t in ts),'modelCalls':sum(o['calls'] for o in obs),'spentRub':str(m.core.D(sum(int(o['spentAtoms']) for o in obs))/m.core.ATOM),'capRub':cap,'formalAcceptance':False})
  return 4 if r['status']!='FINISHED' else 3 if any(v=='FAIL' for v in st['closed'].values()) else 0

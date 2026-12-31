@@ -290,7 +290,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    }).catch(async error=>{
     const policy=journal.receipt.agent;if(!policy||!(error instanceof FinancialAgentHandoff))throw error;
     const deadline=performance.now()+Math.max(0,policy.turnDeadlineMs-Math.max(0,Date.now()-calendar.now.getTime()));
-    return executeAgentTurn(ctx,error.local,error.scopedIntent,observed(provider.forNextRequest()),deadline,web,error.unresolvedScope);
+    return executeAgentTurn(ctx,error.local,error.scopedIntent,observed(provider.forNextRequest()),deadline,web,error.unresolvedScope,error.lookupReason);
    });
   timings.serverWallBeforeCommitMs=Math.round(performance.now()-received);
   if(journal.receipt.route)timings.routeReason=journal.receipt.route.reason;

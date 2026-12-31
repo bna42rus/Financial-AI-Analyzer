@@ -47,7 +47,7 @@ export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:P
    for(const s of scopes){const q=book.resolve(basis,s.id).query,metrics=s.exploratory?readCapability.metrics:[q.metric],groups=s.exploratory?readCapability.groupings:[...new Set([q.grouping,...(mayDetail(q)?['category']:[])])],key=JSON.stringify([metrics,groups]);const group=signatures.get(key)??{refs:[],metrics,groups};group.refs.push(s.id);signatures.set(key,group);}
    const forms=[...signatures.values()].map(s=>({type:'object',additionalProperties:false,required:['scopeRef'],properties:{scopeRef:{type:'string',enum:s.refs},metric:{type:'string',enum:s.metrics},grouping:{type:'string',enum:s.groups}}}));
    const schema=forms.length===1?forms[0]!:{anyOf:forms};
-   adapters.push({descriptor:{id:'ledger.query',version:'1',title:'Доходы и расходы',description:'Прочитать одобренную область операций по непрозрачной ссылке текущего запроса.',effect:'read',inputSchema:schema,outputSchema:resultSummary},
+   adapters.push({descriptor:{id:'ledger.query',version:'1',title:'Доходы и расходы',description:'Итог по выбранной области. Для категорий вместе с итогом достаточно одного ledger.details по той же области и показателю.',effect:'read',inputSchema:schema,outputSchema:resultSummary},
     parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)refuse('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,schema);const owned=book.resolve(x.basis,c.args.scopeRef as string);if(c.args.metric!==undefined||c.args.grouping!==undefined){
      // Closed per-scope schema above is authoritative. Locked scopes only accept the identical metric and the same safe category projection as ledger.details.
      const query=readCapability.parse({...owned.query,metric:c.args.metric??owned.query.metric,grouping:c.args.grouping??owned.query.grouping});return {label:[metricNames[query.metric],...owned.label.split(' · ').slice(1)].join(' · '),query};}return owned;},
@@ -81,7 +81,7 @@ export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:P
     return ['none','category','time'].includes(q.grouping)&&q.comparison==='none'&&(!o||Object.entries(o).every(([k,v])=>v===undefined||k==='purpose'&&v==='summary'||k==='statistic'&&v==='sum'||k==='chart'));});
    if(eligible.length){
     const detail={type:'object',additionalProperties:false,properties:{scopeRef:{type:'string',enum:eligible.map(s=>s.id)}},required:['scopeRef']};
-    adapters.push({descriptor:{...summary.descriptor,id:'ledger.details',title:'Структура выбранных операций',description:'Группировка по категориям для той же суммы и того же периода, без передачи строк выписки.',inputSchema:detail},
+    adapters.push({descriptor:{...summary.descriptor,id:'ledger.details',title:'Структура выбранных операций',description:'За одно чтение возвращает категории и их общий итог в выбранной области, без строк выписки. Для одного итога используй ledger.query.',inputSchema:detail},
      parse(c,x){assertClosedSchema(c.args,detail);const {query,label}=summary.parse(c,x) as {query:Query;label:string};return {label,query:readCapability.parse({...query,grouping:'category'})};},
      execute:summary.execute});
    }

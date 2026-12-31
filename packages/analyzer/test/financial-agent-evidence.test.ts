@@ -79,3 +79,10 @@ test('on-demand plan capability has an owner witness and no unresolved narrower 
  for(const q of ['Мои операции не используй.','Без моей истории скажи общие принципы.','Не обращайся к моим выпискам.'])assert.equal(conversationPolicy(q).deny,true,q);
  assert.equal(planningAnchor('чужая ситуация'),false);
 });
+
+test('an additive grouped projection may cover only the same scoped scalar, not a different time, measure, selection or statistic',async()=>{
+ const {sameAdditiveProjection:fits}=await import('../src/agent/loop.ts');
+ const q={name:'query_finances' as const,metric:'expenses' as const,grouping:'none' as const,comparison:'none' as const,filter:{bankId:'tbank',from:'2026-10-01',through:'2026-10-31'}};
+ const g={...q,grouping:'category' as const};assert.ok(fits(q,g));
+ for(const b of [{...g,metric:'income' as const},{...g,filter:{...g.filter,bankId:'sber'}},{...g,filter:{...g.filter,from:'2026-10-02'}},{...g,comparison:'previous' as const},{...g,options:{statistic:'mean' as const}}])assert.equal(fits(q,b),false);
+});

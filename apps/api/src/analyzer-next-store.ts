@@ -103,7 +103,7 @@ export type NextTimings={version:'cashneuro-next-timings/2';understandMs:number;
  route:'server'|'primary'|'strong_direct'|'strong_escalated';routeReason?:NextModelRoute['reason'];reviewDecision:NextReviewDecision;conditionProof?:'source_goal_roles_v1'|'source_calculator_edits_v1'|'saved_pair_metric_v1'|'fresh_operand_terms_v1';reviewRisk?:import('./analyzer-condition-route.ts').ReviewRisk;
  readCache?:'hit'|'miss';firstFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'|WireNormalization>;retryFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'|WireNormalization>;normalization?:'bare_intent_v1';normalizations?:WireNormalization[];failureCode?:string;family?:string;
  calls:{phase:string;model:string;ms:number;bytes:number|null;reserved:boolean;contract?:string}[]};
-export type NextExecution={answer:Answer;result:NextRunResult;dependencyIds?:string[];timings?:NextTimings;agentTrace?:{windowBasis?:{asOf:string;from:string|null;through:string|null;otherConstraints:boolean};claimStats?:{accepted:number;rejected:number;serverAppended:number;format:string;review?:string[]};answerOrigin?:'model_partial'|'model'|'model_with_server_facts'|'server_conclusion'|'server_recovery'|'server_partial'|'clarification';pendingField?:string;reviewNotes?:{step:number;code:string;path:string}[];actionIssues?:{step:number;code:string;path:string;tool?:string}[];protocol:'cashneuro-agent/1';contextVersion:'agent-context/1'|'agent-context/2'|'agent-context/3';inputBasis?:{topic:'bound'|'candidate'|'none';topicSelected:boolean;optionalPlanBasis:boolean;personalReadsDeclined:boolean};promptSha256:string;tools:string[];modelCalls:number;toolActions:number;elapsedMs:number;nativeFacts?:{label:string;value:string;displayed?:true;unit:string;sourceKind:string;field?:string;coverage:string;parts?:import('../../../packages/analyzer/src/agent/facts.ts').AmountPart[]}[]}};
+export type NextExecution={answer:Answer;result:NextRunResult;dependencyIds?:string[];timings?:NextTimings;agentTrace?:{windowBasis?:{asOf:string;from:string|null;through:string|null;otherConstraints:boolean};claimStats?:{accepted:number;rejected:number;serverAppended:number;format:string;review?:string[]};answerOrigin?:'model_partial'|'model'|'model_with_server_facts'|'server_conclusion'|'server_recovery'|'server_partial'|'clarification';pendingField?:string;reviewNotes?:{step:number;code:string;path:string}[];actionIssues?:{step:number;code:string;path:string;tool?:string}[];protocol:'cashneuro-agent/1';contextVersion:'agent-context/1'|'agent-context/2'|'agent-context/3';inputBasis?:{scopeReason?:string;topic:'bound'|'candidate'|'none';topicSelected:boolean;optionalPlanBasis:boolean;personalReadsDeclined:boolean};promptSha256:string;tools:string[];modelCalls:number;toolActions:number;elapsedMs:number;nativeFacts?:{label:string;value:string;displayed?:true;unit:string;sourceKind:string;field?:string;coverage:string;parts?:import('../../../packages/analyzer/src/agent/facts.ts').AmountPart[]}[]}};
 type NameSourceModule=typeof import('./analyzer-recognition-entity-source.ts');
 type BindNames=NameSourceModule['bindRecognitionCatalogNames'];
 type IssuedSource=ReturnType<NameSourceModule['issueRecognitionCatalogSource']>;
@@ -1111,7 +1111,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     // Only an already committed answer can cross a release or catalog
     // change. Pending claims retain the exact dispatch authorization.
     if(old.state!=='completed'&&stableJSON(old.request)!==stableJSON(request))fail('AI_REQUEST_CHANGED');
-    if(old.state==='pending'&&old.expected.agent&&old.expected.agentAuthority!=='action-owned/1')fail('AI_COST_RECONCILIATION_REQUIRED');
+    if(old.state==='pending'&&old.expected.agent&&old.expected.agentAuthority!=='action-owned/2')fail('AI_COST_RECONCILIATION_REQUIRED');
     if(scopedWriter&&old.state==='completed')return fail('ANALYZER_SCOPED_PRIVATE_READ_REQUIRED');
     const markedDepositEdit=!!old.expected&&Object.hasOwn(old.expected,'depositEdit');
     if(markedDepositEdit&&!hasExactRecognitionDepositEditScope(old.expected))return fail('AI_CHAT_PROTOCOL_CHANGED');
@@ -1617,7 +1617,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    if(checkpoint&&!publication)restoreNextSessionForStore(scope,checkpoint,key,body.generation);
    const calendar=profileCalendar(at,now.timezone);
    const input={now:at.toISOString(),date:calendar.currentDate,timezone:now.timezone,global};
-   const expected:Expected={...(newAgent?{agent:newAgent,agentAuthority:'action-owned/1' as const}:{}),checkpointMac:checkpoint?.mac??null,...(publication?{checkpointHead:checkpoint?.head??null,recognitionScopeVersion:1 as const}:{}),
+   const expected:Expected={...(newAgent?{agent:newAgent,agentAuthority:'action-owned/2' as const}:{}),checkpointMac:checkpoint?.mac??null,...(publication?{checkpointHead:checkpoint?.head??null,recognitionScopeVersion:1 as const}:{}),
     globalRevision:global.revision,dataRevision:now.workspace.revision,accessRevision:now.accessRevision,erasureRevision:now.erasureRevision,timezone:now.timezone,
     ...(!recognition&&pgRevision(now.workspace.config_revision)?{legacyReadSettingsRevision:now.workspace.config_revision}:{})};
    const gap=previous&&reader!.calculatorGapFromPublication(previous);

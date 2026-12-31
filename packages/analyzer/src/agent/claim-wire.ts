@@ -25,7 +25,7 @@ export function permittedFrames(f:AgentFact,dated:(s:string)=>boolean=()=>false,
 }
 const fold=(s:string)=>s.toLocaleLowerCase('ru').replace(/ё/gu,'е').replace(/[\s\u202f]+/gu,' ').replace(/[«»"]/gu,'').replace(/[.!]$/u,'').trim();
 function frameText(f:AgentFact,frame:Frame){
- const prefix=frame==='mean'?'Среднее ('+f.label+'): ':frame==='minimum'?'Наблюдаемый минимум ('+f.label+'): ':frame==='maximum'?'Наблюдаемый максимум ('+f.label+'): ':frame==='spending'?(f.scopeLabel?.includes(' · ')?'В выбранных операциях сумма по группе «'+f.label+'»: ':'По учтённым операциям на «'+f.label+'» ушло '):frame==='available'?'Подтверждённый остаток ('+f.label+'): ':frame==='target'?'Целевой ориентир ('+f.label+'): ':frame==='scenario'?'При указанных условиях, '+f.label+': ':frame==='share'?f.label+': ':frame==='source'?'По проверенному источнику, '+f.label+': ':f.label+': ';
+ const prefix=f.statisticInLabel&&frame===f.method?f.label+': ':frame==='mean'?'Среднее ('+f.label+'): ':frame==='minimum'?'Наблюдаемый минимум ('+f.label+'): ':frame==='maximum'?'Наблюдаемый максимум ('+f.label+'): ':frame==='spending'?(f.scopeLabel?.includes(' · ')?'В выбранных операциях сумма по группе «'+f.label+'»: ':'По учтённым операциям на «'+f.label+'» ушло '):frame==='available'?'Подтверждённый остаток ('+f.label+'): ':frame==='target'?'Целевой ориентир ('+f.label+'): ':frame==='scenario'?'При указанных условиях, '+f.label+': ':frame==='share'?f.label+': ':frame==='source'?'По проверенному источнику, '+f.label+': ':f.label+': ';
  return {prefix,token:'{'+f.ref+'}',suffix:'.'};
 }
 const boundaries={

@@ -14,6 +14,7 @@ BROAD_NAMES=(CHECK,'B1: archived Flash continuation with a confirmed month goes 
 FIELD_NAMES=tuple('F7: new independent advice questions through HTTP and PostgreSQL: '+d for d in ('standard_ledger','goal_history','credit_ledger'))+('B7: optional baseline is not an asserted opening or confirmed rate; intermediate totals remain available but are not appended',)
 ROUTE_NAMES=('R8: independent context and routing through stock HTTP and PG18: standard_ledger', 'R8: independent context and routing through stock HTTP and PG18: goal_history', 'R8: independent context and routing through stock HTTP and PG18: credit_ledger', 'R8: candidate and planning reads cannot cross scope, opt-out or revisions', 'R8: unrelated connective cannot bind earlier private numbers')
 def spec(pkg):
+ if pkg=='evidence-v1':return tuple('E10: scoped evidence and presentation: '+d for d in DS[1:]),8,'cashneuro-advice-evidence-proof/1'
  if pkg=='authority-v1':return tuple('A9: authority through HTTP: '+ds for ds in DS[1:])+('A9Q: actual zero rejects all new questions, preserves history, and restoration releases admission','A9C: older scoped percentage and year/quarter outcomes via current model-selected tools, not prefetched answers','A9C: calculator-only scalar questions across confirmed conversation roles remain free','A9C: model-selected continuation reads only disclosed same-chat facts and never assigns monthly flow as starting capital','A9C: old pending authority cannot buy a new action; completed reply stays immutable','A9C: narrower continuation never trades an established bank for a household sum, including unknown category'),11,'cashneuro-advice-authority-proof/1'
  if pkg=='route-v1':return ROUTE_NAMES,21,'cashneuro-advice-route-proof/1'
  if pkg=='field-v1':return FIELD_NAMES,8,'cashneuro-advice-field-proof/1'
@@ -77,7 +78,7 @@ def cluster_suite(src,pg,node,clean_env,pkg='smoke-v1'):
   checked('PG_START',[pg/'pg_ctl','-D',data,'-l',d/'pg.log','-o',f"-h 127.0.0.1 -p {port} -k ''",'-w','start'],src,clean_env)
   try:
    env={**clean_env,'TMPDIR':t,'SECURITY_TEST_DATABASE_URL':f'postgresql://postgres:{pw}@127.0.0.1:{port}/postgres'}
-   raw=checked('NODE',[node,'--import','tsx','--test','--test-reporter=tap','--test-concurrency=1','--test-name-pattern='+('^N: (smoke-v2 public texts|targeted diagnostic)' if pkg=='smoke-v1' else '^A9[QC]?:' if pkg=='authority-v1' else '^R8:' if pkg=='route-v1' else '^(?:F7:|B7:)' if pkg=='field-v1' else '^(?:B[123456]:|N: targeted diagnostic)'),'test/analyzer-next-http.test.ts'],src/'apps/api',env,230)
+   raw=checked('NODE',[node,'--import','tsx','--test','--test-reporter=tap','--test-concurrency=1','--test-name-pattern='+('^N: (smoke-v2 public texts|targeted diagnostic)' if pkg=='smoke-v1' else '^E10:' if pkg=='evidence-v1' else '^A9[QC]?:' if pkg=='authority-v1' else '^R8:' if pkg=='route-v1' else '^(?:F7:|B7:)' if pkg=='field-v1' else '^(?:B[123456]:|N: targeted diagnostic)'),'test/analyzer-next-http.test.ts'],src/'apps/api',env,230)
    need(len(raw)<=2_000_000,'TARGET_LOG_LIMIT');sys.stdout.buffer.write(raw)
   finally:checked('PG_STOP',[pg/'pg_ctl','-D',data,'-m','fast','-w','stop'],src,clean_env)
 def isolated(io):
@@ -89,7 +90,7 @@ def isolated(io):
   messages=[v.decode() for v in r.stderr.splitlines() if re.fullmatch(rb'TARGET_[A-Z0-9_]{2,80}',v)]
   raise ValueError(messages[-1] if messages else 'TARGET_SYSTEMD_EXIT_'+str(abs(r.returncode)))
  need(r.returncode==0,'TARGET_ISOLATED_TEST_FAILED');names,_,version=spec(io.a.package);rows=verify(r.stdout,io.cases,io.a.package)
- return r.stdout,{'version':version,**({'questionCorpusSha256':io.meta['questionCorpusSha256']} if io.a.package in ('field-v1','route-v1','authority-v1') else {}),'formalAcceptance':False,'releaseSha':io.a.sha,'sourceSha256':io.source,'manifestSha256':io.meta['manifestSha256'],'paidProviderCalls':0,'method':'isolated-loopback-pg18-synthetic','tests':len(names),'rows':rows,'testLogSha256':digest(r.stdout),'completedAt':dt.datetime.now(dt.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')}
+ return r.stdout,{'version':version,**({'questionCorpusSha256':io.meta['questionCorpusSha256']} if io.a.package in ('field-v1','route-v1','authority-v1','evidence-v1') else {}),'formalAcceptance':False,'releaseSha':io.a.sha,'sourceSha256':io.source,'manifestSha256':io.meta['manifestSha256'],'paidProviderCalls':0,'method':'isolated-loopback-pg18-synthetic','tests':len(names),'rows':rows,'testLogSha256':digest(r.stdout),'completedAt':dt.datetime.now(dt.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')}
 if __name__=='__main__':
  os.umask(0o077)
  try:

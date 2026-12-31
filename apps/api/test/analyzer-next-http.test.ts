@@ -6956,6 +6956,13 @@ test('N: targeted diagnostic is loopback-only, distinct from formal authority an
   const rb=Buffer.from(JSON.stringify({...proof,version:'cashneuro-advice-route-proof/1',tests:5,rows:rr,questionCorpusSha256:nativeHash(rt)}));
   const rp={...diag,dataset:'standard_ledger' as const,requests:[{...req,questionSha256:rr[0][3]}],policy:{...diag.policy,maxModelCalls:3},campaignCapRub:'60.00',targetedSha256:nativeHash(rb)};
   checkTargetedProof(rb,raw,rp,Date.now(),rt);
+  const et=readFileSync(new URL('../../../tools/financial-agent-native/reason10.json',import.meta.url));
+  const er=['empty_workspace','standard_ledger','goal_history','credit_ledger'].flatMap(d=>JSON.parse(et.toString()).datasets[d].flatMap((c:any)=>c.turns.map((t:any,i:number)=>[d,c.id,i+1,nativeHash(t.text)])));
+  const eb=Buffer.from(JSON.stringify({...proof,version:'cashneuro-advice-evidence-proof/1',tests:3,rows:er,questionCorpusSha256:nativeHash(et)}));
+  const ep={...rp,requests:[{...req,questionSha256:er[0][3]}],campaignCapRub:'42.00',targetedSha256:nativeHash(eb)};
+  checkTargetedProof(eb,raw,ep,Date.now(),et);
+  for(const changed of [{...ep,campaignCapRub:'42.01'},{...ep,requests:[{...req,questionSha256:rr[0][3]}]},{...ep,dataset:'credit_ledger' as const},{...ep,webPolicySha256:'f'.repeat(64)}])assert.throws(()=>checkTargetedProof(eb,raw,changed,Date.now(),et));
+  assert.throws(()=>checkTargetedProof(eb,raw,ep,Date.now(),rt));
   for(const p of [{...rp,campaignCapRub:'60.01'},{...rp,dataset:'credit_ledger' as const},{...rp,requests:[{...req,questionSha256:fr[0][3]}]},{...rp,policy:{...rp.policy,maxModelCalls:2}}])assert.throws(()=>checkTargetedProof(rb,raw,p,Date.now(),rt));
   assert.throws(()=>checkTargetedProof(rb,raw,rp,Date.now(),fieldRaw));
   checkTargetedProof(fb,raw,fp,Date.now(),fieldRaw);
@@ -7811,8 +7818,8 @@ test('R8: unrelated connective cannot bind earlier private numbers',async()=>{
  }finally{await app.close();}
 });
 
-for(const ds of ['standard_ledger','goal_history','credit_ledger'] as const)test('A9: authority through HTTP: '+ds,async()=>{
- const fs=await import('node:fs');const suite=JSON.parse(fs.readFileSync(new URL('../../../tools/financial-agent-native/authority09.json',import.meta.url),'utf8'));
+for(const generation of ['A9','E10'] as const)for(const ds of ['standard_ledger','goal_history','credit_ledger'] as const)test((generation==='A9'?'A9: authority through HTTP: ':'E10: scoped evidence and presentation: ')+ds,async()=>{
+ const fs=await import('node:fs');const suite=JSON.parse(fs.readFileSync(new URL(generation==='A9'?'../../../tools/financial-agent-native/authority09.json':'../../../tools/financial-agent-native/reason10.json',import.meta.url),'utf8'));
  const seed=await import('../src/analyzer-standard-ledger.ts');
  if(ds==='standard_ledger')await within(db=>seed.seedAnalyzerStandardLedger(db,'first'));
  if(ds==='goal_history')await within(async db=>{await db.query("DELETE FROM finance.transaction WHERE user_id='first'");await seed.seedAnalyzerGoalHistory(db,'first',new Date(),account);});
@@ -7824,23 +7831,48 @@ for(const ds of ['standard_ledger','goal_history','credit_ledger'] as const)test
    agentResponder=w=>{
     const f=w.confirmed as any[],tool=(id:string,args:any)=>({kind:'tools',calls:[{tool:id,args}]}),parts=(text:string)=>({kind:'finish',parts:[{type:'answer',text}]});
     if(!w.results.length)assert.equal(w.evidenceState.privateReads.length,0);
+    if(generation==='E10'){
+     assert.equal(w.question,t.text);
+     if(e==='denied'){
+      assert.equal(w.evidenceState.reason,'no_exact_visible_match');assert.equal(w.evidenceState.canReadScopedLedger,false);
+      assert.equal(w.evidenceState.scopeResolution,'no_broader_read_permitted');assert.deepEqual(w.ledgerScopes,[]);
+      return parts('Среди доступных записей точного названия нет. Другие операции не учитываю.');
+     }
+     if(e==='general')assert.equal(w.evidenceState.reason,'user_declined_private_data');
+     if(e==='compound'){
+      const claim=w.reportViews?.find((r:any)=>r.kind==='sum');
+      if(claim)return {kind:'finish',report:claim.id,parts:[{type:'fact',ref:claim.total},{type:'recommendation',text:'Посмотрите, какие из ваших поездок можно объединить.'}]};
+      const h=w.ledgerScopes.find((r:any)=>r.metric==='expenses'&&r.grouping==='none'&&r.label.toLowerCase().includes('транспорт'));
+      assert.ok(h);return tool('ledger.query',{scopeRef:h.id});
+     }
+     if(e==='groups'&&!w.results.length)assert.match(w.capabilities.find((v:any)=>v.id==='ledger.details').description,/общий итог/);
+    }
     if(e==='flow'){
      const observed=f.find(k=>k.outputKey==='monthly_net_flow');
-     if(observed)return {kind:'finish',parts:[{type:'fact',ref:observed.ref}]};
+     if(observed)return {kind:'finish',parts:generation==='E10'?['monthly_net_flow','monthly_net_flow_minimum'].map(k=>{const x=f.find(v=>v.outputKey===k);return {type:'fact',ref:x.ref,as:x.method};}):[{type:'fact',ref:observed.ref}]};
      if(w.schemas.some((s:any)=>s.tool==='analytics.planbasis'))return tool('analytics.planbasis',{purpose:'compare_own_monthly_capacity',quote:t.text});
      return tool('analytics.cashflow',{window:'three_closed_months'});
     }
     if(['single','leaf','groups'].includes(e)){
      const selected=w.reportViews?.find((v:any)=>v.kind===(e==='groups'?'groups':'sum')&&v.label.includes('Расход'));
+     if(selected&&generation==='E10'&&e==='groups'){assert.equal(w.evidenceState.privateReads.length,1);assert.equal(w.results[0].tool,'ledger.details');assert.equal(w.results[0].alsoAnswers.tool,'ledger.query');assert.equal(w.results[0].alsoAnswers.fact,selected.total);}
      if(selected)return {kind:'finish',report:selected.id,parts:[{type:'fact',ref:selected.total},...(e==='groups'?[{type:'recommendation',text:'Начните с продуктов: разберите крупные покупки в этой категории.'}]:[])]};
      const scope=w.ledgerScopes.find((s:any)=>s.metric==='expenses'&&s.grouping==='none'&&(e==='groups'||s.label.toLowerCase().includes(e==='single'?'транспорт':'кафе')));
-     assert.ok(scope,'Expected verified expense scope: '+JSON.stringify(w.ledgerScopes));return tool(e==='groups'?'ledger.details':'ledger.query',{scopeRef:scope.id});
+     assert.ok(scope,'Expected verified expense scope: '+JSON.stringify(w.ledgerScopes));
+     if(generation==='E10'&&e==='groups')return {kind:'tools',calls:[{tool:'ledger.query',args:{scopeRef:scope.id,metric:'expenses',grouping:'none'}},{tool:'ledger.details',args:{scopeRef:scope.id}}]};
+     return tool(e==='groups'?'ledger.details':'ledger.query',{scopeRef:scope.id});
     }
     if(e==='denied')return {kind:'finish',parts:[{type:'answer',text:'Без подтверждённой выборки сумму не называю.'}],ask:{field:'decision',question:'Какую карту нужно выбрать?'}};
     return parts('Расход уменьшает общий объём ваших денег. Перевод между своими счетами меняет только место хранения.');
    };
    const reply=await run(q,app),y=reply.json();assert.equal(reply.statusCode,200,reply.body);
    const v=y.answer,raw=String(v?.text??'').replace(/\s/g,'');assert.ok(v&&!v.proposal&&v.text);const cost=calls-start;assert.ok(cost<=3);
+   if(generation==='E10'){
+    if(e==='single'){assert.equal(cost,0);assert.equal(v.analysis.value,'60000');assert.deepEqual([v.query.filter.from,v.query.filter.through],['2026-10-01','2026-10-31']);}
+    if(e==='compound'){assert.equal(cost,2);assert.match(raw,/600₽/u);assert.match(v.text,/поездок/);}
+    if(e==='flow'){assert.doesNotMatch(v.text,/Среднее \(|Наблюдаемый минимум \(/u);assert.match(raw,/169500/);assert.match(v.text,/за месяц/);}
+    if(e==='denied')assert.match(v.text,/точного названия нет/);
+   }
    if(e==='general'){assert.doesNotMatch(v.text,/Какую категорию, карту или банк выбрать/u);assert.notEqual(v.mode,'clarification');}
    if(e==='single'||e==='leaf'){
     if(v.advice){assert.match(raw,e==='leaf'?/1000₽/:/600₽/);assert.doesNotMatch(v.text,/Выборка:|Еда вне дома:|Полнота личных данных/u);assert.equal(v.advice.blocks.length,1);assert.ok(v.advice.basisNotes?.length);}
@@ -7949,6 +7981,9 @@ test('A9C: old pending authority cannot buy a new action; completed reply stays 
   await pg.owner.query(`INSERT INTO finance.analyzer_task_request(user_id,id,chat_id,chat_epoch,generation,request,input,expected,anchor_at,period_start)
    SELECT user_id,$2::uuid,chat_id,chat_epoch,generation,jsonb_set(request,'{body,id}',to_jsonb($2::text)),input,expected-'agentAuthority',anchor_at,period_start FROM finance.analyzer_task_request WHERE user_id='first' AND id=$1`,[b.id,old.id]);
   const denied=await run(old,app);assert.equal(denied.statusCode,409,denied.body);assert.match(denied.body,/AI_COST_RECONCILIATION_REQUIRED/);assert.equal(calls,n);
+  const v1={...b,id:randomUUID()};await pg.owner.query(`INSERT INTO finance.analyzer_task_request(user_id,id,chat_id,chat_epoch,generation,request,input,expected,anchor_at,period_start)
+   SELECT user_id,$2::uuid,chat_id,chat_epoch,generation,jsonb_set(request,'{body,id}',to_jsonb($2::text)),input,jsonb_set(expected,'{agentAuthority}','"action-owned/1"'),anchor_at,period_start FROM finance.analyzer_task_request WHERE user_id='first' AND id=$1`,[b.id,v1.id]);
+  const again=await run(v1,app);assert.equal(again.statusCode,409,again.body);assert.match(again.body,/AI_COST_RECONCILIATION_REQUIRED/);assert.equal(calls,n);
  }finally{await app.close();}
 });
 

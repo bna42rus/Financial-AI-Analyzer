@@ -36,7 +36,9 @@ const displayable=(s:string)=>{try{return !!s&&s.length<=100&&safeText(s,100)===
 const sumVerbs=(words:string[])=>[...new Set(words.flatMap(w=>[w,...Array.from({length:w.length-1},(_,i)=>w.slice(0,i)+w[i+1]+w[i]+w.slice(i+2))]))];
 const incomeVerbs=sumVerbs(['заработал','заработала','заработали','заработано']);
 const expenseVerbs=sumVerbs(['потратил','потратила','потратили','потрачено','израсходовано','истрачено']);
-const head=new RegExp('^(?:(?:(?:покажи|посчитай|выведи|найди)\\s+)?(?:(расходы|траты|доходы)|сколько (?:я |мы )?('+[...expenseVerbs,...incomeVerbs,'получено дохода'].join('|')+'))\\s+|(посчитай|покажи|выведи)\\s+)','iu');
+const readHead=(legacy:boolean)=>new RegExp('^(?:(?:(?:покажи|посчитай|выведи|найди)'+(legacy?'':',?')+'\\s+)?(?:(расходы|траты|доходы)|сколько (?:я |мы )?('+[...expenseVerbs,...incomeVerbs,'получено дохода',...(legacy?[]:['ушло'])].join('|')+'))\\s+|(посчитай|покажи|выведи)\\s+)','iu');
+const legacyHead=readHead(true),head=readHead(false);
+export const explicitLedgerMeasure=(q:string)=>{const h=head.exec(q);return !!(h?.[1]||h?.[2]);};
 const incomeHead=(h:RegExpExecArray|null)=>!!h&&(/доход/iu.test(h[0])||incomeVerbs.includes(h[2]?.toLowerCase()??''));
 // An initial calendar expression and an AND between positive operands are syntax,
 // not evidence: segment() still consumes every token and certifies the original date.
@@ -151,10 +153,18 @@ function exact(r:Ref,s:string,env:Environment,cache:NameCache){
 const marker=/^(?:(?:в|по)\s+(подкатегории|категории|банку|банке|магазину|магазине|контрагенту|сч[её]ту)|на\s+(сч[её]те|карте)|(?:со|с)\s+(сч[её]та|карты)|у\s+(продавца|контрагента)|(?:магазин|продавец|контрагент|категория|подкатегория|банк|сч[её]т)\s*[:=])(?![\p{L}\p{N}_])\s*/iu;
 const reserved=/(?:^|\s)(?:за|по|на|от|до|в|у|со|с|и|или|но|без|кроме|только|не|строго|покупки|дороже|дешевле|свыше|ниже|выше|больше|меньше|руб\p{L}*|\d{4})(?=\s|$)|[<>=≥≤!%;?]/iu;
 const typedRole=(s:string):Role=>/категори/iu.test(s)?'categories':/банк/iu.test(s)?'bank':/сч[её]т|карт/iu.test(s)?'accounts':/контрагент/iu.test(s)?'counterparties':'merchant';
+// A display request is not a financial operand. Only a separate, fully
+// consumed sentence giving one scalar display qualifies; keep the original
+// text for binding/authority. Any other suffix remains unconsumed.
+export function scalarDisplayClause(q:string){
+ const m=/^([^!?;.\n]+)[.?!]\s+(?:(?:нужна|покажи(?:те)?|выведи(?:те)?)\s+(?:только|лишь)\s+(?:сумм[ау]|итог)(?:\s+(?:за|по)\s+(эту категорию|этой категории))?|(?:ответь(?:те)?|покажи(?:те)?)\s+одним числом)[.!]?$/iu.exec(q.trim());
+ return m?{body:m[1]!,requiresCategory:!!m[2]}:null;
+}
 function segment(q:string,env:Environment,d:Directory,legacy=false){
- const raw=q.trim().replace(/[.!?]+$/u,''),front=legacy?null:possibleFront.exec(raw);
+ const display=legacy?null:scalarDisplayClause(q);
+ const raw=(display?.body??q).trim().replace(/[.!?]+$/u,''),front=legacy?null:possibleFront.exec(raw);
  if(front&&!isExactPeriodLiteral(front[1]!,env.date))return null;
- const input=front?raw.slice(front[0].length):raw,h=head.exec(input);if(!h)return null;
+ const input=front?raw.slice(front[0].length):raw,h=(legacy?legacyHead:head).exec(input);if(!h)return null;
  const bare=!!h[3],metric=incomeHead(h)?'income':'expenses';
  const words=[...input.slice(h[0].length).matchAll(/«[^»\n]{1,100}»|"[^"\n]{1,100}"|[^\s]+/gu)];
  if(!words.length||words.length>38)return null;
@@ -195,7 +205,7 @@ function segment(q:string,env:Environment,d:Directory,legacy=false){
   }
  }
  walk(0,front?[{field:'period',expression:front[1]!}]:[]);
- return work<=4096&&sequence.length===1?{bare,clauses:sequence[0]!,metric:metric as 'income'|'expenses'}:null;
+ return work<=4096&&sequence.length===1?{bare,clauses:sequence[0]!,display,metric:metric as 'income'|'expenses'}:null;
 }
 // Outside the closed grammar we do NOT replace the whole interpretation. A separately
 // bound, explicitly role-labelled positive operand may still veto a broader fresh read.
@@ -247,7 +257,8 @@ function partialLiterals(q:string,date:string):Clause[]{
  return facts;
 }
 export type ScopePlan={status:'ready';complete:boolean;intent:Read;entries:Entry[];directory:Directory;locked:LedgerFact[];hints:Record<string,unknown>;bindings:NonNullable<Environment['readEntityBindings']>};
-export type ScopeQuestion={status:'ask';text:string;options:EntityOffer[]};
+export type LookupReason='no_exact_visible_match'|'multiple_visible_matches'|'incomplete_catalog'|'unclear_combination'|'metric_missing';
+export type ScopeQuestion={status:'ask';reason:LookupReason;text:string;options:EntityOffer[]};
 // An operation owns the grammatical space outside its typed operands. Do not invent
 // a global single-read scope for a report or feed a numerator to its denominator.
 type OperationBindings={status:'operands';bindings:ScopePlan['bindings']};
@@ -263,7 +274,7 @@ export function ledgerOperationFrame(q:string,date:string){
 export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:EntityOffer[]=[],legacy=false,
  task=legacy?null:ledgerOperationFrame(env.question,env.date)):ScopePlan|ScopeQuestion|OperationBindings|null{
  if(task==='no_entity_operands')return null;
- const candidate=maybeEntityRead(env.question)&&(!legacy||head.test(env.question));
+ const candidate=maybeEntityRead(env.question)&&(!legacy||legacyHead.test(env.question));
  if(!task&&!candidate&&!ledgerNamedEvidenceSignal(env.question))return null;
  const d=directory(env,x),full=candidate&&!task?segment(env.question,env,d,legacy):null,complete=!!full;
  const spans=task?namedSourceSpans(env.question):[];
@@ -293,15 +304,18 @@ export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:Enti
    // Stable request selector using letters only: browser privacy redaction may mask UUID digit runs.
    const ticket=env.requestId.replaceAll('-','').replace(/[0-9a-f]/gu,c=>String.fromCharCode(97+parseInt(c,16)));
    const options=ranked.filter(r=>ranked.filter(other=>other.field===r.field&&clean(other.label)===clean(r.label)).length===1).slice(0,3).map((r,i)=>({clause:index,literal:c.expression,field:r.field,id:r.id,label:roleLabel(r),reply:'Выбираю вариант '+(i+1)+' · '+ticket}));
-   return {status:'ask',text:(partial?'Не удалось однозначно проверить все совпадения':hits.length?'Подходит несколько записей':'Точного совпадения нет')+' для «'+c.expression.replace(/^(?:«(.+)»|"(.+)")$/u,(_m,a:string|undefined,b:string|undefined)=>a??b??'')+'». '+(options.length?(ranked.length>options.length?'Показаны ближайшие варианты. Выберите запись или укажите точное название в новом вопросе.':'Какую запись использовать?'):'Уточните тип и точное название записи.')+' Без подтверждения условия не изменены.',options};
+   return {status:'ask',reason:partial?'incomplete_catalog':hits.length?'multiple_visible_matches':'no_exact_visible_match',text:(partial?'Не удалось однозначно проверить все совпадения':hits.length?'Подходит несколько записей':'Точного совпадения нет')+' для «'+c.expression.replace(/^(?:«(.+)»|"(.+)")$/u,(_m,a:string|undefined,b:string|undefined)=>a??b??'')+'». '+(options.length?(ranked.length>options.length?'Показаны ближайшие варианты. Выберите запись или укажите точное название в новом вопросе.':'Какую запись использовать?'):'Уточните тип и точное название записи.')+' Без подтверждения условия не изменены.',options};
   }
-  const ref=hits[0]!;if(!task&&entries.some(e=>e.ref.field===ref.field))return {status:'ask',text:'В запросе несколько значений одной роли. Уточните, как их объединить.',options:[]};
+  const ref=hits[0]!;if(!task&&entries.some(e=>e.ref.field===ref.field))return {status:'ask',reason:'unclear_combination',text:'В запросе несколько значений одной роли. Уточните, как их объединить.',options:[]};
   entries.push({clause:c,ref});conditions.push({field:ref.field,op:'set',expression:c.expression});
  }
+ // «Эту категорию» must refer to an actual resolved category. Never let
+ // presentation change an account, merchant, group, period or metric.
+ if(full?.display?.requiresCategory&&!entries.some(e=>e.ref.field==='categories'))return null;
  let verifiedMetric=s.metric;
  if(full?.bare){
   const first=entries[0]?.ref,category=first?.field==='categories'?env.catalog.categories.find(c=>c.id===first.id):null;
-  if(!category||!['income','expense'].includes(category.role))return {status:'ask',text:'Что нужно посчитать: расходы или доходы? Укажите показатель в запросе.',options:[]};
+  if(!category||!['income','expense'].includes(category.role))return {status:'ask',reason:'metric_missing',text:'Что нужно посчитать: расходы или доходы? Укажите показатель в запросе.',options:[]};
   verifiedMetric=category.role==='income'?'income':'expenses';
  }
  const bindings={question:env.question,items:entries.map(e=>({field:e.ref.field,expression:e.clause.expression,value:e.ref.value}))};
@@ -318,7 +332,7 @@ export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:Enti
  const metricQuote=(full?.bare?entries[0]?.clause.expression:head.exec(env.question)?.[0]?.trim())??'';
  if(metricQuote&&(complete||/^(?:(?:покажи|посчитай|выведи|найди) )?(?:расходы|траты|доходы)$/iu.test(metricQuote))&&
    (complete||!/(?:количеств|сколько раз|число|средн|максим|миним|возврат|поступлен|доход.*расход|расход.*доход)/iu.test(env.question)))locked.push({field:'metric',quote:metricQuote,value:verifiedMetric});
- return {status:'ready',complete,locked,intent:{version:intentVersion,action:'read',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},parameters:{metric:verifiedMetric,grouping:'none',comparison:'none',conditions,options:{}}},
+ return {status:'ready',complete,locked,intent:{version:intentVersion,action:'read',binding:{mode:'new'},presentation:{format:'auto',detail:full?.display?'short':'normal'},parameters:{metric:verifiedMetric,grouping:'none',comparison:'none',conditions,options:{}}},
   entries,directory:d,hints,bindings};
 }
 /** No inference, no financial read. Compare the entire locally prepared plan with every
@@ -326,7 +340,12 @@ export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:Enti
 export function proveCompleteLedger(plan:ScopePlan,env:Environment,state:State){
  if(!plan.complete||state.pending||state.running||state.failure)return null;
  try{
-  const c=compileTask(state,env,plan.intent),p=c.preparation;
+  // The exact suffix has already been consumed and represented by 'short'.
+  // Compile only the attested financial operands so an imperative display
+  // instruction is not a second transaction. Keep the original in storage.
+  const display=plan.intent.presentation.detail==='short'&&env.question===plan.bindings.question&&scalarDisplayClause(env.question);
+  const compiledEnv=display?{...env,question:display.body,readEntityBindings:{...plan.bindings,question:display.body}}:env;
+  const c=compileTask(state,compiledEnv,plan.intent),p=c.preparation;
   if(p.status!=='ready'||p.task.kind!=='read')return null;
   const q=p.task.node.query;
   if(q.metric!==plan.intent.parameters.metric||q.grouping!=='none'||q.comparison!=='none')return null;
@@ -421,4 +440,21 @@ export function bindLedgerRead(raw:unknown,plan:ScopePlan,env:Environment,state:
   }else if(clean(e.expression)!==clean(source.expression))throw Error('TASK_READ_SCOPE_CONFLICT');
  }
  return {relevance:'financial' as const,intent:plan.intent};
+}
+
+
+// Negative evidence ONLY. A positive display name never becomes a read grant;
+// partial or ambiguous directories never prove absence. No IDs, other names,
+// or permissions are sent. Used only when the existing personal path already
+// looked up owner-scoped names and rejected a broader read.
+export function blockedLiteralReason(env:Environment):LookupReason|'scope_not_bound'|undefined{
+ const q=env.question;
+ const matches=[...q.matchAll(/(?:^|[\s,])(?:по|в|на|у)\s+(карте|сч[её]ту|сч[её]те|категории|подкатегории|контрагенту|контрагента)\s+(?:«([^«»"\n]{1,100})»|"([^«»"\n]{1,100})")/giu)];
+ if(matches.length!==1||[...q.matchAll(/«[^»\n]*»|"[^"\n]*"/gu)].length!==1)return;
+ const [m]=matches,role=typedRole(m![1]!) as 'accounts'|'categories'|'counterparties',lit=m![2]??m![3]!;
+ if(!displayable(lit))return 'scope_not_bound';
+ if(env.ledgerPartialRoles?.includes(role))return 'incomplete_catalog';
+ const valid=env.catalog[role].filter(r=>displayable(r.name)&&(!('analyticsEnabled' in r)||r.analyticsEnabled!==false));
+ const hits=valid.filter(r=>clean(r.name)===clean(lit));
+ return hits.length>1?'multiple_visible_matches':hits.length?undefined:'no_exact_visible_match';
 }

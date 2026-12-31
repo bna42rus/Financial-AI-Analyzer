@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {planLedgerEntities,bindLedgerRead,proveCompleteLedger,proveSpecializedLedger} from '../src/analyzer-ledger-entities.ts';
+import {blockedLiteralReason,scalarDisplayClause,planLedgerEntities,bindLedgerRead,proveCompleteLedger,proveSpecializedLedger} from '../src/analyzer-ledger-entities.ts';
 import {paidLedgerReplies,paidLedgerQuestion} from './fixtures/grounded-ledger-receipts.ts';
 import {catalog,id,scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {compileTask,emptyState} from '../../../packages/analyzer/src/next/tasks.ts';
@@ -213,4 +213,29 @@ test('impersonal and transposed predicates still require every owned operand, in
   assert.equal(p.intent.parameters.metric,'expenses');assert.deepEqual(p.entries.map(s=>s.ref.field),['categories','bank']);assert.ok(p.locked.some(s=>s.field==='amount'));
   const negative=planLedgerEntities({...env,question:q.replace('по банку','кроме банка')},{...x,banks:['Учебный банк']});assert.ok(!negative||negative.status!=='ready'||!negative.complete);
  }
+});
+
+test('a proved scalar presentation consumes its whole clause; no new operation or quoted instruction is dropped',()=>{
+ const stem='Покажи, сколько ушло на продукты за октябрь 2026 года';
+ const plan=(question:string)=>planLedgerEntities({...env,question},x);
+ for(const tail of ['. Нужна только сумма за эту категорию.','? Ответьте одним числом.','. Покажите только итог.']){
+  const q=stem+tail,r=plan(q);assert.ok(r?.status==='ready'&&r.complete,q);assert.equal(r.intent.presentation.detail,'short');
+  const proof=proveCompleteLedger(r,{...env,question:q,readEntityBindings:r.bindings},state);assert.equal(proof?.preparation.status,'ready');
+ }
+ for(const tail of ['. Нужна только сумма за эту категорию. И сравни с сентябрём.','. Без этой категории.','. Ответь одним числом и посоветуй, как сократить расходы.','. Нужна только сумма выше 1000 рублей.','. «Ответь одним числом».']){
+  const q=stem+tail,r=plan(q);assert.equal(scalarDisplayClause(q),null);assert.ok(!r||r.status!=='ready'||!r.complete);
+ }
+ const wrong=plan('Покажи расходы по банку «Т-Банк» за октябрь 2026 года. Нужна только сумма за эту категорию.');assert.ok(wrong?.status!=='ready'||!wrong.complete);
+});
+test('lookup facts do not authorize a read or reveal a hidden label; partial and ambiguous evidence are distinct',()=>{
+ const q='Какой расход по карте «Личная» за месяц? Если её нет, другие карты не бери.';
+ const e={...env,question:q,catalog:{...catalog,accounts:[] as {id:string;name:string;analyticsEnabled?:boolean}[]}};
+ assert.equal(blockedLiteralReason(e),'no_exact_visible_match');
+ assert.equal(blockedLiteralReason({...e,ledgerPartialRoles:['accounts']}),'incomplete_catalog');
+ e.catalog.accounts.push({id:id(70),name:'Личная',analyticsEnabled:false});assert.equal(blockedLiteralReason(e),'no_exact_visible_match');
+ e.catalog.accounts.push({id:id(71),name:'Личная'});assert.equal(blockedLiteralReason(e),undefined);
+ e.catalog.accounts.push({id:id(72),name:'Личная'});assert.equal(blockedLiteralReason(e),'multiple_visible_matches');
+ assert.equal(blockedLiteralReason({...e,question:q+' И по карте «Б»?'}),undefined);
+ const p=planLedgerEntities({...env,question:'Покажи расходы по банку «Т-Банк» за октябрь 2026'}, {...x,overflow:true});
+ assert.ok(p?.status==='ask'&&p.reason==='incomplete_catalog');
 });
