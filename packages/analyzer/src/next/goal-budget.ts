@@ -8,6 +8,7 @@ import type {Environment,ReportRead} from './tasks.ts';
 import {foldSource} from './source-literals.ts';
 import {calculatorRublesMinor} from '../calculators.ts';
 import {reviewableExpenseCategory} from '../analysis.ts';
+import {fullCalendarMonths} from '../../../finance-core/src/monthly-flow-evidence.ts';
 import {dateFact} from '../../../finance-core/src/model.ts';
 
 const metrics=['income','expenses','loan_principal','unresolved','other_transfers_out','cash_out','operation_count'] as const;
@@ -45,12 +46,19 @@ function recentGoalMonths(date:string){
   return {from:iso(from),through:iso(through)};
  });
 }
-export function goalBudgetQueries(env:Environment,optimize=false):ReportRead[]|null{
+type ClosedWindow={from:string;through:string};
+function budgetMonths(date:string,period?:ClosedWindow){
+ if(!period)return recentGoalMonths(date);
+ if(fullCalendarMonths(period)!==3||period.through>=date.slice(0,7)+'-01')throw new TypeError('TASK_GOAL_BUDGET_PERIOD_INVALID');
+ const after=new Date(period.through+'T00:00:00Z');after.setUTCDate(after.getUTCDate()+1);
+ return recentGoalMonths(iso(after));
+}
+export function goalBudgetQueries(env:Environment,optimize=false,period?:ClosedWindow):ReportRead[]|null{
  // A selected account/category is not a whole household budget. Never
  // silently widen a restricted scope. Date range alone may be replaced
  // by the explicitly offered recent complete-month window.
  if(Object.keys(env.global.filter).some(key=>!['from','through'].includes(key)))return null;
- const windows=recentGoalMonths(env.date);
+ const windows=budgetMonths(env.date,period);
  const filter={from:windows[0]!.from,through:windows[2]!.through};
  const presentation={format:'auto',detail:'normal'} as const;
  const base:ReportRead[]=[...metrics.map(metric=>({query:{name:'query_finances',metric,grouping:'time',comparison:'none',filter:metric==='loan_principal'?{...filter,roles:[...extraPrincipalRoles]}:filter,options:{granularity:'month'}} as Query,presentation})),
@@ -70,11 +78,11 @@ const min=(values:bigint[])=>values.reduce((a,b)=>a<b?a:b);
 const max=(values:bigint[])=>values.reduce((a,b)=>a>b?a:b);
 const integer=(n:unknown):bigint=>{if(typeof n!=='string'||! /^-?(?:0|[1-9]\d*)$/u.test(n))throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');return BigInt(n);};
 const fmt=(n:string|bigint)=>{const a=BigInt(n),v=a<0n?-a:a;return (a<0n?'−':'')+(v/100n).toLocaleString('ru-RU')+(v%100n?','+(v%100n).toString().padStart(2,'0'):'')+' ₽';};
-export function buildGoalBudget(queries:ReportRead[],results:WidgetResult[],env:Pick<Environment,'date'|'dataRevision'|'accessRevision'|'timezone'>&{global:{revision:number}}):GoalBudgetEvidence{
+export function buildGoalBudget(queries:ReportRead[],results:WidgetResult[],env:Pick<Environment,'date'|'dataRevision'|'accessRevision'|'timezone'>&{global:{revision:number}},period?:ClosedWindow):GoalBudgetEvidence{
  if(![metrics.length+1,metrics.length+2,metrics.length+6].includes(queries.length)||results.length!==queries.length)throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
  const from=queries[0]!.query.filter.from!,through=queries[0]!.query.filter.through!;
  let windows:ReturnType<typeof recentGoalMonths>;
- try{windows=recentGoalMonths(env.date);}catch{throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');}
+ try{windows=budgetMonths(env.date,period);}catch{throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');}
  if(from!==windows[0]!.from||through!==windows[2]!.through)throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
  const starts=windows.map(w=>w.from);
  const rangeMatches=(query:Query,range:{from:string;through:string})=>query.filter.from===range.from&&query.filter.through===range.through&&Object.keys(query.filter).every(k=>k==='from'||k==='through');

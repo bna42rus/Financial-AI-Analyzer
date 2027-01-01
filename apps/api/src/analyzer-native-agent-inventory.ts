@@ -1,6 +1,6 @@
 import {starterCategories} from '../../../packages/finance-core/src/starter.ts';
 import type {PoolClient} from 'pg';
-import {makeAcceptanceSeal,makeCreditAcceptanceSeal,makeGoalHistoryAcceptanceSeal,readAcceptanceSeal,inspectAcceptanceSeal,type SealedDataSet, type AcceptanceSeal} from './analyzer-acceptance-seal.ts';
+import {inspectPrismArchive,makeAcceptanceSeal,makeCreditAcceptanceSeal,makeGoalHistoryAcceptanceSeal,readAcceptanceSeal,inspectAcceptanceSeal,type SealedDataSet, type AcceptanceSeal} from './analyzer-acceptance-seal.ts';
 import {syntheticStrongWorkspace} from './analyzer-assistant-provider.ts';
 import {hasCustomerAnalyzerEntitlement} from './analyzer-access.ts';
 import {financialTimezonePreference} from './finance-profile.ts';
@@ -16,7 +16,7 @@ export async function nativeEmptyFixture(db:PoolClient,user:string){
  const rows=(await db.query(`SELECT c.role,c.name,p.name parent,c.hidden FROM finance.category c LEFT JOIN finance.category p ON (p.user_id,p.id)=(c.user_id,c.parent_id) WHERE c.user_id=$1 LIMIT 1001`,[user])).rows;
  return rows.length<1001&&rows.every(r=>!r.hidden&&allowed.has(JSON.stringify([r.role,r.parent,r.name])));
 }
-export async function inspectAgentDataset(db:PoolClient,user:string,ds:NativeAgentPermit['dataset'],source:string,requiredChats:number,requiredTurns:number,quoteAtoms:bigint,read=readAcceptanceSeal,terminalId:string|null=null,retiredSettled:readonly string[]=[]){
+export async function inspectAgentDataset(db:PoolClient,user:string,ds:NativeAgentPermit['dataset'],source:string,requiredChats:number,requiredTurns:number,quoteAtoms:bigint,read=readAcceptanceSeal,terminalId:string|null=null,retiredSettled:readonly string[]=[],archive?:'prism-december-2026'){
  const fail=(c:string):never=>{throw new Error(c);};
  if(!['standard_ledger','goal_history','credit_ledger','empty_workspace'].includes(ds)||![requiredChats,requiredTurns].every(v=>Number.isSafeInteger(v)&&v>=0&&v<=25))return fail('AGENT_DATASET_INVALID');
  const readOnly=(await db.query("SELECT current_setting('transaction_read_only') ro, current_database() n,current_user AS role")).rows[0];if(readOnly.ro!=='on'||readOnly.n!=='finance_staging'||readOnly.role!=='finance_api')return fail('AGENT_READ_ONLY_STAGING_REQUIRED');
@@ -32,6 +32,9 @@ export async function inspectAgentDataset(db:PoolClient,user:string,ds:NativeAge
  for(const id of ['standard_ledger','goal_history','credit_ledger'] as SealedDataSet[]){const seal=await read(id,user);if(seal)seals.push(seal);}
  if(ds==='empty_workspace'){
   if(seals.length||!await nativeEmptyFixture(db,user))return fail('AGENT_EMPTY_FIXTURE_MISMATCH');
+ }else if(archive){
+  const snapshot=ds==='goal_history'&&await inspectPrismArchive(db,user,source,read);
+  if(!snapshot)return fail('AGENT_HISTORICAL_SNAPSHOT_CHANGED');sealSha256=snapshot.sealSha256;
  }else{
   const verified=seals.length===1&&await inspectAcceptanceSeal(db,user,source,seals[0]!);
   if(!verified||verified.dataSet!==ds)return fail('AGENT_SYNTHETIC_SEAL_NOT_READY');sealSha256=verified.sealSha256;

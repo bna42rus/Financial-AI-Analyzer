@@ -61,7 +61,7 @@ export async function readAcceptanceSeal(dataSet:SealedDataSet,userId:string):Pr
 const digest=(v:unknown)=>createHash('sha256').update(stableJSON(v)).digest('hex');
 /** Bound the reads before projecting. All hashes and identifiers stay inside
  * Staging; the model receives only its ordinary authorized request/context. */
-async function acceptanceSnapshot(db:PoolClient,userId:string,labels:readonly string[],dataSet:SealedDataSet){
+async function acceptanceSnapshot(db:PoolClient,userId:string,labels:readonly string[],dataSet:SealedDataSet,archiveMonths?:readonly string[]){
  const total=dataSet==='goal_history'?9:dataSet==='credit_ledger'?2:20,accountCount=dataSet==='goal_history'?1:2,budgetCount=dataSet==='standard_ledger'?2:0;
  if(labels.length!==total||new Set(labels).size!==total)return null;
  const count=(await db.query(`SELECT
@@ -76,6 +76,12 @@ async function acceptanceSnapshot(db:PoolClient,userId:string,labels:readonly st
  const view=await financeView(db,userId);
  if(view.operationCount!==total||view.operations.length!==total||view.mergedAccounts.length||view.operationAliases.length||
   !view.operations.every(op=>labels.includes(op.id)))return null;
+ if(archiveMonths){
+  // Positive observed history, not merely three calendar names: the unchanged
+  // December seed has three labelled operations in each claimed month.
+  const observed=view.operations.map(op=>op.date.precision==='day'?op.date.date.slice(0,7):null);
+  if(dataSet!=='goal_history'||archiveMonths.some(m=>observed.filter(v=>v===m).length!==3))return null;
+ }
  const timezone=await financialTimezonePreference(db,userId);
  if(timezone.timezone!=='Europe/Moscow'||timezone.followsDevice)return null;
  const catalog=await yandexCatalog(db,userId,true);
@@ -107,4 +113,15 @@ export async function inspectAcceptanceSeal(db:PoolClient,userId:string,sourceSh
  if(!snapshot||snapshot.generation!==seal.generation||snapshot.revision!==seal.revision||snapshot.snapshotSha256!==seal.snapshotSha256)return null;
  const base={generation:seal.generation,revision:seal.revision,labels:[...seal.labels],sealSha256:digest(seal)};
  return seal.version===goalVersion?{...base,dataSet:'goal_history',workspaceTotal:9,anchorMonth:seal.anchorMonth}:seal.version===creditVersion?{...base,dataSet:'credit_ledger',workspaceTotal:2}:{...base,dataSet:'standard_ledger',workspaceTotal:20};
+}
+
+/** Historical content attestation, NOT a renewed ordinary seal. The caller must
+ * separately possess a current date-bound targeted proof and exact spending grant.
+ * No change to the original seal, no pretend clock and no new source of enrollment. */
+export async function inspectPrismArchive(db:PoolClient,userId:string,source:string,read=readAcceptanceSeal){
+ const seals=(await Promise.all((['standard_ledger','goal_history','credit_ledger'] as const).map(d=>read(d,userId)))).filter(s=>s!==undefined);
+ const old=seals[0];if(seals.length!==1||old?.version!==goalVersion||old.userId!==userId||old.anchorMonth!=='2026-12'||!hash.test(source))return null;
+ const s=await acceptanceSnapshot(db,userId,old.labels,'goal_history',['2026-09','2026-10','2026-11']);
+ if(!s||s.generation!==old.generation||s.revision!==old.revision||s.snapshotSha256!==old.snapshotSha256)return null;
+ return {dataSet:'goal_history' as const,sealSha256:digest({policy:'prism-december-2026',source,originalSeal:digest(old),from:'2026-09-01',through:'2026-11-30'})};
 }

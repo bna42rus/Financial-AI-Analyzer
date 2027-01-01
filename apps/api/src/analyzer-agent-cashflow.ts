@@ -12,16 +12,23 @@ import type {AgentLineage} from './analyzer-agent-lineage.ts';
 import {calculateAnalyzerQuery} from './analyzer.ts';
 import {operationsDataset} from './operations.ts';
 import {readStatementCoverageWithLineage} from './import-statement-coverage.ts';
-type Input={env:Environment;basis:AgentBasis;calendar:{now:Date;timezone:string};within:<T>(fn:(db:PoolClient)=>Promise<T>)=>Promise<T>;keepLineage:(l:AgentLineage,db:PoolClient)=>void|Promise<void>};
+type Input={periodCandidates?:readonly {source:string;period:{from?:string;through?:string}}[];env:Environment;basis:AgentBasis;calendar:{now:Date;timezone:string};within:<T>(fn:(db:PoolClient)=>Promise<T>)=>Promise<T>;keepLineage:(l:AgentLineage,db:PoolClient)=>void|Promise<void>};
 const unavailable=(code:string)=>({status:'unavailable' as const,facts:[],warnings:[code]});
-export function cashflowAdapter({env,basis,calendar,within,keepLineage}:Input,planOnly?:{question:string}):ToolAdapter|null{
+export function cashflowAdapter({periodCandidates,env,basis,calendar,within,keepLineage}:Input,planOnly?:{question:string}):ToolAdapter|null{
  // A filtered/partial account is not a household. Do not silently widen the
  // user's global scope to compute a household plan.
  if(Object.keys(env.global.filter).some(k=>!['from','through'].includes(k)))return null;
  if(planOnly&&(env.question!==planOnly.question||!wholePlanCandidate(env.question)||conversationPolicy(env.question).deny))return null;
- const plain={type:'object',properties:{window:{type:'string',enum:['three_closed_months','twelve_closed_months']}},required:['window'],additionalProperties:false};
+ // Select a full historical period only from an actual date span in this request.
+ // No routing by words, date supplied by the model, widening of account scope or extra read.
+ let dated:{from:string;through:string}|undefined;
+ if(periodCandidates?.length===1){const {source,period:{from,through}}=periodCandidates[0]!;
+  if(from&&through&&/(?<![0-9])[0-9]{4}(?![0-9])/u.test(source)&&sourceOccurrences(source,env.question).length===1&&through<env.date.slice(0,7)+'-01'&&fullCalendarMonths({from,through})===3)dated={from,through};}
+ if(planOnly&&dated)return null;
+ const datedKey=dated?dated.from+'/'+dated.through:null;
+ const plain={type:'object',properties:{window:{type:'string',enum:datedKey?[datedKey]:['three_closed_months','twelve_closed_months']}},required:['window'],additionalProperties:false};
  const schema=planOnly?{type:'object',properties:{purpose:{type:'string',enum:['compare_own_monthly_capacity']},quote:{type:'string',minLength:3,maxLength:320}},required:['purpose','quote'],additionalProperties:false}:plain;
- return {descriptor:{id:planOnly?'analytics.planbasis':'analytics.cashflow',version:'1',title:'Средние доходы, расходы и запас',description:planOnly?'Для индивидуального плана: по необходимости запроси ТОЛЬКО средний и наименьший наблюдавшийся поток за 3 закрытых месяца. quote — точная фраза о задаче из текущего вопроса; местоимение внутри цитаты не требуется. Не нужен для общего примера, справки, другого лица или узкого фильтра.': 'По закрытым месяцам. За три месяца включает обязательные оттоки по операциям, но не расписание будущих платежей; неполная история не подтверждает отсутствие дохода. Категории и стресс; годовой оборот не выдаётся за доступный капитал.',effect:'read',inputSchema:schema,outputSchema:resultSummary},
+ return {descriptor:{id:planOnly?'analytics.planbasis':'analytics.cashflow',version:'1',title:'Средние доходы, расходы и запас',description:planOnly?'Для индивидуального плана: по необходимости запроси ТОЛЬКО средний и наименьший наблюдавшийся поток за 3 закрытых месяца. quote — точная фраза о задаче из текущего вопроса; местоимение внутри цитаты не требуется. Не нужен для общего примера, справки, другого лица или узкого фильтра.': 'Период выбирается из window; две даты через / — ровно этот интервал. За три месяца включает обязательные оттоки по операциям, но не расписание будущих платежей; неполная история не подтверждает отсутствие дохода. Категории и стресс; годовой оборот не выдаётся за доступный капитал.',effect:'read',inputSchema:schema,outputSchema:resultSummary},
   parse(c){if(c.bindings.length)throw Error('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,schema);
    if(planOnly){const q=c.args.quote;if(typeof q!=='string'||sourceOccurrences(q,env.question).length!==1)throw Error('AGENT_PERSONAL_BASIS_NOT_GROUNDED');return 'three_closed_months';}
    return c.args.window;},
@@ -50,14 +57,14 @@ export function cashflowAdapter({env,basis,calendar,within,keepLineage}:Input,pl
     if(!any||!facts.length)return unavailable('AGENT_NO_CONFIRMED_LEDGER_DATA');
     return {status:facts.every(f=>f.coverage==='exact')?'ok':'partial',facts,warnings:['AGENT_FLOWS_NOT_TOTAL_ASSETS']};
    }
-   const queries=goalBudgetQueries(env,!planOnly);if(!queries)return unavailable('AGENT_HOUSEHOLD_SCOPE_REQUIRED');
+   const range=datedKey&&w===datedKey?dated:undefined;const queries=goalBudgetQueries(env,!planOnly,range);if(!queries)return unavailable('AGENT_HOUSEHOLD_SCOPE_REQUIRED');
    const {from,through}=queries[0]!.query.filter;if(!from||!through||env.global.filter.from&&env.global.filter.from>from||env.global.filter.through&&env.global.filter.through<through)return unavailable('AGENT_PERIOD_OUTSIDE_SCOPE');
    const cover=await scope(from,through);const results=[];
    for(const {query} of queries){const v=await calculateAnalyzerQuery(db,basis.ownerId,query,calendar.now,{mode:'deterministic',periodFromQuestion:true,followUp:false,timezone:calendar.timezone},dataset);
     if(!v.answer.result||v.answer.revision!==basis.dataRevision)throw new Error('AGENT_BASIS_CHANGED');
     await keepLineage({transactionIds:v.dependencyIds,fileIds:[]},db);results.push(v.answer.result);}
    results[0]!.statementCoverage=cover;
-   const h=buildGoalBudget(queries,results,{dataRevision:env.dataRevision,accessRevision:env.accessRevision,global:{revision:env.global.revision},date:env.date,timezone:env.timezone});
+   const h=buildGoalBudget(queries,results,{dataRevision:env.dataRevision,accessRevision:env.accessRevision,global:{revision:env.global.revision},date:env.date,timezone:env.timezone},range);
    if(h.months.every(m=>m.operationCount==='0')&&h.coverageAssessment?.status!=='reconciled')return unavailable('AGENT_NO_CONFIRMED_LEDGER_DATA');
    const exact=h.eligible&&h.coverageAssessment?.status==='reconciled',coverage=exact?'exact':'partial',period={from,through};
    const add=(label:string,value:string,bindFields:string[]=[],meaning:NewFact['meaning']='flow',method:NewFact['method']='mean')=>facts.push({meaning,method,...(['mean','minimum','maximum'].includes(method)?{statisticInLabel:true as const}:{}),scopeLabel:'По записям выбранного периода с учётом обязательных платежей',...(meaning==='reserve_target'?{reserveBasis:{purpose:'emergency',asOf:env.date}}:{}),label,value,unit:'money',sourceKind:'ledger',coverage,period,dependencies:[],sourceRefs:[],bindFields:exact?bindFields:[]});

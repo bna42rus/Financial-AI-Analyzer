@@ -6688,7 +6688,10 @@ test('F: legacy unlimited staging project is not monetary authorization for an a
  }finally{await app.close();}
 });
 
-async function localNativeAgent(targeted=false,releaseSha='a'.repeat(40),historical=false){
+async function localNativeAgent(targeted=false,releaseSha='a'.repeat(40),historical=false,testArchive?:{
+  verified:(a:any)=>'prism-december-2026'|undefined;
+  enrolled:(db:PoolClient,u:string,a:any,archive?:'prism-december-2026')=>Promise<boolean>;
+}){
  const {createNativeAgentLocalHarness,syntheticStrongWorkspace}=await import('../src/analyzer-assistant-provider.ts');
  const {defaultNativeLimits}=await import('../src/analyzer-native-agent-inventory.ts');
  const {parseNativeAgentPermit,nativeAgentQuote,nativeAgentVersion,nativeHash}=await import('../../../packages/analyzer/src/agent/native-permit.ts');
@@ -6698,7 +6701,7 @@ async function localNativeAgent(targeted=false,releaseSha='a'.repeat(40),histori
  await request('/finance/assistant-profile',{timezone:'Europe/Moscow'});
  const base=historical?createTestAssistantProvider(pg.finance,fetcher,{projectId:'test/analyzer-next-http',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'},undefined,undefined,'ready',false,true,true):provider(targeted),stable={releaseSha,sourceSha256:'b'.repeat(64),manifestSha256:targeted?'5c61b470cdce4f265d860953cda768397e40637720c586fe97c32cbcf131976e':'c'.repeat(64)},permits=new Map<string,any>();
  let now=new Date(),stop=false,webHash:string|null=null;
- const port={...stable,now:()=>now,freeWeb:async()=>({digest:webHash??'',config:{searchEndpoint:'https://search.provider.org/search',officialHosts:['cbr.ru']}}),read:async(id:string)=>{const a=permits.get(id);return a&&!stop?{permit:a,binding:nativeHash(JSON.stringify(a))}:undefined;},synthetic:async(db:PoolClient,u:string,a:{dataset:string})=>a.dataset==='empty_workspace'&&await syntheticStrongWorkspace(db,u)};
+ const port={...stable,now:()=>now,freeWeb:async()=>({digest:webHash??'',config:{searchEndpoint:'https://search.provider.org/search',officialHosts:['cbr.ru']}}),read:async(id:string)=>{const a=permits.get(id);return a&&!stop?{permit:a,binding:nativeHash(JSON.stringify(a)),...(testArchive?{archive:testArchive.verified(a)}:{})}:undefined;},synthetic:testArchive?.enrolled??(async(db:PoolClient,u:string,a:{dataset:string})=>a.dataset==='empty_workspace'&&await syntheticStrongWorkspace(db,u))};
  const harness=createNativeAgentLocalHarness(base,port,targeted?port:undefined);const app=await createServer({...config,assistantProvider:harness});
  const send=async(b:Awaited<ReturnType<typeof body>>,run:string)=>await app.fastify.inject({method:'POST',url:'/finance/analyzer-task',payload:b,headers:{origin:config.origin,cookie,'content-type':'application/json','x-cashneuro-acceptance-run':run}});
  const near=new Date(now.getTime()-2000).toISOString(),far=new Date(now.getTime()+3600000).toISOString();
@@ -8536,7 +8539,7 @@ test('S15: named payment with a real saved obligation',async()=>{
 
 for(const ds of ['goal_history','credit_ledger'] as const)test('P18: public '+(ds==='goal_history'?'goal':'credit')+' conversations via HTTP',async()=>{
  const {readFileSync}=await import('node:fs'),{seedAnalyzerGoalHistory,seedAnalyzerCreditLedger}=await import('../src/analyzer-standard-ledger.ts');
- if(ds==='goal_history')await within(async db=>{await db.query("DELETE FROM finance.transaction WHERE user_id='first'");await seedAnalyzerGoalHistory(db,'first',new Date(),account);});else await within(db=>seedAnalyzerCreditLedger(db,'first').then(()=>{}));
+ if(ds==='goal_history')await within(async db=>{await db.query("DELETE FROM finance.transaction WHERE user_id='first'");await seedAnalyzerGoalHistory(db,'first',new Date('2026-12-15T12:00:00Z'),account);});else await within(db=>seedAnalyzerCreditLedger(db,'first').then(()=>{}));
  const cases=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/prism18.json',import.meta.url),'utf8')).datasets[ds],app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
  try{for(const ca of cases){const ch=await body();for(const [ix,t] of ca.turns.entries()){
   const wires:any[]=[],req={...ch,id:randomUUID(),text:t.text};const fin=(text:string,fs:any[]=[])=>({kind:'finish',parts:[{type:'answer',text},...fs.map(f=>({type:'fact',ref:f.ref}))]});const call=(tool:string,args:any)=>({kind:'tools',calls:[{tool,args}]});
@@ -8556,7 +8559,7 @@ for(const ds of ['goal_history','credit_ledger'] as const)test('P18: public '+(d
     return call('ledger.details',{scopeRef:scope.id,...(scope.metric!=='loan_payments'?{metric:'loan_payments'}:{}),...(e==='categories'?{view:'categories'}:{})}); // archived M17 shape
    }
    if(e==='parts_again'){assert.ok(w.dialogue?.shown?.parts,JSON.stringify(w.dialogue));return {...fin('Вот подтверждённый состав ранее показанного платежа.'),topicLink:'continue',report:w.dialogue.shown.id};}
-   if(e==='cashflow'){const fs=w.confirmed.filter((v:any)=>['monthly_net_flow','monthly_net_flow_minimum'].includes(v.outputKey));return fs.length?fin('Поток за период сам по себе не является сегодняшним остатком.',fs):call('analytics.cashflow',{window:'three_closed_months'});}
+   if(e==='cashflow'){const fs=w.confirmed.filter((v:any)=>['monthly_net_flow','monthly_net_flow_minimum'].includes(v.outputKey));return fs.length?fin('Поток за период сам по себе не является сегодняшним остатком.',fs):call('analytics.cashflow',{window:'2026-09-01/2026-11-30'});}
    if(e==='reference'){if(!w.step)return call('sources.reference',{kind:'official_guidance',topic:'deposit_insurance'});return fin('Общая справка не подтверждает тариф или применимость условий к конкретному вкладу.');}
    if(e==='schedule'){const f=w.confirmed.find((v:any)=>v.outputKey==='scheduled_occurrences');return f?fin('Это сохранённый график, а не остаток долга.',[f]):call('obligations.window',{view:'summary',window:'next_7_days'});}
    if(e==='no_read')assert.ok(!w.evidenceState.canReadScopedLedger&&!w.schemas.some((d:any)=>['analytics.cashflow','ledger.select','obligations.window'].includes(d.tool)));
@@ -8568,6 +8571,7 @@ for(const ds of ['goal_history','credit_ledger'] as const)test('P18: public '+(d
    if(t.expect==='loan'&&wires.length){assert.equal(wires.length,2);assert.ok(wires.every(w=>!w.wireCorrection));}
   }
   if(t.expect==='parts_first'||t.expect==='parts_again'){assert.match(answer.text,/30[ \u00a0]000/);assert.match(answer.text,/10[ \u00a0]000/);assert.match(answer.text,/8[ \u00a0]000/);assert.match(answer.text,/2[ \u00a0]000/);if(t.expect==='parts_again')assert.equal(wires.length,1);}
+  if(t.expect==='cashflow'){const fs=wires.at(-1)?.confirmed??[];for(const [key,val] of [['monthly_net_flow','174500.00'],['monthly_net_flow_minimum','169500.00']]){const f=fs.find((x:any)=>x.outputKey===key);assert.equal(f?.value,val,JSON.stringify(wires.map(w=>({d:w.schemas.filter((s:any)=>s.tool==='analytics.cashflow'),c:w.wireCorrection,r:w.results,e:w.evidenceState})))+' '+res.body);assert.deepEqual(f.period,{from:'2026-09-01',through:'2026-11-30'});}}
   if(t.expect==='categories')assert.match(answer.text,/Без категории/iu);
   if(t.expect==='no_read')assert.ok(!tr?.inputBasis||tr.inputBasis.personalReadsDeclined);
   const n=calls;assert.deepEqual((await run(req,app)).json().answer,answer);assert.equal(calls,n);console.log('AGENT_TARGETED_ROW '+JSON.stringify([ds,ca.id,ix+1,createHash('sha256').update(t.text).digest('hex')]));}}
@@ -8589,6 +8593,31 @@ test('P18: ledger dimensions match their permitted scope',async()=>{
  let hits=0;const book=new LedgerScopeBook(basis),a=book.issue(basis,'Платежи по кредиту',q),b=book.issue(basis,'Расходы',{...q,metric:'expenses'});const d=nativeReadAdapters(basis,book,{ledger:async()=>{hits++;throw Error('UNEXPECTED_READ');}},()=>false).find(x=>x.descriptor.id==='ledger.details')!;const check=(args:any)=>(d.parse({args,bindings:[]} as any,{basis} as any) as any).query;
  assert.equal(check({scopeRef:a,view:'components'}).grouping,'none');assert.equal(check({scopeRef:a,view:'categories'}).grouping,'category');assert.throws(()=>check({scopeRef:b,view:'components'}));assert.throws(()=>check({scopeRef:a,view:'unknown'}));assert.equal(hits,0);
 });
+test('P18: archived months cannot authorize ordinary use or changed evidence',async()=>{
+ const {seedAnalyzerGoalHistory}=await import('../src/analyzer-standard-ledger.ts'),{makeGoalHistoryAcceptanceSeal,inspectAcceptanceSeal,inspectPrismArchive}=await import('../src/analyzer-acceptance-seal.ts');
+ const {financeProfile}=await import('../src/finance-profile.ts'),{inspectAgentDataset,proveExistingFixture}=await import('../src/analyzer-native-agent-inventory.ts');
+ const oldDate=new Date('2026-12-12T12:00:00Z'),future=new Date('2027-01-02T12:00:00Z'),src='a'.repeat(64),next='d'.repeat(64),u='first';
+ await pg.owner.query("TRUNCATE finance.workspace CASCADE");
+ await pg.owner.query(`INSERT INTO commerce.manual_grant(id,email,term,access_type,quota_policy,reason,creator,state,user_id,activated_at) VALUES('p18-archive','first@example.test','{}','Paid','{"source":"override","limit":10000}','isolated fixture','test','active','first',clock_timestamp())`);
+ const seal=await within(async db=>{await financeProfile(db,u,{timezone:'Europe/Moscow',followsDevice:false});return makeGoalHistoryAcceptanceSeal(db,u,src,await seedAnalyzerGoalHistory(db,u,oldDate),oldDate);});
+ const read=async(d:string,who:string)=>d==='goal_history'&&who===u?seal:undefined;
+ const pgc=await pg.finance.connect();try{await pgc.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await pgc.query("SELECT set_config('app.user_id',$1,true)",[u]);
+  assert.equal(await inspectAcceptanceSeal(pgc,u,src,seal,future),null);await assert.rejects(proveExistingFixture(pgc,u,'goal_history',next,seal,future),/FROZEN_DATASET_CHANGED/);
+  const historical=await inspectPrismArchive(pgc,u,next,read);assert.ok(historical);
+  const inventory=await inspectAgentDataset(pgc,u,'goal_history',next,0,0,0n,read,null,[],'prism-december-2026');
+  assert.equal(inventory.sealSha256,historical.sealSha256);assert.notEqual((await inspectPrismArchive(pgc,u,src,read))?.sealSha256,historical.sealSha256);
+  for(const patch of [{anchorMonth:'2027-01'},{revision:'99999'},{snapshotSha256:'0'.repeat(64)},{generation:randomUUID()},{userId:'second'},{labels:seal.labels.map(()=>randomUUID())}])assert.equal(await inspectPrismArchive(pgc,u,next,async(d,who)=>d==='goal_history'&&who===u?{...seal,...patch}:undefined),null);
+  await assert.rejects(inspectAgentDataset(pgc,u,'goal_history',next,0,0,0n,read),/SEAL_NOT_READY/);
+  assert.equal(await inspectPrismArchive(pgc,'second',next,read),null);assert.equal(await inspectPrismArchive(pgc,u,next,async()=>seal),null);
+ }finally{await pgc.query('ROLLBACK');pgc.release();}
+ const before=calls;
+ // Rebuild a legitimate seal with a different data window in the *isolated*
+ // DB only; signing December on January's seed cannot make it a December archive.
+ await pg.owner.query("TRUNCATE finance.workspace CASCADE");
+ await within(async db=>{await financeProfile(db,u,{timezone:'Europe/Moscow',followsDevice:false});const shifted=await makeGoalHistoryAcceptanceSeal(db,u,src,await seedAnalyzerGoalHistory(db,u,future),oldDate);assert.equal(await inspectPrismArchive(db,u,next,async(d)=>d==='goal_history'?shifted:undefined),null);});
+ assert.equal(calls,before);
+});
+
 test('P18X: non-cartesian source and answer shapes never advertise mismatched arguments',async()=>{
  const {currentDerivation,provenRelation}=await import('../../../packages/analyzer/src/agent/scenarios.ts'),{assertClosedSchema}=await import('../../../packages/analyzer/src/closed-schema.ts'),{AgentFacts}=await import('../../../packages/analyzer/src/agent/facts.ts');
  const basis:any={ownerId:'first',chatId:randomUUID(),chatEpoch:randomUUID(),generation:randomUUID(),requestId:randomUUID(),accessRevision:'1',dataRevision:'1',globalRevision:1},f=new AgentFacts(basis);
@@ -8624,12 +8653,36 @@ test('P18X: a persistent or current no-read cannot be lifted by the exact new-re
   assert.equal(r.statusCode,200,r.body);assert.ok(seen&&!r.json().answer.query);assert.doesNotMatch(r.json().answer.text,/1[ \u00a0]?600/);
  }}finally{await app.close();}
 });
+test('P18X: original sealed quarter reaches the targeted HTTP entry only with live corpus authority',async()=>{
+ const {readFileSync}=await import('node:fs'),{nativeHash,targetedVersion,parseTargetedPermit}=await import('../../../packages/analyzer/src/agent/native-permit.ts');
+ const {makeGoalHistoryAcceptanceSeal,inspectPrismArchive}=await import('../src/analyzer-acceptance-seal.ts');
+ const {checkTargetedProof}=await import('../src/analyzer-targeted-proof.ts'),{seedAnalyzerGoalHistory}=await import('../src/analyzer-standard-ledger.ts');
+ const {reconcileAgentJob}=await import('../src/analyzer-native-agent-reconcile.ts');
+ const read=(n:string)=>readFileSync(new URL('../../../tools/financial-agent-native/'+n,import.meta.url)),raw=read('suites.json'),corpus=read('prism18.json'),ss=JSON.parse(corpus.toString()).datasets;
+ const rows=Object.keys(ss).flatMap(d=>ss[d].flatMap((s:any)=>s.turns.map((t:any,i:number)=>[d,s.id,i+1,nativeHash(t.text)])));
+ let receipt:Buffer,seal:Awaited<ReturnType<typeof makeGoalHistoryAcceptanceSeal>>,hasArchive=true,checks=0;
+ const load=async(ds:string,u:string)=>ds==='goal_history'&&u==='first'?seal:undefined;
+ const x=await localNativeAgent(true,'a'.repeat(40),false,{verified:a=>hasArchive?checkTargetedProof(receipt,raw,a,Date.now(),corpus):undefined,
+  enrolled:async(db,u,a,archive)=>{checks++;return archive==='prism-december-2026'&&a.dataset==='goal_history'&&(await inspectPrismArchive(db,u,a.sourceSha256,load))?.sealSha256===a.sealSha256;}});
+ try{const old=new Date('2026-12-12T12:00:00Z');seal=await within(async db=>makeGoalHistoryAcceptanceSeal(db,'first','e'.repeat(64),await seedAnalyzerGoalHistory(db,'first',old),old));
+  const b={...await body(),text:ss.goal_history.find((s:any)=>s.id==='two-futures').turns[0].text},formal=await x.make(b,3,{campaignId:randomUUID(),cap:'45.00'});
+  receipt=Buffer.from(JSON.stringify({version:'cashneuro-prism-tool-proof/2',tests:5,rows,releaseSha:formal.releaseSha,sourceSha256:formal.sourceSha256,manifestSha256:nativeHash(raw),questionCorpusSha256:nativeHash(corpus),formalAcceptance:false,paidProviderCalls:0,method:'isolated-loopback-pg18-synthetic',completedAt:new Date().toISOString(),testLogSha256:'e'.repeat(64)}));
+  const {offlineSha256:_,...rest}=formal;const proven=await x.ro(db=>inspectPrismArchive(db,'first',formal.sourceSha256,load));assert.ok(proven);
+  const diag=parseTargetedPermit({...rest,version:targetedVersion,dataset:'goal_history',sealSha256:proven.sealSha256,targetedSha256:nativeHash(receipt)});
+  const post=(bb=b)=>x.app.fastify.inject({method:'POST',url:'/finance/analyzer-targeted-smoke',remoteAddress:'127.0.0.1',payload:bb,headers:{origin:config.origin,cookie,host:'127.0.0.1:3000','x-cashneuro-agent-targeted-run':diag.runId}});
+  x.permits.set(diag.runId,diag);hasArchive=false;assert.equal((await post()).statusCode,403);hasArchive=true;
+  assert.equal((await x.send(b,diag.runId)).statusCode,403);assert.equal((await post({...b,text:'Другой запрос'})).statusCode,403);assert.equal(calls,0);
+  agentResponder=()=>agentFinish('Уточните доступность денег до конца срока.');const r=await post();assert.equal(r.statusCode,200,r.body);assert.equal(calls,1);assert.ok(checks>=3);
+  assert.equal((await post()).statusCode,200);assert.equal(calls,1);const report=await x.ro(db=>reconcileAgentJob(db,diag));assert.equal(report.modelCalls,1);assert.equal(report.heldAtoms,'0');
+  const original=seal;seal={...seal,snapshotSha256:'0'.repeat(64)};assert.equal((await post()).statusCode,403);seal=original;x.setPause(true);assert.equal((await post()).statusCode,403);assert.equal(calls,1);
+ }finally{await x.app.close();}
+});
 test('P18X: a diagnostic receipt cannot authorize other fixture, price, corpus or wider batch',async()=>{
  const {readFileSync}=await import('node:fs'),{nativeHash}=await import('../../../packages/analyzer/src/agent/native-permit.ts'),{checkTargetedProof}=await import('../src/analyzer-targeted-proof.ts');
  const read=(name:string)=>readFileSync(new URL('../../../tools/financial-agent-native/'+name,import.meta.url)),native=read('suites.json'),corpus=read('prism18.json'),now=Date.now(),s=JSON.parse(corpus.toString()).datasets;
  const rows=['empty_workspace','standard_ledger','goal_history','credit_ledger'].flatMap(d=>s[d].flatMap((v:any)=>v.turns.map((t:any,i:number)=>[d,v.id,i+1,nativeHash(t.text)])));
- const p={version:'cashneuro-prism-tool-proof/1',tests:4,rows,releaseSha:'a'.repeat(40),sourceSha256:'b'.repeat(64),manifestSha256:nativeHash(native),questionCorpusSha256:nativeHash(corpus),formalAcceptance:false,paidProviderCalls:0,method:'isolated-loopback-pg18-synthetic',completedAt:new Date(now).toISOString(),testLogSha256:'c'.repeat(64)},raw=Buffer.from(JSON.stringify(p)),a:any={releaseSha:p.releaseSha,sourceSha256:p.sourceSha256,manifestSha256:p.manifestSha256,targetedSha256:nativeHash(raw),dataset:'goal_history',campaignCapRub:'45.00',policy:{maxModelCalls:3},webPolicySha256:null,requests:[{questionSha256:rows[0][3],publicResearch:false}]};
- checkTargetedProof(raw,native,a,now,corpus);for(const delta of [{dataset:'standard_ledger'},{dataset:'credit_ledger'},{campaignCapRub:'45.01'},{policy:{maxModelCalls:4}},{webPolicySha256:'a'.repeat(64)},{requests:rows.slice(0,4).map(r=>({questionSha256:r[3],publicResearch:false}))}])assert.throws(()=>checkTargetedProof(raw,native,{...a,...delta},now,corpus));assert.throws(()=>checkTargetedProof(raw,native,a,now,read('atlas17.json')));
+ const p={version:'cashneuro-prism-tool-proof/2',tests:5,rows,releaseSha:'a'.repeat(40),sourceSha256:'b'.repeat(64),manifestSha256:nativeHash(native),questionCorpusSha256:nativeHash(corpus),formalAcceptance:false,paidProviderCalls:0,method:'isolated-loopback-pg18-synthetic',completedAt:new Date(now).toISOString(),testLogSha256:'c'.repeat(64)},raw=Buffer.from(JSON.stringify(p)),a:any={releaseSha:p.releaseSha,sourceSha256:p.sourceSha256,manifestSha256:p.manifestSha256,targetedSha256:nativeHash(raw),dataset:'goal_history',campaignCapRub:'45.00',policy:{maxModelCalls:3},webPolicySha256:null,requests:[{questionSha256:rows[0][3],publicResearch:false}]};
+ assert.equal(checkTargetedProof(raw,native,a,now,corpus),'prism-december-2026');assert.equal(checkTargetedProof(raw,native,{...a,dataset:'credit_ledger',requests:[{questionSha256:rows.at(-1)[3],publicResearch:false}]},now,corpus),undefined);for(const delta of [{dataset:'standard_ledger'},{dataset:'credit_ledger'},{campaignCapRub:'45.01'},{policy:{maxModelCalls:4}},{webPolicySha256:'a'.repeat(64)},{requests:rows.slice(0,4).map(r=>({questionSha256:r[3],publicResearch:false}))}])assert.throws(()=>checkTargetedProof(raw,native,{...a,...delta},now,corpus));assert.throws(()=>checkTargetedProof(raw,native,a,now,read('atlas17.json')));
 });
 
 test('A17: exact registered questions through ordinary HTTP',async()=>{
@@ -8768,4 +8821,20 @@ test('W16X: narrow grant rejects details or ungrounded purposes before any read;
  const raw=readFileSync(new URL('../../../tools/financial-agent-native/suites.json',import.meta.url)),c=readFileSync(new URL('../../../tools/financial-agent-native/calendar16.json',import.meta.url)),old=readFileSync(new URL('../../../tools/financial-agent-native/scope15.json',import.meta.url));const rows=JSON.parse(c.toString()).datasets.credit_ledger.flatMap((x:any)=>x.turns.map((t:any,i:number)=>['credit_ledger',x.id,i+1,nativeHash(t.text)]));assert.equal(rows.length,22);
  const now=Date.now(),p={version:'cashneuro-advice-window-proof/1',rows,tests:3,releaseSha:'a'.repeat(40),sourceSha256:'b'.repeat(64),manifestSha256:nativeHash(raw),questionCorpusSha256:nativeHash(c),formalAcceptance:false,paidProviderCalls:0,method:'isolated-loopback-pg18-synthetic',completedAt:new Date(now).toISOString(),testLogSha256:'c'.repeat(64)},buf=Buffer.from(JSON.stringify(p)),a:any={releaseSha:p.releaseSha,sourceSha256:p.sourceSha256,manifestSha256:p.manifestSha256,targetedSha256:nativeHash(buf),dataset:'credit_ledger',campaignCapRub:'45.00',policy:{maxModelCalls:3},webPolicySha256:null,requests:[{questionSha256:rows[0][3],publicResearch:false}]};
  checkTargetedProof(buf,raw,a,now,c);for(const change of [{dataset:'standard_ledger'},{campaignCapRub:'45.01'},{releaseSha:'f'.repeat(40)},{policy:{maxModelCalls:4}}])assert.throws(()=>checkTargetedProof(buf,raw,{...a,...change},now,c));assert.throws(()=>checkTargetedProof(buf,raw,a,now,old));
+});
+
+/** Original mixed phrasing, intentionally outside the paid archive corpus.
+ * Keep the desired assertion (enable to reproduce); do not assert that an
+ * unavailable response is a success. No bank permission added for this case. */
+test('P18R: dated mixed request with посмотри must return the real period cashflow', {skip:!process.env.CASHNEURO_REPRO_MIXED_SCOPE},async()=>{
+ const {seedAnalyzerGoalHistory}=await import('../src/analyzer-standard-ledger.ts');
+ await within(async db=>{await db.query("DELETE FROM finance.transaction WHERE user_id='first'");await seedAnalyzerGoalHistory(db,'first',new Date('2026-12-15T12:00:00Z'),account);});
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
+ try{let periodValues:string[]=[];agentResponder=w=>{const fs=w.confirmed.filter((f:any)=>f.period?.from==='2026-09-01'&&f.period.through==='2026-11-30'&&['monthly_net_flow','monthly_net_flow_minimum'].includes(f.outputKey));
+  if(fs.length){periodValues=fs.map((f:any)=>f.value);return {kind:'finish',parts:fs.map((f:any)=>({type:'fact',ref:f.ref}))};}
+  if(!w.schemas.some((s:any)=>s.tool==='analytics.cashflow'))return agentFinish('Не могу подтвердить числовой результат по доступным данным.');
+  return {kind:'tools',calls:[{tool:'analytics.cashflow',args:{window:'2026-09-01/2026-11-30'}}]};};
+ const r=await run({...await body(),text:'По моим операциям с 1 сентября по 30 ноября 2026 года посмотри средний остаток после расходов и самый слабый месяц. Можно ли считать этот поток деньгами, которые уже есть сейчас?'},app);
+ assert.equal(r.statusCode,200);assert.deepEqual(periodValues,['174500.00','169500.00'],'Original mixed request did not publish the historical cashflow values');
+ }finally{await app.close();}
 });

@@ -10,9 +10,9 @@ import {nativeParentScope,nativeBudgetCohort,nativeProjectPrefix,assertNativePar
 import {costPolicy} from './analyzer-cost.ts';
 import {parseNativeAgentPermit,assertNativeAgentRequest,nativeRequestPolicy,nativeHash,denyNative,targetedVersion,parseTargetedPermit,type AgentSpendScope} from '../../../packages/analyzer/src/agent/native-permit.ts';
 import type {AgentLimits} from '../../../packages/analyzer/src/agent/limits.ts';
-export type NativeGrant={permit:AgentSpendScope;binding:string};
+export type NativeGrant={permit:AgentSpendScope;binding:string;archive?:'prism-december-2026'};
 export type NativeAgentAuthority={releaseSha:string;sourceSha256:string;manifestSha256:string;now:()=>Date;read:(id:string)=>Promise<NativeGrant|undefined>;
- freeWeb?:()=>Promise<{digest:string;config:WebConfig}>;synthetic:(db:PoolClient,user:string,a:AgentSpendScope)=>Promise<boolean>};
+ freeWeb?:()=>Promise<{digest:string;config:WebConfig}>;synthetic:(db:PoolClient,user:string,a:AgentSpendScope,archive?:NativeGrant['archive'])=>Promise<boolean>};
 const granted=new WeakMap<AssistantProvider,Readonly<AgentLimits>>();
 const retainedCandidates=new WeakMap<AssistantProvider,import('../../../packages/analyzer/src/agent/native-permit.ts').TargetedPermit>();
 // Minted server-side only by the internal staging provider below, never a request field.
@@ -44,7 +44,7 @@ async function readScopedFile(run:string,diagnostic:boolean):Promise<NativeGrant
   try{await lstat(dir+'/paused-'+run);return denyNative();}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
   const s=await fd.stat();if(!s.isFile()||s.uid!==0||(s.mode&0o022)||s.nlink!==1||s.size<1||s.size>32768)return denyNative();
   const raw=await fd.readFile();if(raw.length!==s.size)return denyNative();
-  const permit=(diagnostic?parseTargetedPermit:parseNativeAgentPermit)(JSON.parse(raw.toString('utf8')));if(permit.runId!==run)return denyNative();if(permit.version===targetedVersion)await (await import('./analyzer-targeted-proof.ts')).verifyTargetedFile(permit);return {permit,binding:nativeHash(raw)};
+  const permit=(diagnostic?parseTargetedPermit:parseNativeAgentPermit)(JSON.parse(raw.toString('utf8')));if(permit.runId!==run)return denyNative();const archive=permit.version===targetedVersion?await (await import('./analyzer-targeted-proof.ts')).verifyTargetedFile(permit):undefined;return {permit,binding:nativeHash(raw),...(archive?{archive}:{})};
  }finally{await fd.close();}
 }
 export const readNativeAgentPermit=(run:string)=>readScopedFile(run,false);
@@ -61,12 +61,12 @@ export async function bindNativeAgent(parent:AssistantProvider,db:PoolClient,use
  if(a.parentScope!==nativeParentScope(parentPolicy)||a.budgetCohort!==nativeBudgetCohort(parentPolicy))return denyNative();
  const id=(body as {id:string}).id,requestPolicy=Object.freeze(nativeRequestPolicy(a,id));let web:WebConfig|undefined;
  const authorities=async()=>{
-  const current=await authority.read(run);if(!current||current.binding!==initial.binding||!isDeepStrictEqual(a,current.permit))return denyNative();
+  const current=await authority.read(run);if(!current||current.binding!==initial.binding||current.archive!==initial.archive||!isDeepStrictEqual(a,current.permit))return denyNative();
   assertNativeAgentRequest(a,{...authority,now:authority.now(),userId,body,bound:parent.forNextRequest().bound,price:parent.policy.price});
   if(requestPolicy.maxExternalRequests){const w=await authority.freeWeb?.();if(!w||w.digest!==a.webPolicySha256)return denyNative();web=parseWebConfig(w.config);}
   if(!isDeepStrictEqual(parent.policy,parentPolicy))return denyNative();
  };
- const verify=async(conn:PoolClient)=>{await authorities();if(!await authority.synthetic(conn,userId,a))return denyNative();
+ const verify=async(conn:PoolClient)=>{await authorities();if(!await authority.synthetic(conn,userId,a,targeted?initial.archive:undefined))return denyNative();
   const w=(await conn.query('SELECT w.generation,w.revision::text rev,c.epoch,coalesce(g.revision,0)::text AS gr FROM finance.workspace w JOIN finance.analyzer_chat c ON c.user_id=w.user_id LEFT JOIN finance.analyzer_globals g ON g.user_id=w.user_id AND g.generation=w.generation WHERE w.user_id=$1 AND c.id=$2',[userId,(body as {chatId:string}).chatId])).rows[0];
   if(!w||w.generation!==a.generation||w.rev!==a.dataRevision||w.epoch!==(body as {chatEpoch:string}).chatEpoch||String(a.globalRevision)!==w.gr)return denyNative();
  };

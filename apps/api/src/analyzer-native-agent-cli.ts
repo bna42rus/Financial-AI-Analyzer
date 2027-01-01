@@ -81,7 +81,7 @@ async function main(){
     terminalId=await (await import('./analyzer-targeted-retained-liability.ts')).retainedSlot(db,{campaignId:x.retainedCampaign,userId:x.userId,releaseSha,campaignCapRub:x.capRub},[],dormant);
     if(!terminalId)return fail('AGENT_RETAINED_SCOPE_DENIED');
    }
-   result=await inspectAgentDataset(db,x.userId,x.dataset,x.source,selected.length-existing,n,quote,undefined,terminalId,[...dormant]);
+   result=await inspectAgentDataset(db,x.userId,x.dataset,x.source,selected.length-existing,n,quote,undefined,terminalId,[...dormant],prism18&&x.dataset==='goal_history'?'prism-december-2026':undefined);
    const monthly=monthlyPolicy(costPolicy(x.cost),x.monthly,new Date()),budget=await monthlyBudgetState(db,monthly);
    await assertNativeParentHeadroom(db,monthly,quote);
    const booked=(await db.query(`SELECT coalesce(sum(spent_atoms+reserved_atoms),0)::text AS n FROM commerce.ai_user_budget WHERE user_id=$1 AND anchor_at=$2 AND period_start=$2`,[x.userId,monthly.projectPeriodStart])).rows[0].n;

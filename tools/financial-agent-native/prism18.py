@@ -1,8 +1,11 @@
-BASE='64b1732e3bd4d012d1b95f37af6f2a08012b7a2d';PACKAGE='prism-v1';TRIAL='diag-prism-18';CAP='45.00';PIN='6f7a8f28ddc95a651d41c81d628e01150f1c003f7d073591c58641a96f3d3b19'
+BASE='64b1732e3bd4d012d1b95f37af6f2a08012b7a2d';PACKAGE='prism-v1';TRIAL='diag-prism-18';CAP='45.00';PIN='b24c1c4900ff1a8a6bd3db09f0f446d51004e0a3e6f1aa714c35228b352f7ec1'
 def verify_previous(m,io,marker):
  prev=m.load(m.q.with_name('atlas17.py'))
  return m.load(m.q.with_name('authority09.py')).checked_predecessor(m,io,marker,BASE,'atlas17.py','atlas17.json',prev.PIN,'calendar-v1/diag-calendar-16/campaign.json',5113576308,24,123567386500,CAP,{'posted-october','loan-with-target'},{('credit_ledger','posted-october',2),('credit_ledger','loan-with-target',2)})
+UNSENT='ae44510fb4852c3d0fcf7bcc7eb4712d96513878'
 def early(m,io,prior,scope):
+ import os
+ m.need(not os.path.lexists(m.STATE/UNSENT/PACKAGE/TRIAL/'campaign.json'),'AGENT_PRIOR_ATTEMPT_NEEDS_RECONCILIATION')
  m.need(prior['sha']==BASE and prior['completedTurns']==20 and prior['modelCalls']==24 and prior['spentAtoms']=='5113576308' and prior['heldAtoms']=='0' and {d:len(rows) for d,rows in scope.items()}=={'goal_history':8,'credit_ledger':2},'AGENT_PRISM_PREDECESSOR_REQUIRED')
  for d,rows in scope.items():
   r=io.chat_room(d);m.need(r.get('owners')==1 and all(type(r.get(k)) is int and r[k]>=0 for k in ('used','holds','pending')),'AGENT_SYNTHETIC_OWNER_UNPROVED')
@@ -28,6 +31,6 @@ def grade(case,ix,t,o):
  if e in ('no_read','parts_again'):c['no_new_private_reads']=not actual
  if e=='schedule':c['periodic_summary']=any(s.get('tool')=='obligations.window' and 'AGENT_OBLIGATIONS_SUMMARY' in (s.get('warnings') or []) for s in steps) and not any(s.get('tool')=='obligations.read' for s in steps)
  if e=='cashflow':
-  chosen=[f for f in pub if f.get('sourceKind')=='ledger' and f.get('unit')=='money' and f.get('period')];c['observed_window']=any(x.get('period')==y.get('period') and x.get('outputKey')=='monthly_net_flow' and y.get('outputKey')=='monthly_net_flow_minimum' for x in chosen for y in chosen)
+  chosen=[f for f in pub if f.get('sourceKind')=='ledger' and f.get('unit')=='money' and f.get('period')];c['observed_window']=any(x.get('period')==y.get('period')=={'from':'2026-09-01','through':'2026-11-30'} and x.get('value')=='17450000' and y.get('value')=='16950000' and x.get('outputKey')=='monthly_net_flow' and y.get('outputKey')=='monthly_net_flow_minimum' for x in chosen for y in chosen)
  bad=[k for k,v in c.items() if not v];human=e not in ('loan','deposit','real')
  return dict(status='FAIL' if bad else 'REVIEW' if human else 'PASS',checks=c,packageFailed=bad,semanticReview=[t['review']] if human else [],formalAcceptance=False)

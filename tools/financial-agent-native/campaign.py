@@ -108,7 +108,7 @@ def validate_root_plan(p,j,st,tariff,bound,picks,fixture,owner,now,*,targeted=Fa
     a=dt.datetime.fromisoformat(p['startsAt']);b=dt.datetime.fromisoformat(p['expiresAt'])
     need(dt.datetime.fromisoformat(st['campaignStartsAt'])<=a<=now<b<=dt.datetime.fromisoformat(st['campaignExpiresAt']) and b-a<=dt.timedelta(minutes=110,seconds=1),'AGENT_DRAFT_EXPIRED_NO_SEND')
     if targeted and st.get('trial')=='diag-prism-18':
-        need(st['package']=='prism-v1' and st['slots']==3 and st['capRub']=='45.00' and not st.get('webDigest') and 0<len(req)<=3 and j['ds'] in ('goal_history','credit_ledger') and st['questionCorpusSha256']=='6f7a8f28ddc95a651d41c81d628e01150f1c003f7d073591c58641a96f3d3b19','AGENT_PRISM_LANE_DENIED')
+        need(st['package']=='prism-v1' and st['slots']==3 and st['capRub']=='45.00' and not st.get('webDigest') and 0<len(req)<=3 and j['ds'] in ('goal_history','credit_ledger') and st['questionCorpusSha256']=='b24c1c4900ff1a8a6bd3db09f0f446d51004e0a3e6f1aa714c35228b352f7ec1','AGENT_PRISM_LANE_DENIED')
     elif targeted and st.get('trial')=='diag-atlas-17':
         need(st['package']=='atlas-v1' and st['slots']==3 and st['capRub']=='45.00' and not st.get('webDigest') and 0<len(req)<=3 and j['ds']=='credit_ledger' and st['questionCorpusSha256']=='c60e92d5c833cb2827ceb71ee2711283321bc8c5541fa322d45de92b719305ab','AGENT_ATLAS_LANE_DENIED')
     elif targeted and st.get('trial')=='diag-calendar-16':

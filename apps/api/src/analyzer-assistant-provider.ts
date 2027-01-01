@@ -256,7 +256,12 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
     },async forTargetedRequest(db:PoolClient,userId:string,run:string,body:unknown){
       const n=await import('./analyzer-native-agent-grant.ts');
       if(!settings.monthly||readiness.weak!=='ready'||await n.readNativeAgentPermit(run)||await readStagingAcceptancePermit(run))throw new AssistantError('STAGING_DIAGNOSTIC_DENIED');
-      const id=await n.releaseAgentIdentity(),child=await n.bindNativeAgent(provider,db,userId,run,body,{...id,sourceSha256,now,read:n.readTargetedPermit,synthetic:async(conn,owner,p)=>{
+      const id=await n.releaseAgentIdentity(),child=await n.bindNativeAgent(provider,db,userId,run,body,{...id,sourceSha256,now,read:n.readTargetedPermit,synthetic:async(conn,owner,p,archive)=>{
+        if(archive==='prism-december-2026'){
+         if(p.dataset!=='goal_history')return false;
+         const frozen=await (await import('./analyzer-acceptance-seal.ts')).inspectPrismArchive(conn,owner,sourceSha256);
+         return !!frozen&&frozen.sealSha256===p.sealSha256;
+        }
         const enrolled=await provider.acceptanceWorkspace?.(conn,owner);
         return p.dataset==='empty_workspace'?enrolled===undefined&&await (await import('./analyzer-native-agent-inventory.ts')).nativeEmptyFixture(conn,owner):!!enrolled&&enrolled.dataSet===p.dataset&&enrolled.sealSha256===p.sealSha256;
       }},true);providers.add(child);return child;
