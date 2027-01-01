@@ -28,7 +28,7 @@ def adapter(m,a):
     def node(self,mode,obj):
         return super().node({'draft':'targeted-draft','report':'targeted-report'}.get(mode,mode),obj)
     def emit(self,r):
-        if getattr(self,'recoveryOld',None) or a.trial in ('diag-advice-06','diag-field-07','diag-route-08','diag-authority-09','diag-evidence-10','diag-independent-11','diag-context-12','diag-memory-13','diag-typed-14'):
+        if getattr(self,'recoveryOld',None) or a.trial in ('diag-advice-06','diag-field-07','diag-route-08','diag-authority-09','diag-evidence-10','diag-independent-11','diag-context-12','diag-memory-13','diag-typed-14b'):
             o=r['observed'];return m.show({'case':r['case'],'turn':2 if getattr(self,'recoveryOld',None) and r['case']=='deadline-gap' else r['turn'],'status':r['status'],'calls':o['calls'],'spentRub':str(m.core.D(o['spentAtoms'])/m.core.ATOM),'privateAnswerSaved':True})
         return super().emit(r)
     def capacity(self,ds,remaining):
@@ -60,8 +60,8 @@ def adapter(m,a):
                 h=json.loads(m.read(marker))['proof']
                 try:return self.check_proof(h)
                 except ValueError as e:
-                    if str(e)!='AGENT_TARGETED_PROOF_EXPIRED' or a.mode!='prepare-fixtures' and not (a.trial in ('diag-advice-06','diag-field-07','diag-route-08','diag-authority-09','diag-evidence-10','diag-independent-11','diag-context-12','diag-memory-13','diag-typed-14') and a.mode=='run' and not self.file.exists()):raise
-            m.need(a.mode=='prepare-fixtures' or getattr(a,'recover',False) or a.trial in ('diag-advice-06','diag-field-07','diag-route-08','diag-authority-09','diag-evidence-10','diag-independent-11','diag-context-12','diag-memory-13','diag-typed-14') and a.mode=='run','AGENT_TARGETED_PROOF_REQUIRED')
+                    if str(e)!='AGENT_TARGETED_PROOF_EXPIRED' or a.mode!='prepare-fixtures' and not (a.trial in ('diag-advice-06','diag-field-07','diag-route-08','diag-authority-09','diag-evidence-10','diag-independent-11','diag-context-12','diag-memory-13','diag-typed-14b') and a.mode=='run' and not self.file.exists()):raise
+            m.need(a.mode=='prepare-fixtures' or getattr(a,'recover',False) or a.trial in ('diag-advice-06','diag-field-07','diag-route-08','diag-authority-09','diag-evidence-10','diag-independent-11','diag-context-12','diag-memory-13','diag-typed-14b') and a.mode=='run','AGENT_TARGETED_PROOF_REQUIRED')
             m.show({'phase':'RUNNING_ISOLATED_TARGETED_TESTS','package':a.package,'registeredTurns':(21 if typed14 else 20 if memory13 else 14 if context12 else 24 if independent else 8 if evlane else 11 if authority else 21 if route else 8 if field else 28 if broad else 14),'paidCalls':0,'formalAcceptance':False})
             tap,p=gate.isolated(self);self.active()
             m.write(directory/('targeted-log-'+p['testLogSha256']+'.json'),{'tap':tap.decode()},True)

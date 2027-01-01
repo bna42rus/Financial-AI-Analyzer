@@ -6963,6 +6963,15 @@ test('N: targeted diagnostic is loopback-only, distinct from formal authority an
   const ib=Buffer.from(JSON.stringify({...proof,version:'cashneuro-advice-independent-proof/1',tests:3,rows:ir,questionCorpusSha256:nativeHash(it)}));
   const ip={...rp,requests:[{...req,questionSha256:ir[0][3]}],campaignCapRub:'60.00',targetedSha256:nativeHash(ib)};
   checkTargetedProof(ib,raw,ip,Date.now(),it);
+  const tb=readFileSync(new URL('../../../tools/financial-agent-native/typed14b.json',import.meta.url)),tbOld=readFileSync(new URL('../../../tools/financial-agent-native/typed14.json',import.meta.url)),tbs=JSON.parse(tb.toString()).datasets;
+  const tr=Object.keys(tbs).flatMap(ds=>tbs[ds].flatMap((c:any)=>c.turns.map((t:any,k:number)=>[ds,c.id,k+1,nativeHash(t.text)])));
+  const tp=Buffer.from(JSON.stringify({...proof,version:'cashneuro-advice-typed-proof/2',rows:tr,tests:3,questionCorpusSha256:nativeHash(tb)}));
+  const relocated={...ip,dataset:'credit_ledger' as const,campaignCapRub:'90.00',targetedSha256:nativeHash(tp),requests:[{...req,questionSha256:tr.find((a:any)=>a[1]==='personal-plan')[3]}]};
+  checkTargetedProof(tp,raw,relocated,Date.now(),tb);
+  assert.throws(()=>checkTargetedProof(tp,raw,{...relocated,dataset:'standard_ledger'},Date.now(),tb));
+  assert.throws(()=>checkTargetedProof(tp,raw,relocated,Date.now(),tbOld));
+  assert.throws(()=>checkTargetedProof(tp,raw,{...relocated,requests:[{...relocated.requests[0]!,questionSha256:tr.find((a:any)=>a[1]==='source-terms')[3]}]},Date.now(),tb));
+
   for(const change of [{...ip,campaignCapRub:'60.01'},{...ip,requests:[{...req,questionSha256:er[0][3]}]},{...ip,dataset:'goal_history' as const},{...ip,dataset:'empty_workspace' as const},{...ip,webPolicySha256:'c'.repeat(64)}])assert.throws(()=>checkTargetedProof(ib,raw,change,Date.now(),it));
   assert.throws(()=>checkTargetedProof(ib,raw,ip,Date.now(),et));
   for(const changed of [{...ep,campaignCapRub:'42.01'},{...ep,requests:[{...req,questionSha256:rr[0][3]}]},{...ep,dataset:'credit_ledger' as const},{...ep,webPolicySha256:'f'.repeat(64)}])assert.throws(()=>checkTargetedProof(eb,raw,changed,Date.now(),et));
@@ -8301,7 +8310,7 @@ test('M13X: a long diagnostic permit cannot be repurposed for another text, acco
 });
 
 for(const ds of ['standard_ledger','credit_ledger'] as const)test('T14: typed edits and scope through ordinary HTTP: '+ds,async()=>{
- const {readFileSync}=await import('node:fs'),suite=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/typed14.json',import.meta.url),'utf8')).datasets;
+ const {readFileSync}=await import('node:fs'),suite=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/typed14b.json',import.meta.url),'utf8')).datasets;
  const fixture=await import('../src/analyzer-standard-ledger.ts');
  await within(db=>ds==='standard_ledger'?fixture.seedAnalyzerStandardLedger(db,'first').then(()=>{}):fixture.seedAnalyzerCreditLedger(db,'first').then(()=>{}));
  const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
@@ -8335,7 +8344,8 @@ for(const ds of ['standard_ledger','credit_ledger'] as const)test('T14: typed ed
    }
    if(t.expect==='plan'){
     if(w.step===0&&w.schemas.some((x:any)=>x.tool==='analytics.planbasis'))return {kind:'tools',calls:[{tool:'analytics.planbasis',args:{purpose:'compare_own_monthly_capacity',quote:'построить финансовый план'}}]};
-    return fin('Сначала выделите резерв, затем сравните свободную сумму в обычный и слабый месяц.');
+    if(w.step===0&&w.schemas.some((s:any)=>s.tool==='analytics.cashflow'))return {kind:'tools',calls:[{tool:'analytics.cashflow',args:{window:'three_closed_months'}}]};
+    return fin('Сначала сопоставьте доход и обязательные платежи; неполная выписка не показывает доступные на счёте деньги.');
    }
    if(t.expect==='annuity')return fin('Регулярный платёж обычно одинаковый. Часть идёт на проценты, остальное уменьшает основной долг.');
    if(t.expect==='compare_first')return fin('При таких условиях первый дифференцированный платёж обычно выше: с первого месяца гасится одинаковая часть основного долга.');
@@ -8352,6 +8362,17 @@ for(const ds of ['standard_ledger','credit_ledger'] as const)test('T14: typed ed
    if(used){const ends=wires.at(-1)?.confirmed.filter((f:any)=>f.outputKey==='ending'&&f.sourceKind==='calculation').map((f:any)=>f.value).sort();
     assert.deepEqual(ends,expected[t.expect],r.body);assert.ok(used<=2,t.text+' extra calls '+used);assert.ok(!wires.some(w=>w.wireCorrection),r.body);
    }else{assert.equal(expected[t.expect]!.length,1);assert.equal(a.calculation?.endingMinor,String(Math.round(Number(expected[t.expect]![0])*100)));}
+  }
+  if(c.id==='separate-scenarios')assert.ok(wires.every(w=>!w.evidenceState.privateReads.length&&!w.confirmed.some((f:any)=>f.sourceKind==='ledger')),t.text);
+  if(t.expect==='plan'){
+   assert.ok(wires.length>=2,JSON.stringify(wires.map(w=>({schemas:w.schemas.map((s:any)=>s.tool),evidence:w.evidenceState,results:w.results,facts:w.confirmed.map((x:any)=>[x.sourceKind,x.outputKey,x.value]),step:w.step})))+' '+a.text);
+   const plan=wires.at(-1)!.results.find((x:any)=>x.tool==='analytics.planbasis'||x.tool==='analytics.cashflow');
+   assert.ok(plan,JSON.stringify(wires.at(-1)!.results));
+   const values=wires.at(-1)!.confirmed.filter((f:any)=>f.sourceKind==='ledger'&&['monthly_net_flow','monthly_net_flow_minimum'].includes(f.outputKey));
+   if(plan.status==='unavailable')assert.ok(plan.warnings.includes('AGENT_NO_CONFIRMED_LEDGER_DATA')&&!values.length);
+   else {assert.equal(plan.status,'partial');assert.equal(values.length,2);const date='2026-10-10';
+    for(const f of values){assert.ok(f.period.from<=date&&date<=f.period.through);assert.equal(f.value,f.outputKey==='monthly_net_flow'?'-13333.33':'-40000.00');}}
+   assert.ok(wires.every(w=>!w.results.some((x:any)=>x.tool==='ledger.details'||x.tool==='ledger.select'||x.tool==='ledger.query')));
   }
   if(t.expect==='fresh186'){
    const final=wires.at(-1)?.confirmed.find((f:any)=>f.outputKey==='ending'&&f.sourceKind==='calculation');assert.equal(used?final?.value:a.calculation?.endingMinor,used?'18600.00':'1860000',JSON.stringify(wires.map(w=>({issue:w.wireCorrection,results:w.results})))+' '+r.body);
@@ -8425,5 +8446,20 @@ test('T14X: full ledger evidence clause is not the registry operand; loan compar
   assert.equal(forged.statusCode,200,forged.body);assert.equal(badSource?.code,'AGENT_EDIT_VALUE_CONFLICT',JSON.stringify(wires.map(w=>w.wireCorrection)));
   assert.ok(wires.every(w=>!w.evidenceState.privateReads.length&&!w.confirmed.some((f:any)=>f.sourceKind==='calculation'&&f.outputKey==='ending')));
   assert.doesNotMatch(forged.json().answer.text,/27[ \u00a0]*900|27[ \u00a0]*000/u);
+ }finally{await app.close();}
+});
+
+test('T14BX: original standard account still serves scoped monthly facts for the unchanged planning question',async()=>{
+ const z=await import('../src/analyzer-standard-ledger.ts');await within(db=>z.seedAnalyzerStandardLedger(db,'first').then(()=>{}));
+ const text='У меня цель: накопить на отпуск. Помоги построить финансовый план с учётом доступных за месяц денег.';
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});let output:any,inputs:any[]=[];
+ try{agentResponder=w=>{inputs.push(w);if(w.step===0){const plan=w.schemas.some((x:any)=>x.tool==='analytics.planbasis');return {kind:'tools',calls:[plan?{tool:'analytics.planbasis',args:{purpose:'compare_own_monthly_capacity',quote:'построить финансовый план'}}:{tool:'analytics.cashflow',args:{window:'three_closed_months'}}]};}
+  output=w;return {kind:'finish',parts:[{type:'answer',text:'Сравните свободную сумму в обычный и слабый месяц; данные могут быть неполными.'}]};};
+  const r=await run({...await body(),text},app);assert.equal(r.statusCode,200,r.body);assert.equal(inputs.length,2);
+  const rr=output.results.find((r:any)=>r.tool==='analytics.cashflow'||r.tool==='analytics.planbasis');assert.ok(rr);
+  if(rr.status==='unavailable')assert.ok(rr.warnings.includes('AGENT_NO_CONFIRMED_LEDGER_DATA'));
+  else {assert.equal(rr.status,'partial');const mean=output.confirmed.find((f:any)=>f.outputKey==='monthly_net_flow');
+   assert.ok(mean&&mean.sourceKind==='ledger'&&mean.period);if(mean.period.from==='2026-10-01'&&mean.period.through==='2026-12-31')assert.ok(Number(mean.value)>0);}
+  assert.ok(!output.results.some((v:any)=>v.tool==='ledger.details'||v.tool==='ledger.select'||v.tool==='ledger.query'));
  }finally{await app.close();}
 });

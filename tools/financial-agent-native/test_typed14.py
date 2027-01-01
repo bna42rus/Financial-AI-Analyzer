@@ -25,7 +25,7 @@ class Contract(unittest.TestCase):
     calls-=c;left-=n;r.update(calls=c,spentAtoms=str(n));t['observed']=copy.deepcopy(r);cv+=c;sv+=n
    rr.update(spentAtoms=str(sv),modelCalls=cv,projectSpentAtoms='3200178602');j.update(spent=str(sv),calls=cv);h.native[j['run']]=rr
   assert {k for k,v in h.state['closed'].items() if v=='FAIL'}=={'distant-deposit','separate-scenarios'};write(h.file,h.state);h.a=N(mode='run',dataset='all',package=C.PACKAGE,trial=C.TRIAL,sha='66'*20,slots=3,max_rub=C.CAP,confirm='targeted-typed-v1',reviewed_free_public_search=False);h.file=h.m.STATE/h.a.sha/C.PACKAGE/C.TRIAL/'campaign.json';h.file.parent.mkdir(parents=True)
-  h.cases=json.loads((HERE/'typed14.json').read_text())['datasets'];h.meta['questionCorpusSha256']=H((HERE/'typed14.json').read_bytes());h.sent=[];h.input=[];h.net={};h.capacity=lambda d,remain:(7 if d=='standard_ledger' and 'distant-deposit' in remain else 4)*3*__import__('test_recovery05').unit
+  h.cases=json.loads((HERE/'typed14b.json').read_text())['datasets'];h.meta['questionCorpusSha256']=H((HERE/'typed14b.json').read_bytes());h.sent=[];h.input=[];h.net={};h.chat_room=lambda d:dict(owners=1,used=98 if d=='standard_ledger' else 61,pending=0,holds=0);h.capacity=lambda d,remain:(7 if d=='standard_ledger' and 'distant-deposit' in remain else 4)*3*__import__('test_recovery05').unit
   h.m.load=lambda p:{'memory13.py':I,'context12.py':K,'independent11.py':J,'reason10.py':E,'authority09.py':A,'route08.py':G,'field07.py':F,'recovery05.py':R,'focused06.py':focused06}[p.name];return h
  def test_closed_predecessor_and_no_resend(self):
   with tempfile.TemporaryDirectory() as td,patch.object(R,'dbcheck',lambda *a:None):
@@ -48,12 +48,12 @@ class Contract(unittest.TestCase):
  def test_cli_shell_from_outside_checkout(self):
   root=HERE.parents[1];sha=subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip();tree=subprocess.check_output(['git','rev-parse','HEAD^{tree}'],cwd=root,text=True).strip()
   with tempfile.TemporaryDirectory() as td:
-   t=Path(td);(t/'wd').write_text('/srv/cashneuro/staging/backend-releases/'+C.BASE+'/apps/api')
+   t=Path(td);(t/'wd').write_text('/srv/cashneuro/staging/backend-releases/'+C.INSTALLED+'/apps/api')
    shims={'systemctl':'if [ "$1" = is-active ];then exit 3;else cat "$HOME/wd";fi','curl':"echo '{\"status\":\"ok\",\"profile\":\"finance\",\"analyzerNext\":\"all-staging\"}'",'node':'if [ "$1" = -p ];then echo 24;fi','pnpm':'echo 11.25.0','sudo':'echo "$@" >> "$HOME/observed"; case "$*" in *--inspect-api-origin*)echo https://test.cashneuro.ru;; *--inspect-control-origin*)echo https://admin.test.cashneuro.ru;; esac'}
    for k,b in shims.items():p=t/k;p.write_text('#!/bin/sh\n'+b+'\n');p.chmod(0o755)
-   cmd=['bash',str(HERE/'staging.sh'),'update-and-targeted-typed',str(root),sha,tree,'--update-from',C.BASE,'--package',C.PACKAGE,'--trial',C.TRIAL,'--slots','3','--max-rub',C.CAP,'--confirm','targeted-typed-v1'];env={**os.environ,'PATH':td+':'+os.environ['PATH'],'HOME':td}
+   cmd=['bash',str(HERE/'staging.sh'),'update-and-targeted-typed',str(root),sha,tree,'--update-from',C.INSTALLED,'--package',C.PACKAGE,'--trial',C.TRIAL,'--slots','3','--max-rub',C.CAP,'--confirm','targeted-typed-v1'];env={**os.environ,'PATH':td+':'+os.environ['PATH'],'HOME':td}
    r=subprocess.run(cmd,cwd=t,env=env,capture_output=True,text=True);self.assertEqual(r.returncode,0,r.stderr);self.assertIn('TYPED_SERVICE=cashneuro-advice-typed-',r.stdout);obs=(t/'observed').read_text()
-   if sha!=C.BASE:self.assertIn('--full-staging --preserve-active-ai --analyzer-next-all',obs)
+   if sha!=C.INSTALLED:self.assertIn('--full-staging --preserve-active-ai --analyzer-next-all',obs)
    self.assertIn('staging_owner.py targeted-typed '+sha,obs);self.assertEqual(obs.count('/watch-typed.py '+sha),1);self.assertNotIn('--wait',obs);self.assertNotIn('offline start',obs)
    cmd[-3]='90.01';self.assertNotEqual(subprocess.run(cmd,cwd=t,env=env,capture_output=True).returncode,0);self.assertEqual(obs,(t/'observed').read_text())
 
@@ -63,6 +63,23 @@ class Contract(unittest.TestCase):
   o['calculation']={'kind':'deposit','endingMinor':'1260000','input':{'principalRubles':'12000','annualRatePercent':'10','months':6,'capitalization':False}}
   self.assertEqual(C.grade('old',2,t,o)['status'],'PASS');o['calculation']['input']['months']=3;self.assertEqual(C.grade('old',2,t,o)['status'],'FAIL')
 
+ def test_only_assignment_changes_not_text_or_expectations(self):
+  def rows(file):return {c['id']:(d,c['turns']) for d,cs in json.loads((HERE/file).read_bytes())['datasets'].items() for c in cs}
+  old,new=rows('typed14.json'),rows('typed14b.json');self.assertEqual(set(old),set(new));self.assertEqual({k:t for k,(d,t) in old.items()},{k:t for k,(d,t) in new.items()})
+  self.assertEqual({k for k in new if old[k][0]!=new[k][0]},{'separate-scenarios','personal-plan'})
+  self.assertEqual([sum(d==v for d,t in new.values()) for v in ['standard_ledger','credit_ledger']],[2,5])
+ def test_no_send_on_capacity_unknown_or_an_old_authorization(self):
+  with tempfile.TemporaryDirectory() as td,patch.object(R,'dbcheck',lambda *x:None):
+   h=self.make(td);ran=[];h.evidence=lambda *a:ran.append('gate');h.chat_room=lambda d:dict(owners=1,pending=0,holds=0,used=99 if d=='standard_ledger' else 61)
+   with patch.object(G,'PREV_JOURNAL',h.synthetic06):
+    with self.assertRaisesRegex(ValueError,'CHAT_CAPACITY'):C.plan(h.m,h)
+    h.chat_room=lambda d:dict(owners=1,pending=0,holds=1,used=0)
+    with self.assertRaisesRegex(ValueError,'ACCOUNT_RECONCILIATION'):C.plan(h.m,h)
+    j=h.m.STATE/C.INSTALLED/'typed-v1/diag-typed-14/campaign.json';write(j,{'jobs':[]})
+    with self.assertRaisesRegex(ValueError,'ORIGINAL_M14'):C.plan(h.m,h)
+    j.unlink();write(h.m.PERMITS/'agent-targeted-authorization-old.json',{'releaseSha':C.INSTALLED})
+    with self.assertRaisesRegex(ValueError,'ORIGINAL_M14'):C.plan(h.m,h)
+   self.assertFalse(ran);self.assertFalse(h.sent);self.assertFalse(h.file.exists())
  def test_watch_streams_cases_reports_finish_and_never_starts_or_updates(self):
   import runpy
   w=runpy.run_path(str(HERE/'watch-typed.py'));seen=[];cmds=[];state=[True];reports=[]

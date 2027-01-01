@@ -2,7 +2,7 @@
 import json, os, re, subprocess, sys, time
 from pathlib import Path
 RELEASES=Path('/srv/cashneuro/staging/backend-releases')
-SUITE='typed-v1';TRIAL='diag-typed-14'
+SUITE='typed-v1';TRIAL='diag-typed-14b'
 def inspect(run,unit):
  r=run(['/usr/bin/systemctl','show','--no-pager','-p','ActiveState','-p','InvocationID',unit])
  props=dict(l.split('=',1) for l in r.stdout.splitlines() if '=' in l)
@@ -36,6 +36,7 @@ def watch(sha,started,run,nap,now,report,out,deadline=86400):
    if d.get('case') and d.get('turn'):
     turns.add((str(d['case']),d['turn']));out('  '+str(len(turns))+'/'+str(total)+' · '+str(d['case'])+' · '+str(d['turn'])+' · '+str(d.get('status'))+' · '+str(d.get('calls',0))+' выз. · '+str(d.get('spentRub','0'))+' ₽')
    elif d.get('phase')=='RUNNING_ISOLATED_TARGETED_TESTS':out('Проверка без провайдера: '+str(d.get('registeredTurns','?'))+' реплик.')
+   elif d.get('phase')=='CHAT_ROOM':out('Чаты '+str(d.get('dataset'))+': свободно '+str(d.get('free'))+', нужно '+str(d.get('required'))+'.')
    elif d.get('phase')=='TYPED_READY':total=d.get('turns',21);out('Готово к живому прогону: '+str(d.get('scenarios','?'))+' диалогов, '+str(d.get('turns','?'))+' реплик; предел '+str(d.get('capRub','?'))+' ₽.')
    elif d.get('status') in ('FINISHED','EXISTING_TRIAL_REPORT_ONLY_NO_RESEND','OWNER_CAP_REACHED_NO_NEW_DISPATCH','ACCOUNT_CAPACITY_BLOCKED_NO_SEND'):
     final=d;out(json.dumps(d,ensure_ascii=False,separators=(',',':')))

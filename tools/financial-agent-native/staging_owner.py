@@ -117,7 +117,7 @@ class Native:
                 need(h.get('modelRoles')=={'analyzer':'deepseek-ai/DeepSeek-V4.1-Flash-1214','classifier':'openai/gpt-oss-120b'} and h.get('classifierReady') is True,'AGENT_MODEL_ROLES_NOT_VERIFIED')
             self.nextAllVerified=True
         self.cases=json.loads(read(self.home/'tools/financial-agent-native/suites.json'))['datasets' if a.package=='smoke-v1' else 'broad']
-        if a.package=='typed-v1':self.cases=json.loads(read(self.home/'tools/financial-agent-native/typed14.json'))['datasets']
+        if a.package=='typed-v1':self.cases=json.loads(read(self.home/'tools/financial-agent-native/typed14b.json'))['datasets']
         if a.package=='memory-v1':self.cases=json.loads(read(self.home/'tools/financial-agent-native/memory13.json'))['datasets']
         if a.package=='context-v1':self.cases=json.loads(read(self.home/'tools/financial-agent-native/context12.json'))['datasets']
         if a.package=='independent-v1':self.cases=json.loads(read(self.home/'tools/financial-agent-native/independent11.json'))['datasets']
@@ -153,7 +153,7 @@ class Native:
         fields={line.partition(':')[0]:line.partition(':')[2].strip() for line in Path('/proc',pid,'status').read_text().splitlines() if line.startswith(('Uid:','Gid:','Groups:'))}
         self.sidecar=sidecar_argv(props,fields)
         self.meta=self.node('manifest',{'runtime':True});need((not(hotfix or installed) or self.meta['sourceSha256']=='d5605dbf7cb3a902165806947d932081731286e5e115508df644b5a268ad2028') and (a.mode=='status' or self.meta['sourceSha256']==self.source) and self.meta['manifestSha256']==sha(read(self.home/'tools/financial-agent-native/suites.json')),'AGENT_RUNTIME_SOURCE_CHANGED')
-        if a.package=='typed-v1':need(self.meta['questionCorpusSha256']==sha(read(self.home/'tools/financial-agent-native/typed14.json'))=='1b7d47396e077ba0445c2049968cee53961ed04bff37b2accd83356dbfc71050','AGENT_TYPED_CORPUS_CHANGED')
+        if a.package=='typed-v1':need(self.meta['questionCorpusSha256']==sha(read(self.home/'tools/financial-agent-native/typed14b.json'))=='073960917f49b54aba1f7014821cca6de4f8d327d2c5b50cc57d4dbaf316b4ae','AGENT_TYPED_CORPUS_CHANGED')
         if a.package=='memory-v1':need(self.meta['questionCorpusSha256']==sha(read(self.home/'tools/financial-agent-native/memory13.json'))=='18fc253d8be14774b9c16af4cdd8b661a1147b67751097d285f4a60a6509accc','AGENT_MEMORY_CORPUS_CHANGED')
         if a.package=='context-v1':need(self.meta['questionCorpusSha256']==sha(read(self.home/'tools/financial-agent-native/context12.json'))=='bf828cdb60d0a83224479d6470566216e43b4f4a851a3d47466ec0f8d5b5fad3','AGENT_CONTEXT_CORPUS_CHANGED')
         if a.package=='independent-v1':need(self.meta['questionCorpusSha256']==sha(read(self.home/'tools/financial-agent-native/independent11.json'))=='529b1cb2ce0b2c7fae080f6b9ec6148cb4eb5fadabfe7cc86cfc89085a968e1c','AGENT_INDEPENDENT_CORPUS_CHANGED')
@@ -203,6 +203,16 @@ class Native:
         receipt=json.loads(r.stdout);need(receipt.get('outcome') in ('already_correct','initialized','fixed_device_following','corrected_synthetic_timezone') and receipt.get('timezone')=='Europe/Moscow' and receipt.get('followsDevice') is False and receipt.get('profileWrites') in (0,1) and receipt.get('financialWrites')==receipt.get('paidCalls')==0,'AGENT_FIXTURE_TIMEZONE_NOT_CONFIRMED')
         self.active();show({'dataset':ds,**receipt});v=self.inventory(ds);show({'dataset':ds,'state':'ready' if v['capFits'] else 'limit_below_largest_scenario',**v,'paidCallsAdded':0})
         return v['capFits']
+    def chat_room(self,ds):
+        # Cheap early preflight only. Normal snapshot/seal/budget checks still
+        # run again before a permit and immediately before each actual group.
+        e=self.resolve(ds).encode().hex()
+        sql="""BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;SET LOCAL statement_timeout='5s';
+        WITH o AS (SELECT user_id FROM commerce.account_directory WHERE status='active' AND user_id=convert_from(decode('%s','hex'),'UTF8'))
+        SELECT json_build_object('owners',(SELECT count(*) FROM o),'used',(SELECT count(*) FROM finance.analyzer_chat JOIN o USING(user_id)),
+        'pending',(SELECT count(*) FROM finance.analyzer_task_request JOIN o USING(user_id) WHERE state='pending'),
+        'holds',(SELECT count(*) FROM commerce.ai_cost_reservation JOIN o USING(user_id) WHERE state IN ('reserved','unknown')));ROLLBACK;"""%e
+        return json.loads(self.diag.run(['/usr/bin/docker','exec','-i',self.diag.database(),'sh','-c','exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d finance_staging -Atq'],sql))
     def capacity(self,ds,remaining):
         self.inventory(ds,remainingIds=remaining);return int(self.snap[ds]['availableAtoms'])
     def evidence(self,preferred=None):
@@ -305,14 +315,14 @@ def main():
     if a.retain_prior_unknown:need(a.mode in ('targeted-prepare','targeted-run','targeted-recover') and ((a.trial,a.package)==('diag-smoke-10','smoke-v1') and core.atoms(a.max_rub)<=79330000000 or a.package=='advice-v1' and a.trial in ('diag-advice-01','diag-advice-02','diag-advice-03','diag-advice-04','diag-advice-05') and core.atoms(a.max_rub)<=(33050000000 if a.trial=='diag-advice-05' else 44860000000 if a.trial=='diag-advice-04' else 54140000000 if a.trial=='diag-advice-03' else 64600000000 if a.trial=='diag-advice-02' else 74060000000)) and a.slots==3 and a.confirm=='targeted-'+a.package,'AGENT_RETAINED_SCOPE_DENIED')
     focused=a.trial=='diag-advice-06'
     if focused:need(isTarget and not installed and not hotfix and q==RELEASES/a.sha/'tools/financial-agent-native/staging_owner.py' and a.mode in ('targeted-focused','targeted-status','targeted-cancel') and a.package=='advice-v1' and a.max_rub=='23.30' and a.slots==2 and a.dataset=='all' and not(a.reviewed_free_public_search or a.retain_prior_unknown or a.renew_existing_test_seals) and (a.mode=='targeted-status' or a.confirm=='targeted-advice-v1'),'AGENT_FOCUSED_SCOPE_DENIED')
-    typed14=a.trial=='diag-typed-14' or a.package=='typed-v1' or a.mode=='targeted-typed'
+    typed14=a.trial=='diag-typed-14b' or a.package=='typed-v1' or a.mode=='targeted-typed'
     memory13=a.trial=='diag-memory-13' or a.package=='memory-v1' or a.mode=='targeted-memory'
     context12=a.trial=='diag-context-12' or a.package=='context-v1' or a.mode=='targeted-context'
     independent=a.trial=='diag-independent-11' or a.package=='independent-v1' or a.mode=='targeted-independent'
     evlane=a.trial=='diag-evidence-10' or a.package=='evidence-v1' or a.mode=='targeted-evidence'
     authority=a.trial=='diag-authority-09' or a.package=='authority-v1' or a.mode=='targeted-authority'
     route=a.trial=='diag-route-08' or a.package=='route-v1' or a.mode=='targeted-route'
-    if typed14:need(isTarget and not installed and not hotfix and q==RELEASES/a.sha/'tools/financial-agent-native/staging_owner.py' and a.mode in ('targeted-typed','targeted-status','targeted-cancel') and (a.trial,a.package,a.max_rub,a.slots,a.dataset)==('diag-typed-14','typed-v1','90.00',3,'all') and not (a.reviewed_free_public_search or a.retain_prior_unknown or a.renew_existing_test_seals) and (a.mode=='targeted-status' or a.confirm=='targeted-typed-v1'),'AGENT_TYPED_SCOPE_DENIED')
+    if typed14:need(isTarget and not installed and not hotfix and q==RELEASES/a.sha/'tools/financial-agent-native/staging_owner.py' and a.mode in ('targeted-typed','targeted-status','targeted-cancel') and (a.trial,a.package,a.max_rub,a.slots,a.dataset)==('diag-typed-14b','typed-v1','90.00',3,'all') and not (a.reviewed_free_public_search or a.retain_prior_unknown or a.renew_existing_test_seals) and (a.mode=='targeted-status' or a.confirm=='targeted-typed-v1'),'AGENT_TYPED_SCOPE_DENIED')
     if memory13:need(isTarget and not installed and not hotfix and q==RELEASES/a.sha/'tools/financial-agent-native/staging_owner.py' and a.mode in ('targeted-memory','targeted-status','targeted-cancel') and (a.trial,a.package,a.max_rub,a.slots,a.dataset)==('diag-memory-13','memory-v1','90.00',3,'all') and not (a.reviewed_free_public_search or a.retain_prior_unknown or a.renew_existing_test_seals) and (a.mode=='targeted-status' or a.confirm=='targeted-memory-v1'),'AGENT_MEMORY_SCOPE_DENIED')
     if context12:need(isTarget and not installed and not hotfix and q==RELEASES/a.sha/'tools/financial-agent-native/staging_owner.py' and a.mode in ('targeted-context','targeted-status','targeted-cancel') and (a.trial,a.package,a.max_rub,a.slots,a.dataset)==('diag-context-12','context-v1','45.00',3,'all') and not (a.reviewed_free_public_search or a.retain_prior_unknown or a.renew_existing_test_seals) and (a.mode=='targeted-status' or a.confirm=='targeted-context-v1'),'AGENT_CONTEXT_SCOPE_DENIED')
     if independent:need(isTarget and not installed and not hotfix and q==RELEASES/a.sha/'tools/financial-agent-native/staging_owner.py' and a.mode in ('targeted-independent','targeted-status','targeted-cancel') and (a.trial,a.package,a.max_rub,a.slots,a.dataset)==('diag-independent-11','independent-v1','60.00',3,'all') and not (a.reviewed_free_public_search or a.retain_prior_unknown or a.renew_existing_test_seals) and (a.mode=='targeted-status' or a.confirm=='targeted-independent-v1'),'AGENT_INDEPENDENT_SCOPE_DENIED')

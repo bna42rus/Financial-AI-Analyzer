@@ -103,7 +103,7 @@ def main():
  import runpy
  from decimal import Decimal
  if p in ('field-v1','route-v1','authority-v1','evidence-v1','independent-v1','context-v1','memory-v1','typed-v1'):
-  assert (p,n) in (('field-v1','diag-field-07'),('route-v1','diag-route-08'),('authority-v1','diag-authority-09'),('evidence-v1','diag-evidence-10'),('independent-v1','diag-independent-11'),('context-v1','diag-context-12'),('memory-v1','diag-memory-13'),('typed-v1','diag-typed-14'));rows=[t for j in st['jobs'] for t in j['turns'].values() if 'observed' in t]
+  assert (p,n) in (('field-v1','diag-field-07'),('route-v1','diag-route-08'),('authority-v1','diag-authority-09'),('evidence-v1','diag-evidence-10'),('independent-v1','diag-independent-11'),('context-v1','diag-context-12'),('memory-v1','diag-memory-13'),('typed-v1','diag-typed-14b'));rows=[t for j in st['jobs'] for t in j['turns'].values() if 'observed' in t]
   for t in sorted(rows,key=lambda t:(t['case'],t['turn'])):
    o=t['observed'];extras={}
    if p in ('independent-v1','context-v1','memory-v1','typed-v1'):
