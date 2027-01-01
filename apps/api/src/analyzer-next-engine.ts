@@ -18,6 +18,7 @@ import {extraEntityNames} from './analyzer-ledger-entities.ts';
 import {nextStoreVersion,runNextRequest} from './analyzer-next-store.ts';
 import type {NextTimings} from './analyzer-next-store.ts';
 import {executeNextTurn,FinancialAgentHandoff} from './analyzer-next-turn.ts';
+import {privateReadVeto} from '../../../packages/analyzer/src/agent/conversation-policy.ts';
 import {executeAgentTurn,handOffToAgent} from './analyzer-agent-engine.ts';
 import type {AgentLimits} from '../../../packages/analyzer/src/agent/limits.ts';
 import {presentNextResult} from './analyzer-next-presenter.ts';
@@ -179,6 +180,11 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    return ledgerEvidence(request,env,{...data,links:dataset.links,activeLinkIds:new Set(dataset.state.links.filter(link=>link.active).map(link=>link.id))});
   };
   const snapshot=session.snapshot(),pending=snapshot.pending?.draft;
+  const priorPrivacy=snapshot.agentLast??snapshot.localUserTopic;
+  if(journal.receipt.agent&&privateReadVeto(env.question,priorPrivacy)){
+   const deadline=performance.now()+Math.max(0,journal.receipt.agent.turnDeadlineMs-Math.max(0,Date.now()-calendar.now.getTime()));
+   return executeAgentTurn(ctx,undefined,undefined,observed(provider.forNextRequest()),deadline,web);
+  }
   const candidateGraph=selectedRevisionGraph(snapshot,revisionReportHandle(env.question))?.graph;
   const revisionGraph=reportRevisionSignal(env.question,!!candidateGraph)?candidateGraph:undefined;
   const revisionRegistry=revisionGraph?.sections.some(s=>(s.kind==='calculation'||s.kind==='bound_calculation')&&s.obligationSource?.registryDraft);

@@ -6,9 +6,22 @@ export function conversationPolicy(question:string){
  const reset=/(?:^|[.!?;]\s*)(?:(?:а )?теперь )?(?:нов(?:ый|ая|ое) (?:вопрос|запрос|тема|задача)|другая (?:тема|задача)|отмена|забудь|начнем (?:сначала|заново))(?=$|[\s:,.!?;])/u.test(s);
  const privateN='(?:истори|операци|выписк|запис|личн[а-я]* данн|мо[а-я]* данн|финансов[а-я]* данн|данн[а-я]* (?:сч[её]т|профил|аккаунт))';
  const negative='(?:не (?:надо |нужно |следует |хочу |нужн[а-я]* )?(?:использ|чита|бери|брать|запраш|смотр|учитыва|брат|открыва|обраща|трога|анализир|подтяг|заглядыва)|без (?:обращения|доступа|использования|учета))';
- const deny=/(?:^|[.!?;:,]\s*)без новых (?:личных )?чтений(?:[.!?;:,]|$)/u.test(s)||new RegExp(negative+'[^.!?;]{0,44}'+privateN+'|'+privateN+'[^.!?;]{0,44}'+negative+'|без (?:(?:мо[а-я]*|наших|личных) )?'+privateN,'u').test(s);
+ const declineReadMode=/(?:^|[\s.!?;:,])(?:\/без-операций|без (?:нового |повторного )?(?:чтения|загрузки|запроса|просмотра) (?:моих |новых |банковских )?(?:операци|выпис|запис)|(?:do not|don't|without) (?:read(?:ing)?|access(?:ing)?|open(?:ing)?) (?:my |the )?(?:ledger|transactions|bank statements))/iu.test(s);
+ const deny=declineReadMode||/(?:выписк[а-я]*|операци[а-я]*|запис[а-я]*)\s+(?:(?:заново|повторно|снова)\s+)?не (?:открывай|читай|запрашивай|смотри)/u.test(s)||/(?:^|[.!?;:,]\s*)без новых (?:личных )?чтений(?:[.!?;:,]|$)/u.test(s)||new RegExp(negative+'[^.!?;]{0,44}'+privateN+'|'+privateN+'[^.!?;]{0,44}'+negative+'|без (?:(?:мо[а-я]*|наших|личных) )?'+privateN,'u').test(s);
  const onlyObligations=/(?:^|[.!?;:]\s*)(?:учитывай|учти|проверь|возьми|используй)(?:те)? только (?:(?:известные|записанные|сохраненные) )?обязательства(?=$|[.!?,;:]| и не меняй)/u.test(s);
- return {reset,deny,onlyObligations};
+ // A refusal is a unilateral veto, never a positive ledger grant. A request
+ // limited explicitly to no NEW lookup can still cite a result shown in this chat.
+ const broad=/(?:не (?:используй|использовать|учитывай)|без использования|забудь|игнорируй|не бери)[^.!?;]{0,35}(?:мои|моих|личн|прошл|истори|выписк|операци|данн)|без (?:моих |личных )?(?:финансовых |личных )?данных/iu.test(s);
+ const oldShown=/(?:уже (?:показан|опубликован|увиден)|из (?:прошлого|предыдущего|твоего) ответ|ранее показан|не (?:читай|открывай|запрашивай)[^.!?;]{0,26}(?:заново|снова|повторно)|без (?:нового|повторного|новых) (?:чтен|обращен|запрос|чтений))/iu.test(s);
+ const hidePublished=broad||deny&&!oldShown&&!declineReadMode;
+ const hideUserWords=broad&&/(?:личн[а-я]*|финансов[а-я]*|мо[а-я]*) (?:финансов[а-я]* |личн[а-я]* )?данн|мо[яиюе] информаци/u.test(s);
+ return {reset,deny:deny||broad,hidePublished,hideUserWords,onlyObligations};
+}
+// A previous veto is not lifted by an incidental mention of finances.
+export function privateReadVeto(question:string,previous?:{privateReadsDeclined?:boolean}){
+ const p=conversationPolicy(question);if(p.deny)return true;if(!previous?.privateReadsDeclined)return false;
+ const explicit=/(?:проверь|посмотри|прочитай|используй|разрешаю (?:использовать|читать)) (?:снова |теперь )?(?:мои |мою |моих |моей |наши |нашу )?(?:операции|выписку|историю операций|записи)(?=$|[\s.,?!;])/u.test(foldSource(question));
+ return !explicit;
 }
 // Never send a previous answer, ledger values, query handles, URLs or IDs as
 // an unbound topic. This is a bounded excerpt of a USER message, not a basis

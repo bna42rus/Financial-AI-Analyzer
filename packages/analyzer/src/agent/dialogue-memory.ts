@@ -5,18 +5,20 @@ import {resolveScenarioEdits,type TypedEdit} from './scenario-edits.ts';
 import {calculatorFieldLabel} from '../next/local-calculators.ts';
 import {topicExcerpt} from './conversation-policy.ts';
 import {knownInput,type Known} from './context.ts';
-import type {NewFact} from './facts.ts';
+import type {NewFact,AgentFact} from './facts.ts';
 import type {State,Environment,StoredTask} from '../next/tasks.ts';
 export type PlainCalculation={kind:string;[k:string]:string|number|boolean};
 export type VariantOrder={variant:number;originTurn:number;revision:number};
-export type MemoryTurn={order?:VariantOrder;id:string;access:string;date:string;question:string;reply?:string;calculation?:PlainCalculation;statement?:Known[];data:string;global:number};
-export type PublicMemory={recent:{user:string;assistant?:string;asOf:string}[];earlier:{id:string;title:string;date:string}[];scenarios:{id:string;type:string;title:string;variant?:number;originTurn?:number;revision?:number;conditions?:Partial<PlainCalculation>}[];olderPages:number};
+export type PublishedResult={fact:NewFact};
+export type ResultCard={id:string;label:string;scope?:string;period:{from:string;through:string};source:"published_ledger";coverage:string;amountMinor:string;parts?:AgentFact["parts"]};
+export type MemoryTurn={published?:PublishedResult;order?:VariantOrder;id:string;access:string;date:string;question:string;reply?:string;calculation?:PlainCalculation;statement?:Known[];data:string;global:number};
+export type PublicMemory={shown?:ResultCard;recent:{user:string;assistant?:string;asOf:string}[];earlier:{id:string;title:string;date:string}[];scenarios:{id:string;type:string;title:string;variant?:number;originTurn?:number;revision?:number;conditions?:Partial<PlainCalculation>}[];olderPages:number};
 export type PageRecord={id:string;row:MemoryTurn};
 export const memoryWireBytes=2000; // conservative upper bound: a UTF-8 byte is at most one byte-fallback token
 export function memoryWireSizes(w?:PublicMemory,page?:unknown[]){
  const bytes=(x:unknown)=>new TextEncoder().encode(JSON.stringify(x)).length;
  const cards=w?.scenarios??[],inputs=cards.map(x=>x.conditions).filter(x=>x!==undefined);
- return {recent:w?bytes(w.recent):0,summary:w?bytes(w.earlier):0,catalog:w?bytes(cards.map(({conditions:_,...x})=>x)):0,
+ return {shown:w?.shown?bytes(w.shown):0,recent:w?bytes(w.recent):0,summary:w?bytes(w.earlier):0,catalog:w?bytes(cards.map(({conditions:_,...x})=>x)):0,
   inputs:inputs.length?bytes(inputs):0,page:page?.length?bytes(page):0,total:(w?bytes(w):0)+(page?.length?bytes(page):0)};
 }
 export const memoryPageSize=4;
@@ -40,6 +42,22 @@ export function chatPolicy(question:string){
  const forbid=new RegExp('(?:не (?:используй|использовать|бери|учитывай|учитывать|читай|читайте|смотри|опирайся на)|забудь|игнорируй|без)\\s+(?:всю |нашу |все )?'+chat,'u').test(s)||/(?:без|не используй) (?:мою |моей )?истори[июя](?:[.!?,;:]|$)/u.test(s);
  const allow=!forbid&&new RegExp('(?:снова |можно |разрешаю )(?:использовать|посмотреть|читать|используй|учитывать) '+chat,'u').test(s);
  return {forbid,allow};
+}
+/** Only independent, actually published typed ledger totals. No raw rows,
+ * bindings, pointers into old selections, unsupported units or hidden facts. */
+export function publishedResult(facts:readonly AgentFact[],refs:readonly string[],renderedParts:readonly string[]=[]):PublishedResult|undefined{
+ const rows=facts.filter(f=>refs.includes(f.ref)&&f.period&&f.sourceKind==='ledger'&&f.unit==='money'&&!f.wholeRef&&!f.dependencies.length&&!f.sourceRefs.length&&['partial','exact'].includes(f.coverage)&&!f.reserveBasis&&!f.scenarioMonths);
+ const f=rows.find(v=>v.parts?.length)??(rows.length===1?rows[0]:undefined);if(!f)return;
+ const {label,value,unit,coverage,sourceKind,period,scopeLabel,meaning,method,outputKey,parts}=f;
+ const fact:NewFact={label,value,unit,coverage,sourceKind,period,scopeLabel,meaning,method,outputKey,...(parts&&renderedParts.includes(f.ref)?{parts}:{}),dependencies:[],sourceRefs:[]};
+ return new TextEncoder().encode(JSON.stringify(fact)).length<=1400?{fact}:undefined;
+}
+export function localPublishedResult(a:import('../types.ts').Answer):PublishedResult|undefined{
+ const q=a.query,r=a.result;if(a.mode!=='deterministic'||!q||!r||a.report||a.followUp||q.options||q.grouping!=='none'||q.comparison!=='none'||!r.operationCount||!['income','expenses','loan_payments','loan_costs','loan_principal'].includes(q.metric))return;
+ const {from,through}=q.filter;if(!from||!through||Object.keys(q.filter).some(k=>k!=='from'&&k!=='through')||a.analysis&&(a.analysis.statistic!=='sum'||a.analysis.value===null))return;
+ const value=a.analysis?.value??r.totals[q.metric];if(typeof value!=='string'||!/^[-]?\d{1,32}$/u.test(value))return;
+ const label=({income:'Доходы',expenses:'Расходы',loan_payments:'Платежи по кредитам',loan_costs:'Стоимость кредитов',loan_principal:'Погашение основного долга'} as Record<string,string>)[q.metric]!;
+ return {fact:{label,value,unit:'money',sourceKind:'ledger',method:'sum',coverage:'partial',outputKey:'total',period:{from,through},dependencies:[],sourceRefs:[]}};
 }
 export function memoryTurn(e:Environment,reply:string,calc?:PlainCalculation,known:Known[]=[]):MemoryTurn{
  return {id:e.requestId,date:e.date,access:e.accessRevision,data:e.dataRevision,global:e.global.revision,question:topicExcerpt(e.question).slice(0,200),
@@ -66,28 +84,32 @@ export function scenarioFacts(a:PlainCalculation):NewFact[]{
  }
  return facts;
 }
-export function recallRows(s:State,e:Environment,declinesLedger:boolean,id:(r:string)=>string):{rows:PageRecord[];wire:PublicMemory}|null{
+export function recallRows(s:State,e:Environment,declinesLedger:boolean,id:(r:string)=>string,options:{userOnly?:boolean;allowPublished?:boolean;periods?:{period:{from?:string;through?:string}}[]}={}):{rows:PageRecord[];wire:PublicMemory}|null{
  const policy=chatPolicy(e.question);
  if(policy.forbid||s.chatMemoryDeclined&&!policy.allow||s.scope.ownerId!==e.scope.ownerId||s.scope.chatId!==e.scope.chatId||s.scope.chatEpoch!==e.scope.chatEpoch||s.scope.generation!==e.scope.generation)return null;
  const existing=orderedMemory(s.chatMemory??[]).filter(r=>r.access===e.accessRevision);
  const rows=existing.flatMap(r=>{
-  if(declinesLedger&&!r.calculation)return [];
+  if(declinesLedger&&!options.userOnly&&!r.calculation&&!options.allowPublished)return [];
   const same=r.date===e.date&&r.data===e.dataRevision&&r.global===e.global.revision;
   const statement=declinesLedger?[]:(r.statement??[]).filter(k=>same||k.field==='targetRubles'||k.conditional);
-  const row:MemoryTurn={...r,statement};return [{id:id(row.id),row}];
+  const {published:old,...rest}=r;const periods=options.periods??[];
+  const published=options.allowPublished&&old?.fact.period&&same&&periods.every(p=>p.period.from===old.fact.period!.from&&p.period.through===old.fact.period!.through)?old:undefined;
+  const row:MemoryTurn={...rest,statement,...(published?{published}:{})};return [{id:id(row.id),row}];
  });
  const wire:PublicMemory={recent:[],earlier:[],scenarios:[],olderPages:Math.max(0,Math.ceil(rows.length/memoryPageSize)-1)};
  const size=()=>new TextEncoder().encode(JSON.stringify(wire)).length;
  const put=<T>(a:T[],v:T)=>{a.push(v);if(size()>memoryWireBytes){a.pop();return false;}return true;};
+ const previous=rows.at(-1);if(previous?.row.published){const f=previous.row.published.fact;const shown:ResultCard={id:previous.id,label:f.label,scope:f.scopeLabel,period:f.period!,source:'published_ledger',coverage:f.coverage,amountMinor:f.value,...(f.parts?{parts:f.parts}:{})};
+  wire.shown=shown;if(size()>memoryWireBytes-180)delete wire.shown;}
  const shown=new Set<string>();
  for(const item of [...rows].reverse().filter(x=>{
   if(x.row.calculation&&x.row.order){const key=x.row.calculation.kind+':'+x.row.order.variant;if(shown.has(key))return false;shown.add(key);return true;}
-  return !!x.row.statement?.length;
+  return !!x.row.statement?.length||!!x.row.published;
  }).slice(0,memoryPageSize).sort((a,b)=>(a.row.order?.originTurn??Number.MAX_SAFE_INTEGER)-(b.row.order?.originTurn??Number.MAX_SAFE_INTEGER)||(a.row.order?.revision??0)-(b.row.order?.revision??0))){
-  const r=item.row,card={...r.order,id:item.id,type:r.calculation?.kind??'user_statement',title:r.question.slice(0,52)};
+  const r=item.row,card={...r.order,id:item.id,type:r.calculation?.kind??(r.published?'shown_result':'user_statement'),title:r.question.slice(0,52)};
   if(!put(wire.scenarios,{...card,...(r.calculation?{conditions:Object.fromEntries(Object.entries(r.calculation).slice(0,6))}:{})}))put(wire.scenarios,card);
  }
- if(!declinesLedger){for(const r of existing.slice(-4).reverse()){if(!put(wire.recent,{user:r.question.slice(0,96),asOf:r.date,...(r.reply&&r.date===e.date&&r.data===e.dataRevision&&r.global===e.global.revision?{assistant:r.reply.slice(0,60)}:{})}))break;}wire.recent.reverse();
+ if(!declinesLedger||options.userOnly){for(const r of existing.slice(-4).reverse()){if(!put(wire.recent,{user:r.question.slice(0,96),asOf:r.date,...(!declinesLedger&&r.reply&&r.date===e.date&&r.data===e.dataRevision&&r.global===e.global.revision?{assistant:r.reply.slice(0,60)}:{})}))break;}wire.recent.reverse();
  for(const r of existing.slice(0,-4).filter(x=>!x.calculation).reverse()){if(wire.earlier.length===2||!put(wire.earlier,{id:id(r.id),title:r.question.slice(0,72),date:r.date}))break;}}
  return wire.recent.length||rows.length?{rows,wire}:null;
 }

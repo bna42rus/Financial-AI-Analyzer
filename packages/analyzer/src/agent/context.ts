@@ -1,5 +1,5 @@
 import {scalarSource} from './scalar-proof.ts';
-import {conversationPolicy,topicExcerpt,type TopicCandidate} from './conversation-policy.ts';
+import {privateReadVeto,conversationPolicy,topicExcerpt,type TopicCandidate} from './conversation-policy.ts';
 import {evidencePlan} from './evidence-plan.ts';
 import {closedWindow} from './advice-basis.ts';
 import {inputEvidence,conversationalLink,type Known} from './input-evidence.ts';
@@ -44,7 +44,7 @@ export function prepareAgentContext(env:Environment,memo?:AgentMemo,lockedQuery?
  const pendingReply=!!operand||zeroReply||!!memo?.field&&memo.date===env.date&&q.length<=100&&(memo.field==='horizon'?/^(?:на |за )?(?:[0-9]+|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять)\s+(?:мес|год|лет)/iu.test(q.trim()):(()=>{try{parseMoneyLiteral(q.trim().replace(/[.!?]+$/u,''));return true;}catch{return false;}})());
  const parsed=inputEvidence(q),active=!!memo&&memo.accessRevision===env.accessRevision&&memo.globalRevision===env.global.revision;
  const amountRoleReply=!!memo&&memo.field==='amount_role'&&memo.known.filter(v=>v.field==='unassignedMoney').length===1&&/^(?:(?:эта сумма|эти деньги|это|они) )?(?:(?:уже (?:есть|накоплен[аы]?|отложен[аы]?)|еще (?:нет|предстоит накопить)))[.!]?$/iu.test(foldSource(q));
- const access=conversationPolicy(q),intent=evidencePlan(q),declined=access.deny||!!memo?.privateReadsDeclined&&!access.reset&&!intent.history;
+ const access=conversationPolicy(q),intent=evidencePlan(q),declined=privateReadVeto(q,memo);
  const topicEligible=active&&!access.reset&&!declined&&!intent.unavailable&&!intent.generic;
  const sameVersions=!!memo&&memo.dataRevision===env.dataRevision&&memo.date===env.date;
  // A revision is objective only when it has a single prior, actually published

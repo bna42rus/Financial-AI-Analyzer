@@ -14,6 +14,7 @@ BROAD_NAMES=(CHECK,'B1: archived Flash continuation with a confirmed month goes 
 FIELD_NAMES=tuple('F7: new independent advice questions through HTTP and PostgreSQL: '+d for d in ('standard_ledger','goal_history','credit_ledger'))+('B7: optional baseline is not an asserted opening or confirmed rate; intermediate totals remain available but are not appended',)
 ROUTE_NAMES=('R8: independent context and routing through stock HTTP and PG18: standard_ledger', 'R8: independent context and routing through stock HTTP and PG18: goal_history', 'R8: independent context and routing through stock HTTP and PG18: credit_ledger', 'R8: candidate and planning reads cannot cross scope, opt-out or revisions', 'R8: unrelated connective cannot bind earlier private numbers')
 def spec(pkg):
+ if pkg=='atlas-v1':return ('A17: exact registered questions through ordinary HTTP','A17: closed memory and permissions','A17: funded portions and exact publication'),22,'cashneuro-advice-atlas-proof/1'
  if pkg=='calendar-v1':return ('W16: original questions through ordinary HTTP','W16: saved calendar boundaries and disclosure','W16: errors and access are not an empty schedule'),22,'cashneuro-advice-window-proof/1'
  if pkg=='scope-v1':return ('S15: registered credit dialogues through ordinary HTTP','S15: stable ordinal and visible financial basis','S15: named payment with a real saved obligation'),15,'cashneuro-advice-scope-proof/1'
  if pkg=='typed-v1':return tuple('T14: typed edits and scope through ordinary HTTP: '+d for d in ('standard_ledger','credit_ledger'))+('T14: objective constraints and conditional interpretations',),21,'cashneuro-advice-typed-proof/2'
@@ -84,7 +85,7 @@ def cluster_suite(src,pg,node,clean_env,pkg='smoke-v1'):
   checked('PG_START',[pg/'pg_ctl','-D',data,'-l',d/'pg.log','-o',f"-h 127.0.0.1 -p {port} -k ''",'-w','start'],src,clean_env)
   try:
    env={**clean_env,'TMPDIR':t,'SECURITY_TEST_DATABASE_URL':f'postgresql://postgres:{pw}@127.0.0.1:{port}/postgres'}
-   raw=checked('NODE',[node,'--import','tsx','--test','--test-reporter=tap','--test-concurrency=1','--test-name-pattern='+('^N: (smoke-v2 public texts|targeted diagnostic)' if pkg=='smoke-v1' else '^W16:' if pkg=='calendar-v1' else '^S15:' if pkg=='scope-v1' else '^T14:' if pkg=='typed-v1' else '^M13:' if pkg=='memory-v1' else '^C12:' if pkg=='context-v1' else '^I11C?:' if pkg=='independent-v1' else '^E10:' if pkg=='evidence-v1' else '^A9[QC]?:' if pkg=='authority-v1' else '^R8:' if pkg=='route-v1' else '^(?:F7:|B7:)' if pkg=='field-v1' else '^(?:B[123456]:|N: targeted diagnostic)'),'test/analyzer-next-http.test.ts'],src/'apps/api',env,230)
+   raw=checked('NODE',[node,'--import','tsx','--test','--test-reporter=tap','--test-concurrency=1','--test-name-pattern='+('^N: (smoke-v2 public texts|targeted diagnostic)' if pkg=='smoke-v1' else '^A17:' if pkg=='atlas-v1' else '^W16:' if pkg=='calendar-v1' else '^S15:' if pkg=='scope-v1' else '^T14:' if pkg=='typed-v1' else '^M13:' if pkg=='memory-v1' else '^C12:' if pkg=='context-v1' else '^I11C?:' if pkg=='independent-v1' else '^E10:' if pkg=='evidence-v1' else '^A9[QC]?:' if pkg=='authority-v1' else '^R8:' if pkg=='route-v1' else '^(?:F7:|B7:)' if pkg=='field-v1' else '^(?:B[123456]:|N: targeted diagnostic)'),'test/analyzer-next-http.test.ts'],src/'apps/api',env,230)
    need(len(raw)<=2_000_000,'TARGET_LOG_LIMIT');sys.stdout.buffer.write(raw)
   finally:checked('PG_STOP',[pg/'pg_ctl','-D',data,'-m','fast','-w','stop'],src,clean_env)
 def isolated(io):
@@ -96,7 +97,7 @@ def isolated(io):
   messages=[v.decode() for v in r.stderr.splitlines() if re.fullmatch(rb'TARGET_[A-Z0-9_]{2,80}',v)]
   raise ValueError(messages[-1] if messages else 'TARGET_SYSTEMD_EXIT_'+str(abs(r.returncode)))
  need(r.returncode==0,'TARGET_ISOLATED_TEST_FAILED');names,_,version=spec(io.a.package);rows=verify(r.stdout,io.cases,io.a.package)
- return r.stdout,{'version':version,**({'questionCorpusSha256':io.meta['questionCorpusSha256']} if io.a.package in ('field-v1','route-v1','authority-v1','evidence-v1','independent-v1','context-v1','memory-v1','typed-v1','scope-v1','calendar-v1') else {}),'formalAcceptance':False,'releaseSha':io.a.sha,'sourceSha256':io.source,'manifestSha256':io.meta['manifestSha256'],'paidProviderCalls':0,'method':'isolated-loopback-pg18-synthetic','tests':len(names),'rows':rows,'testLogSha256':digest(r.stdout),'completedAt':dt.datetime.now(dt.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')}
+ return r.stdout,{'version':version,**({'questionCorpusSha256':io.meta['questionCorpusSha256']} if io.a.package in ('field-v1','route-v1','authority-v1','evidence-v1','independent-v1','context-v1','memory-v1','typed-v1','scope-v1','calendar-v1','atlas-v1') else {}),'formalAcceptance':False,'releaseSha':io.a.sha,'sourceSha256':io.source,'manifestSha256':io.meta['manifestSha256'],'paidProviderCalls':0,'method':'isolated-loopback-pg18-synthetic','tests':len(names),'rows':rows,'testLogSha256':digest(r.stdout),'completedAt':dt.datetime.now(dt.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')}
 if __name__=='__main__':
  os.umask(0o077)
  try:

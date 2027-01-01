@@ -122,6 +122,9 @@ class Tests(unittest.TestCase):
         hook=b"(io.grade_response(s['id'],ix+1,t,obs) if st.get('trial') in ('diag-advice-04','diag-advice-05') and st['package']=='advice-v1' else grade(t,obs))"
         # Only focused-review grade propagation differs. Normalize the precise
         # audited grade hooks, not the network, money, permit or journal path.
+        addition17=b"('diag-calendar-16','calendar-v1'),('diag-atlas-17','atlas-v1')"
+        self.assertEqual(state_machine.count(addition17),2)
+        state_machine=state_machine.replace(addition17,b"('diag-calendar-16','calendar-v1')")
         addition16=b"('diag-scope-15','scope-v1'),('diag-calendar-16','calendar-v1')"
         self.assertEqual(state_machine.count(addition16),2)
         state_machine=state_machine.replace(addition16,b"('diag-scope-15','scope-v1')")

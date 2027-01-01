@@ -8,14 +8,14 @@ export type AdviceBlock={kind:'conclusion'|'explanation'|'recommendation'|'limit
 export type AgentAdvice={version:typeof agentVersion;status:'complete'|'partial'|'clarify'|'unavailable';blocks:AdviceBlock[];
  basisNotes?:string[];sources:{title:string;url:string;retrievedAt:string;publishedDate?:string}[];nextSteps:string[];unresolved:string[]};
 export type AgentMemo={scopeNotReusable?:true;version:typeof agentVersion;requestId:string;question:string;answer:string;date:string;dataRevision:string;accessRevision:string;globalRevision:number;
- status:AgentAdvice['status'];publishedRefs?:readonly string[];topicParent?:string;privateReadsDeclined?:true;rootQuestion?:string;scopeHash?:string;periods?:{source:string;period:{from?:string;through?:string}}[];selection?:{label:string;filter:import('../registry.ts').Query['filter']};facts?:AgentFact[];citations?:ReturnType<SourceBook['get']>[];field?:string;known:import('./input-evidence.ts').Known[]};
+ status:AgentAdvice['status'];publishedParts?:readonly string[];publishedRefs?:readonly string[];topicParent?:string;privateReadsDeclined?:true;privateFactsDeclined?:boolean;privateWordsDeclined?:boolean;rootQuestion?:string;scopeHash?:string;periods?:{source:string;period:{from?:string;through?:string}}[];selection?:{label:string;filter:import('../registry.ts').Query['filter']};facts?:AgentFact[];citations?:ReturnType<SourceBook['get']>[];field?:string;known:import('./input-evidence.ts').Known[]};
 export type AgentTurnResult={advice:true;replayed:boolean;historical:boolean;understandingCalls:number;asOfRevision:string}&(
  {status:'completed';outcome:{kind:'agent_answer';requestId:string}}|{status:'ambiguous'|'partial'|'unavailable';code:string});
 export function describeParts(f:AgentFact){
  const row=(p:AmountPart):string=>p.label+' — '+factDisplay(p.value,'money')+(p.parts?.length?' (в том числе '+p.parts.map(row).join('; ')+')':'');
  return f.parts?.length?'Разбивка '+f.display+': '+f.parts.map(row).join('; ')+'.':undefined;
 }
-export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentBasis,facts:AgentFacts,book:SourceBook,typedCards=false,boundaries:readonly string[]=[],compact=false):AgentAdvice{
+export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentBasis,facts:AgentFacts,book:SourceBook,typedCards=false,boundaries:readonly string[]=[],compact=false,renderedParts?:Set<string>):AgentAdvice{
  if(!a.blocks.some(b=>b.kind==='conclusion'))throw new TypeError('AGENT_CONCLUSION_MISSING');
  const used=new Map<string,AgentFact>();
  // Legacy linked references receive a labelled value without replacing their sentence.
@@ -38,7 +38,7 @@ export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentB
   const variant=rows[0]?.variant;
   return rows.length?{...block,...(variants.size>1&&variant&&rows.every(f=>f.variant===variant)&&block.kind==='explanation'?{text:'Вариант '+variant+' · '+block.text}:{}),prominent:true as const}:block;
  });
- for(const f of used.values()){const line=describeParts(f);if(line)blocks.push({kind:'explanation',text:line,...(compact?{prominent:true as const}:{})});}
+ for(const f of used.values()){const line=describeParts(f);if(line){renderedParts?.add(f.ref);blocks.push({kind:'explanation',text:line,...(compact?{prominent:true as const}:{})});}}
  if(blocks.some(b=>!b.text))throw new TypeError('AGENT_EMPTY_ANSWER');
  // Carry the actual hypothetical inputs and source dates through derived
  // results. Do not hide a chosen rate behind a generic “not guaranteed”.
@@ -49,7 +49,7 @@ export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentB
  const ids=new Set(a.sourceRefs);for(const f of used.values())for(const s of f.sourceRefs)ids.add(s);
  const sources=[...ids].map(ref=>{const {ref:_ref,...s}=book.get(basis,ref);return s;});
  const conditional=[...used.values()].some(f=>f.coverage==='conditional'&&(f.sourceKind!=='public'||usedAsInputs.has(f.ref))),partial=[...used.values()].some(f=>f.coverage==='partial'||f.coverage==='unknown');
- if(compact&&used.size&&blocks.some(b=>b.text===routine)){described.add(routine);for(let n=blocks.length-1;n>=0;n--)if(blocks[n]!.text===routine&&blocks.length>1)blocks.splice(n,1);}
+ if(compact&&blocks.some(b=>b.text===routine)){if([...used.values()].some(f=>f.sourceKind==='ledger'))described.add(routine);for(let n=blocks.length-1;n>=0;n--)if(blocks[n]!.text===routine&&blocks.length>1)blocks.splice(n,1);}
  const generic='Расчёт по заданным условиям.';
  let scenarioNotice=false;for(let i=0;i<blocks.length;i++)if(blocks[i]!.text===generic){if(assumptions.length||scenarioNotice){blocks.splice(i--,1);}else{scenarioNotice=true;blocks[i]!.kind='limitation';}}
  if(conditional&&!assumptions.length&&!scenarioNotice)blocks.push({kind:'limitation',text:generic});

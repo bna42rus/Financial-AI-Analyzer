@@ -42,14 +42,22 @@ export function verifiedNativeScenario(t:State['history'][number]|undefined,e:En
  }catch{return;}
 }
 const idSchema={type:'string',minLength:17,maxLength:17,pattern:'^m[a-f0-9]{16}$'};
-export function assembleRecall(state:State,e:Environment,opts:{declinesLedger:boolean;known:Known[];oldInputs:readonly NewFact[];readUserText?:(id:string)=>Promise<string>;link:(ids:string[])=>Promise<void>}){
+export function assembleRecall(state:State,e:Environment,opts:{userOnly?:boolean;allowPublished?:boolean;periods?:{period:{from?:string;through?:string}}[];declinesLedger:boolean;known:Known[];oldInputs:readonly NewFact[];readUserText?:(id:string)=>Promise<string>;link:(ids:string[])=>Promise<void>}){
  const key=(msg:string)=>'m'+createHash('sha256').update(JSON.stringify([e.scope,e.requestId,msg])).digest('hex').slice(0,16);
- const book=recallRows(state,e,opts.declinesLedger,key);
+ const book=recallRows(state,e,opts.declinesLedger,key,opts);
  if(!book)return;
- const desc=(id:string,description:string,inputSchema:unknown,effect:'read'|'calculate'='read')=>({id,version:'1' as const,title:({'history.inputs':'Условия','history.list':'История','history.revise':'Пересчёт'} as Record<string,string>)[id]!,description,effect,inputSchema,outputSchema:resultSummary});
- const entries=book.rows,initialIds=new Set([...book.wire.scenarios.map(i=>i.id),...book.wire.earlier.map(v=>v.id)]);
+ const desc=(id:string,description:string,inputSchema:unknown,effect:'read'|'calculate'='read')=>({id,version:'1' as const,title:({'history.disclosed':'Прежний опубликованный итог','history.inputs':'Условия','history.list':'История','history.revise':'Пересчёт'} as Record<string,string>)[id]!,description,effect,inputSchema,outputSchema:resultSummary});
+ const entries=book.rows,initialIds=new Set([...(book.wire.shown?[book.wire.shown.id]:[]),...book.wire.scenarios.map(i=>i.id),...book.wire.earlier.map(v=>v.id)]);
  const rec=(id:unknown)=>{const r=entries.find(x=>x.id===id);if(!r||!initialIds.has(r.id))throw new TypeError('AGENT_SCENARIO_NOT_OFFERED');return r.row;};
  const adapters:ToolAdapter[]=[];
+ const publishedRows=entries.filter(x=>x.row.published);
+ if(publishedRows.length){const schema={type:'object',properties:{scenario:idSchema},required:book.wire.shown?[]:['scenario'],additionalProperties:false};
+  adapters.push({descriptor:desc('history.disclosed','Только ранее показанный итог: передай id выбранного ответа. Без id — показанная карточка последней реплики. Не читает выписку.',schema),
+   parse(c){if(c.bindings.length)throw Error('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,schema);const r=rec(c.args.scenario??book.wire.shown?.id);if(!r.published)throw Error('AGENT_SCENARIO_NOT_OFFERED');return r;},
+   async execute(v){const r=v as typeof entries[number]['row'];await opts.link([r.id]);return {status:r.published!.fact.coverage==='partial'?'partial':'ok',facts:[structuredClone(r.published!.fact)],warnings:['AGENT_PREVIOUS_PUBLISHED_OBSERVATION']};}});
+ }
+ const shown=book.wire.shown&&entries.find(x=>x.id===book.wire.shown!.id)?.row.published?.fact;
+
  if(entries.length){
   const readSchema={type:'object',properties:{scenario:idSchema,part:{type:'integer',minimum:1,maximum:5}},required:opts.oldInputs.length?[]:['scenario'],additionalProperties:false};
   adapters.push({descriptor:desc('history.inputs','Прежние условия выбранного сценария; передай его id в scenario',readSchema),
@@ -63,14 +71,14 @@ export function assembleRecall(state:State,e:Environment,opts:{declinesLedger:bo
     return {status:excerpt?'ok':'partial',facts:[...(excerpt?[{label:'Прежняя формулировка пользователя',unit:'text' as const,value:excerpt,sourceKind:'user' as const,coverage:'conditional' as const,dependencies:[],sourceRefs:[]}]:[]),...statementFacts(row)],warnings:normalized.length>part*400?['AGENT_HISTORY_MORE_PARTS']:[]};}});
  }
  if(entries.some(x=>!initialIds.has(x.id))){
-  const kinds=[...new Set(entries.map(x=>x.row.calculation?.kind??'topic'))].sort();
+  const kinds=[...new Set(entries.map(x=>x.row.calculation?.kind??(x.row.published?'shown_result':'topic')))].sort();
   const listSchema={type:'object',properties:{kind:{type:'string',enum:kinds},order:{type:'string',enum:['newest','oldest']},page:{type:'integer',minimum:1,maximum:Math.ceil(entries.length/memoryPageSize)}},required:['page'],additionalProperties:false};
   adapters.push({descriptor:desc('history.list','Выбрать страницу из истории, при необходимости по виду и порядку',listSchema),
    parse(c){if(c.bindings.length)throw Error('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,listSchema);return c.args;},
-   async execute(v){const a=v as {page:number;kind?:string;order?:string},matched=entries.filter(x=>!a.kind||(x.row.calculation?.kind??'topic')===a.kind);if(a.order!=='oldest')matched.reverse();const pg=a.page,items=matched.slice((pg-1)*memoryPageSize,pg*memoryPageSize);
+   async execute(v){const a=v as {page:number;kind?:string;order?:string},matched=entries.filter(x=>!a.kind||(x.row.calculation?.kind??(x.row.published?'shown_result':'topic'))===a.kind);if(a.order!=='oldest')matched.reverse();const pg=a.page,items=matched.slice((pg-1)*memoryPageSize,pg*memoryPageSize);
     await opts.link(items.map(x=>x.row.id));for(const x of items)initialIds.add(x.id);
     // Navigation is not financial evidence and must not become a printable fact.
-    return {status:'ok',facts:[],warnings:[],memoryPage:items.map(x=>({...x.row.order,id:x.id,type:x.row.calculation?.kind??'topic',title:x.row.question.slice(0,48),...(x.row.calculation?{conditions:Object.fromEntries(Object.entries(x.row.calculation).slice(0,4))}:{})}))};}});
+    return {status:'ok',facts:[],warnings:[],memoryPage:items.map(x=>({...x.row.order,id:x.id,type:x.row.calculation?.kind??(x.row.published?'shown_result':'topic'),title:x.row.question.slice(0,48),...(x.row.calculation?{conditions:Object.fromEntries(Object.entries(x.row.calculation).slice(0,4))}:{})}))};}});
  }
  const revised=new Map<string,PlainCalculation>(),origins=new Map<string,NonNullable<import('../../../packages/analyzer/src/agent/dialogue-memory.ts').MemoryTurn['order']>>(),conditionalNotes=new Set<string>();
  const visibleNotes=(calc:PlainCalculation,notes:InputNote[])=>notes.map(n=>(calculatorFieldLabel(calc.kind,n.field)??n.field)+': '+n.label.trim());
@@ -95,13 +103,13 @@ export function assembleRecall(state:State,e:Environment,opts:{declinesLedger:bo
     else {const k=row.id+':'+JSON.stringify(calc);revised.set(k,calc);if(row.order)origins.set(k,{...row.order,revision:row.order.revision+1});}
     if(row.order)for(const f of out.facts)f.variant=row.order.variant;}
    return out;}});
- return {book,adapters,revised,origins,conditionalNotes,restore(call:{tool:string;args:Record<string,unknown>},r:import('../../../packages/analyzer/src/agent/registry.ts').ToolResult){
+ return {book,shown,adapters,revised,origins,conditionalNotes,restore(call:{tool:string;args:Record<string,unknown>},r:import('../../../packages/analyzer/src/agent/registry.ts').ToolResult){
   if(r.status!=='ok')return;
   if(call.tool==='history.list'){for(const item of r.memoryPage??[]){if(!entries.some(x=>x.id===item.id))throw Error('AGENT_BASIS_CHANGED');initialIds.add(item.id);}}
   else if(call.tool==='history.revise'){const {value,notes,row}=decode(call);if(notes.length){for(const n of visibleNotes(value,notes))conditionalNotes.add(n);}else {const k=row.id+':'+JSON.stringify(value);revised.set(k,value);if(row.order)origins.set(k,{...row.order,revision:row.order.revision+1});}}
  },async linkVisible(){const ids=entries.filter(x=>initialIds.has(x.id)).map(x=>x.row.id);
   // Only for excerpts actually shown. The store guard rechecks current chat
   // erasure and membership before each invocation and final publication.
-  if(!opts.declinesLedger)ids.push(...(state.chatMemory??[]).filter(r=>r.access===e.accessRevision&&(book.wire.recent.some(v=>v.user===r.question.slice(0,96))||book.wire.earlier.some(x=>x.id===key(r.id)))).map(r=>r.id));
+  if(!opts.declinesLedger||opts.userOnly)ids.push(...(state.chatMemory??[]).filter(r=>r.access===e.accessRevision&&(book.wire.recent.some(v=>v.user===r.question.slice(0,96))||book.wire.earlier.some(x=>x.id===key(r.id)))).map(r=>r.id));
   if(ids.length)await opts.link([...new Set(ids)]);}};
 }

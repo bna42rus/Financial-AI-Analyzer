@@ -83,7 +83,7 @@ export function assembleAgentTools(input:Input){
     return adapter.execute(adapter.parse(read,ctx),ctx,read);
    }});
  }
- if(input.priorDisplayed?.length){
+ if(input.priorDisplayed?.length&&!input.recallAdapters?.some(a=>a.descriptor.id==='history.disclosed')){
   const values=structuredClone(input.priorDisplayed),schema={type:'object',properties:{},additionalProperties:false,required:[]};
   adapters.push({descriptor:{id:'history.disclosed',version:'1',title:'Показанные итоги прошлого шага',description:'Вернуть только ранее показанные агрегаты того же актуального чата, без нового чтения. Требуется явное topicLink:continue. Сохраняет роль и период, не является текущим балансом.',effect:'read',inputSchema:schema,outputSchema:resultSummary},
    parse(c){if(c.bindings.length)throw Error('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,schema);return null;},
