@@ -25,6 +25,10 @@ type Port={restoreMemory?:(c:ToolCall,r:ToolResult)=>void;dialogue?:import('./di
  records:()=>readonly AgentStep[];record:(s:AgentStep)=>Promise<void>;now:()=>number};
 const safeCode=(e:unknown)=>e instanceof Error&&/^[A-Z][A-Z_0-9]{2,79}$/u.test(e.message)?e.message:'AGENT_TOOL_FAILED';
 function repairHint(code:string){
+ if(code==='AGENT_EDIT_QUOTE_NOT_IN_QUESTION')return 'Укажи дословный однозначный фрагмент текущего вопроса, а не пересказ. Не меняй значение ради другой цитаты.';
+ if(code==='AGENT_EDIT_UNIT_CONFLICT'||code==='AGENT_EDIT_VALUE_CONFLICT'||code==='AGENT_EDIT_FIELD_ROLE_CONFLICT')return 'Значение, единица или роль противоречат источнику. Сверь указанное поле и единицу с цитатой; если условие неоднозначно — уточни. Не повторяй отклонённое действие.';
+ if(code==='AGENT_EDIT_CONFIRM_INTERPRETATION')return 'Если пользователь дал только условный ориентир и пример уместен, оставь его явным допущением (conditional:true). Иначе уточни величину; не выдавай её за факт.';
+ if(code.startsWith('AGENT_EDIT_'))return 'Укажи поле из схемы инструмента, нормализованное значение в его единице и точную исходную цитату. Не повторяй отклонённое действие. Если условие отсутствует, уточни его.';
  if(code==='AGENT_FIELD_NOT_MISSING'||code==='AGENT_INVALID_PENDING'||code==='AGENT_ANSWER_BEFORE_QUESTION')return 'Верни finish: сначала ответь на исходный вопрос. Для необязательного продолжения используй next, не спрашивай уже известное.';
  if(code==='AGENT_UNVERIFIED_NARRATIVE'||code==='TASK_WIRE_INVALID'||code==='AGENT_FINISH_TEXT')return 'Верни finish с короткими строками. Не пересчитывай и не печатай финансовые величины вручную. В show выбери ссылки на готовые подписанные факты; при отсутствии расчёта запроси инструмент или объясни ограничение. Нумерация и подтверждённый отчётный период допустимы.';
  if(code==='AGENT_SCENARIOS_NOT_COMPARABLE')return 'Эти факты не имеют совместимой роли, единиц, периода или источника. Не вычитай их; сравни условия качественно или используй совместимый расчёт.';
@@ -305,6 +309,10 @@ export async function runAgentLoop(p:Port):Promise<AgentLoopResult>{
     return {topicLinked,...(reviewNotes.length?{reviewNotes}:{}),...(cm?{publishedFactRefs:[...refs]}:{}),...(cm?{claimStats:{accepted:cm.authored,rejected:cm.issues.length,serverAppended:cm.appended+joined,format:'parts',...(review.size?{review:[...review]}:{})}}:{}),origin:trimmed?'model_partial':composed?'model_with_server_facts':'model',advice,...(question?{field:question.field}:{}),modelCalls:calls,toolCalls:steps,issues};
    }
   }catch(e){const detail=e instanceof WireIssue?e.issue:{code:safeCode(e),path:'action'};issues.push({step:i,...detail});if(fatal(detail.code)&&detail.code!=='AGENT_PERSONAL_BASIS_MISSING'&&detail.code!=='AGENT_BINDING_BASIS_REQUIRED')throw e;
+   if(detail.code.startsWith('AGENT_EDIT_')&&(repaired||i+1>=p.limits.maxModelCalls)){
+    const u=(detail as {expected?:string[]}).expected?.[1],quantity=({months:'срок в месяцах',days:'срок в днях',RUB:'сумму в рублях',percent:'ставку в процентах'} as Record<string,string>)[u??'']??'значение изменённого условия';
+    return {topicLinked,origin:'clarification',advice:{version:agentVersion,status:'clarify',blocks:[{kind:'conclusion',text:'Уточните '+quantity+', чтобы я пересчитал выбранный вариант. Остальные условия менять не нужно.'}],sources:[],nextSteps:[],unresolved:[]},field:'decision',modelCalls:calls,toolCalls:steps,issues};
+   }
    if(detail.code==='AGENT_DISCOVERY_NOT_NEEDED'&&qualifiedGuidance(p.question,relevant(),'AGENT_REPEATED_TOOL',p.task))return finish('AGENT_REPEATED_TOOL');
     if(['AGENT_TOOL_NOT_OFFERED_ON_STEP','AGENT_APPLIED_OPERAND_CHANGED'].includes(detail.code)&&p.changes?.length&&requiredFacts.length)return finish('AGENT_INVALID_ACTION');
    const recoveryReason=detail.code==='AGENT_UNVERIFIED_NARRATIVE'?'AGENT_INVALID_ACTION':detail.code;if(['AGENT_FIELD_NOT_MISSING','AGENT_UNVERIFIED_NARRATIVE'].includes(detail.code)&&qualifiedGuidance(p.question,relevant(),recoveryReason,p.task))return finish(recoveryReason);if(typeof raw==='object'&&raw&&'kind'in raw&&raw.kind==='finish')return finish('AGENT_INVALID_ACTION');if(detail.code==='AGENT_FACT_IN_PARTITION'||repaired||i+1>=p.limits.maxModelCalls)return finish('AGENT_INVALID_ACTION');repaired=true;repair={...detail,fix:repairHint(detail.code)};continue;}

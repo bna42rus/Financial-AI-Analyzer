@@ -3,7 +3,7 @@ import {knownInput,type Known} from '../../../packages/analyzer/src/agent/contex
 import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
 import {AgentFacts,type AgentBasis} from '../../../packages/analyzer/src/agent/facts.ts';
 import {LedgerScopeBook} from '../../../packages/analyzer/src/agent/read-tools.ts';
-import {AgentRegistry,calculatorAdapter,resultSummary,type ToolAdapter,type Guard} from '../../../packages/analyzer/src/agent/registry.ts';
+import {AgentRegistry,calculatorAdapter,resultSummary,scalarSourceSchema,type ToolAdapter,type Guard} from '../../../packages/analyzer/src/agent/registry.ts';
 import {assumptionAdapter} from '../../../packages/analyzer/src/agent/assumptions.ts';
 import {scenarioAdapters,portionAdapter} from '../../../packages/analyzer/src/agent/scenarios.ts';
 import {referenceAdapter,SourceBook} from '../../../packages/analyzer/src/agent/reference.ts';
@@ -12,13 +12,18 @@ import {cashflowAdapter} from './analyzer-agent-cashflow.ts';
 import type {State,Environment} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {Query} from '../../../packages/analyzer/src/registry.ts';
 import type {NextChange} from '../../../packages/analyzer/src/next/change.ts';
+import {plainCalculation} from '../../../packages/analyzer/src/agent/dialogue-memory.ts';
+import {resolveScenarioEdits,scenarioUnitOf,ScenarioEditIssue} from '../../../packages/analyzer/src/agent/scenario-edits.ts';
+import {calculatorCapabilities} from '../../../packages/analyzer/src/calculators.ts';
+import {calculatorFieldLabel} from '../../../packages/analyzer/src/next/local-calculators.ts';
+import {WireIssue} from '../../../packages/analyzer/src/agent/model-wire.ts';
 import type {AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
 import {assembleOwnedAgentReads} from './analyzer-agent-tools.ts';
 import {prepareAssistantChange} from './assistant-changes.ts';
 import {createPublicWeb,type WebConfig} from './analyzer-agent-web.ts';
 import {readReference} from './reference-directory.ts';
 type Input=Omit<Parameters<typeof assembleOwnedAgentReads>[0],'book'> & {questionDate:string;state:State;environment?:Environment;guard:Guard['check'];
- issuedQueries:readonly {label:string;query:Query;exploratory?:boolean}[];ground:Parameters<typeof calculatorAdapter>[0];comparable:Parameters<typeof scenarioAdapters>[0];
+ issuedQueries:readonly {label:string;query:Query;exploratory?:boolean}[];ground:(args:Parameters<Parameters<typeof calculatorAdapter>[0]>[0],call:Parameters<Parameters<typeof calculatorAdapter>[0]>[1],cited?:ReadonlySet<string>)=>'exact'|'conditional';knownForCalculation?:Known[];comparable:Parameters<typeof scenarioAdapters>[0];
  recallAdapters?:ToolAdapter[];resolveSource?:(args:SourceReadArgs)=>Promise<SelectionResult>;priorCalculation?:readonly import('../../../packages/analyzer/src/agent/facts.ts').NewFact[];priorInputs?:readonly Known[];priorDisplayed?:readonly import('../../../packages/analyzer/src/agent/facts.ts').NewFact[];reference?:true;planOnly?:{question:string};allowHousehold?:boolean;allowHistory?:boolean;scenarios?:true;web?:{config:WebConfig;deadline:number;maxTransfers:number};explicitProposal?:{change:NextChange;sourceAnswerId:string|null}};
 /** Server-only assembly: no new public endpoint, independent budget or writes.
  * A writable preview adapter exists only with an explicit, server-compiled
@@ -28,10 +33,34 @@ export function assembleAgentTools(input:Input){
  const facts=new AgentFacts(basis,128,ref=>sources.has(basis,ref)),offer=input.explicitProposal?structuredClone(input.explicitProposal):null;
  let preview:AssistantProposal|null=null;
  for(const {label,query,exploratory} of input.issuedQueries)book.issue(basis,label,query,exploratory);
- const adapters:ToolAdapter[]=[calculatorAdapter(input.ground),...scenarioAdapters(input.comparable),portionAdapter(),...assembleOwnedAgentReads({...input,basis,book})];
+ const basic=calculatorAdapter(input.ground),interpretedValues=new Set<string>();
+ const calc:ToolAdapter=!input.environment||!input.knownForCalculation?basic:{...basic,acceptsScalarSources:true,
+  parse(c,ctx){
+   const {sourceEvidence,...args}=c.args,clean={...c,args};
+   if(sourceEvidence===undefined)return {parsed:basic.parse(clean,ctx),clean,notes:[] as string[]};
+   assertClosedSchema(sourceEvidence,scalarSourceSchema);
+   const ev=sourceEvidence as {field:string;quote:string;conditional?:boolean}[],notes:string[]=[];
+   const verified=calculatorAdapter((actual,call)=>{
+    const a=plainCalculation(actual),cap=calculatorCapabilities.find(t=>t.kind===actual.kind);
+    if(!a||!cap)throw Error('AGENT_CITED_SCENARIO_UNSUPPORTED');
+    const edits=ev.map((v,i)=>{const field=v.field,spec=(cap.schema.properties as Record<string,{type?:string;enum?:unknown[]}>)[field],unit=spec&&scenarioUnitOf(field,spec);
+     if(!unit||!Object.hasOwn(args,field)||call.bindings.some(b=>b.targetField===field))throw new WireIssue({code:'AGENT_EDIT_FIELD_UNAVAILABLE',path:'calls['+(+c.id.slice(1)-1)+'].args.sourceEvidence['+i+'].field',tool:'calculator.run'});
+     return {...v,unit,value:a[field]};});
+    try{const proof=resolveScenarioEdits(a,input.environment!.question,edits,input.knownForCalculation!);
+     if(proof.notes.some(n=>(n.unit==='RUB'||n.unit==='percent')&&!ev.some(x=>x.field===n.field&&x.conditional===true)))throw new WireIssue({code:'AGENT_EDIT_CONFIRM_INTERPRETATION',path:'calls['+(+c.id.slice(1)-1)+'].args.sourceEvidence',tool:'calculator.run'});
+     notes.push(...proof.notes.map(n=>(calculatorFieldLabel(a.kind,n.field)??n.field)+': '+n.label.trim()));
+    }catch(err){if(!(err instanceof ScenarioEditIssue))throw err;
+     throw new WireIssue({code:err.message,tool:'calculator.run',path:'calls['+(+c.id.slice(1)-1)+'].args.sourceEvidence['+err.index+'].'+(err.key==='value'?'quote':err.key),expected:[err.field,...(err.unit?[err.unit]:[])]});}
+    return input.ground(actual,call,new Set(edits.map(e=>e.field)));
+   });
+   return {parsed:verified.parse(clean,ctx),clean,notes};
+  },async execute(v,x){const {parsed,clean,notes}=v as {parsed:unknown;clean:Parameters<ToolAdapter['parse']>[0];notes:string[]},out=await basic.execute(parsed,x,clean);
+   if(out.status==='ok'&&notes.length){out.warnings.push('AGENT_INTERPRETED_SCENARIO_ONLY');for(const n of notes)interpretedValues.add(n);}return out;
+  }};
+ const adapters:ToolAdapter[]=[calc,...scenarioAdapters(input.comparable),portionAdapter(),...assembleOwnedAgentReads({...input,basis,book})];
  if(input.resolveSource){
   const resolve=input.resolveSource;
-  adapters.push({descriptor:{id:'ledger.select',version:'1',title:'Расчёт по условиям из вопроса',description:'Если готовой ledgerScopes нет, выбери показатель и передай дословные период и названия из текущего вопроса (для границы — вместе с оператором и единицей, для вида — «покупки»). Только явно запрошенная выборка своих операций. Не для общих вопросов.',effect:'read',inputSchema:sourceReadSchema,outputSchema:resultSummary},
+  adapters.push({descriptor:{id:'ledger.select',version:'1',title:'Расчёт по условиям из вопроса',description:'Если готовой ledgerScopes нет, выбери показатель и передай точные названия и период как literal, а полную исходную фразу как quote; допускается и одна дословная строка. Для границы сохрани оператор и единицу. Только явно запрошенная выборка своих операций. Не для общих вопросов.',effect:'read',inputSchema:sourceReadSchema,outputSchema:resultSummary},
    parse(c){if(c.bindings.length)throw TypeError('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,sourceReadSchema);return c.args as SourceReadArgs;},
    async execute(raw,ctx,c){
     const proof=await resolve(raw as SourceReadArgs);
@@ -64,6 +93,9 @@ export function assembleAgentTools(input:Input){
  if(offer)adapters.push(proposalAdapter(basis,async()=>{if(preview)return;
   preview=await input.within(db=>prepareAssistantChange(db,basis.ownerId,basis.requestId,offer.change,offer.sourceAnswerId,basis.chatId));
  }));
- return {basis,facts,sources,web,scopes:book.handles(basis),registry:new AgentRegistry({basis,check:input.guard},facts,adapters),
+ return {basis,facts,sources,web,interpretedValues,restoreCited(c:Parameters<ToolAdapter['parse']>[0],r:import('../../../packages/analyzer/src/agent/registry.ts').ToolResult){
+  if(c.tool==='calculator.run'&&calc.acceptsScalarSources&&r.warnings.includes('AGENT_INTERPRETED_SCENARIO_ONLY')){
+   const info=calc.parse(c,{basis,facts}) as {notes:string[]};for(const n of info.notes)interpretedValues.add(n);}
+ },scopes:book.handles(basis),registry:new AgentRegistry({basis,check:input.guard},facts,adapters),
   preview:():AssistantProposal|null=>preview&&structuredClone(preview)};
 }

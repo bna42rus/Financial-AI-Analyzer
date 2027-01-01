@@ -18,7 +18,8 @@ export type ToolOutput={memoryPage?:MemoryCard[];web?:WebEvidence;status:ToolSta
 export type ToolResult=ToolOutput & {callId:string;toolId:string;toolVersion:string};
 type AdapterOutput=Omit<ToolOutput,'facts'> & {facts:NewFact[]};
 type Context={basis:AgentBasis;facts:Pick<AgentFacts,'get'>};
-export type ToolAdapter={descriptor:Descriptor;parse:(call:ToolCall,ctx:Context)=>unknown;execute:(args:unknown,ctx:Context,call:ToolCall)=>Promise<AdapterOutput>};
+export const scalarSourceSchema={type:'array',minItems:1,maxItems:6,items:{type:'object',properties:{field:{type:'string',minLength:1,maxLength:60},quote:{type:'string',minLength:1,maxLength:180},conditional:{type:'boolean'}},required:['field','quote'],additionalProperties:false}};
+export type ToolAdapter={acceptsScalarSources?:true;descriptor:Descriptor;parse:(call:ToolCall,ctx:Context)=>unknown;execute:(args:unknown,ctx:Context,call:ToolCall)=>Promise<AdapterOutput>};
 /** The production caller must supply a real fresh scope/capability check, not
  * a model verdict. The registry does not own a parallel budget or session. */
 export type Guard={basis:AgentBasis;check:(tool:string,effect:ToolEffect)=>Promise<AgentBasis>};
@@ -29,7 +30,7 @@ export class AgentRegistry{
   this.#basis=Object.freeze({...guard.basis});this.#guard=guard.check;this.#facts=facts;
   for(const entry of adapters){
    if(this.#entries.has(entry.descriptor.id)||!/^[a-z]+\.[a-z]+$/u.test(entry.descriptor.id)||entry.descriptor.version!=='1')invalid('AGENT_TOOL_REGISTRATION_INVALID');
-   this.#entries.set(entry.descriptor.id,{descriptor:structuredClone(entry.descriptor),parse:entry.parse,execute:entry.execute});
+   this.#entries.set(entry.descriptor.id,{...(entry.acceptsScalarSources&&entry.descriptor.id==='calculator.run'?{acceptsScalarSources:true as const}:{}),descriptor:structuredClone(entry.descriptor),parse:entry.parse,execute:entry.execute});
   }
   if(adapters.length){
    const discovery=(calculator:boolean):ToolAdapter=>{
@@ -54,7 +55,7 @@ export class AgentRegistry{
   if(id==='calculator.run'){
    const cap=calculatorCapabilities.find(c=>c.kind===kind);if(!cap)throw new TypeError('AGENT_CALCULATOR_KIND_REQUIRED');
    const published=cap.kind==='loan'?compositionLoanFacts:calculatorCompositionFacts(cap.kind as GeneralCalculatorKind);
-   return structuredClone({...e.descriptor,inputSchema:cap.schema,description:e.descriptor.description+(published?' Доступные ключи результата: '+Object.keys(published).join(', ')+'.':'')});
+   return structuredClone({...e.descriptor,inputSchema:e.acceptsScalarSources?{...cap.schema,properties:{...cap.schema.properties,sourceEvidence:scalarSourceSchema}}:cap.schema,description:e.descriptor.description+(published?' Доступные ключи результата: '+Object.keys(published).join(', ')+'.':'')});
   }
   if(kind!==undefined)throw new TypeError('AGENT_DESCRIPTOR_INVALID');
   return structuredClone(e.descriptor);
@@ -68,11 +69,18 @@ export class AgentRegistry{
   if(c.tool!=='calculator.run'||c.toolVersion!=='1'||!this.admitted(c.tool,c.toolVersion))invalid('AGENT_BINDING_UNSUPPORTED');
   const cap=calculatorCapabilities.find(v=>v.kind===c.args.kind);if(!cap)throw new TypeError('AGENT_CALCULATOR_UNKNOWN');
   const targets=c.bindings.map(b=>b.targetField);if(targets.some(t=>!Object.hasOwn(cap.schema.properties,t)||Object.hasOwn(c.args,t)))invalid('AGENT_BINDING_CONFLICT');
-  assertClosedSchema(c.args,{...cap.schema,required:cap.schema.required.filter(t=>!targets.includes(t))});
+  const schema=this.describe('calculator.run',c.args.kind as string).inputSchema as typeof cap.schema;
+  assertClosedSchema(c.args,{...schema,required:schema.required.filter(t=>!targets.includes(t))});
  };
  /** Request-local identity after all arguments and owner scope handles resolve. */
  cacheIdentity(c:ToolCall){const e=this.#entry(c);if(e.descriptor.effect!=='read'&&e.descriptor.effect!=='calculate')return null;
   if(c.tool==='ledger.query'||c.tool==='ledger.details'){const v=e.parse(c,this.#context()) as {query:unknown};return {ledgerQuery:v.query};}
+  if(c.tool==='history.revise'){
+   const p=e.parse(c,this.#context()) as {row:{id:string};value:unknown;notes:{field:string;value:unknown;quote:string}[]};
+   // Wording changes do not buy the same verified calculation again. Keep
+   // distinguishable hypotheses separate, including their source clause.
+   return {tool:c.tool,record:p.row.id,input:p.value,hypotheses:p.notes};
+  }
   if(c.tool==='analytics.planbasis')return {tool:c.tool,window:e.parse(c,this.#context())};
   return {tool:c.tool,version:c.toolVersion,args:c.args,bindings:c.bindings};
  }

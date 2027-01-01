@@ -8299,3 +8299,131 @@ test('M13X: a long diagnostic permit cannot be repurposed for another text, acco
  assert.equal(parseTargetedPermit(p).requests.length,7);
  for(const a of [{dataset:'credit_ledger'},{requests:req.toReversed()},{requests:req.map((r:any,i:number)=>i===1?{...r,chatId:randomUUID()}:r)},{requests:req.map((r:any,i:number)=>i===1?{...r,questionSha256:nativeHash('not a registered question')}:r)}])assert.throws(()=>parseTargetedPermit({...p,...a}));
 });
+
+for(const ds of ['standard_ledger','credit_ledger'] as const)test('T14: typed edits and scope through ordinary HTTP: '+ds,async()=>{
+ const {readFileSync}=await import('node:fs'),suite=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/typed14.json',import.meta.url),'utf8')).datasets;
+ const fixture=await import('../src/analyzer-standard-ledger.ts');
+ await within(db=>ds==='standard_ledger'?fixture.seedAnalyzerStandardLedger(db,'first').then(()=>{}):fixture.seedAnalyzerCreditLedger(db,'first').then(()=>{}));
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
+ const desired:Record<string,[number,number,string]>={year132:[12000,12,'Измени только срок на год'],half126:[12000,6,'Посчитай его на 6 месяцев без других изменений'],year212:[20000,12,'пересчитай на 12 месяцев'],rate8:[12000,8,'Измени только годовую ставку на 8% годовых']};
+ try{for(const c of suite[ds]){const ch=await body();for(const [ix,t] of c.turns.entries()){
+  const b={...ch,id:randomUUID(),text:t.text},base=calls,wires:any[]=[];const fin=(text:string,refs:string[]=[])=>({kind:'finish',parts:[{type:'answer',text},...refs.map(ref=>({type:'fact',ref,as:'scenario'}))]});
+  agentResponder=w=>{wires.push(w);const lookup=(n:number)=>w.dialogue?.scenarios?.find((v:any)=>v.type==='deposit'&&Number(v.conditions?.principalRubles)===n)?.id;
+   const ends=w.confirmed.filter((f:any)=>f.outputKey==='ending'&&f.sourceKind==='calculation');
+   if(ends.length)return fin('Итог для выбранных условий.',ends.map((f:any)=>f.ref));
+   if(t.expect==='choose'){
+    // Archived M13 issued the correct two requests. Only replace ephemeral
+    // ids, never shorten these actual quotes or supply missing M14 fields.
+    const quote='увеличить срок одного из этих вкладов до полугода';
+    return {kind:'tools',topicLink:'continue',calls:[12000,15000].map(n=>({tool:'history.revise',args:{scenario:lookup(n),changes:[{field:'months',quote}]}}))};
+   }
+   if(desired[t.expect]){
+    const [amount,value,quote]=desired[t.expect]!,field=t.expect==='rate8'?'annualRatePercent':'months',unit=t.expect==='rate8'?'percent':'months';
+    const schema=w.schemas.find((s:any)=>s.tool==='history.revise');assert.ok(schema);
+    assert.equal(schema.schema.properties.changes.items.required.includes('value'),true);
+    const legacy=t.expect==='year132'||t.expect==='year212';return {kind:'tools',calls:[{tool:'history.revise',args:{scenario:lookup(amount),changes:[{field,quote,...(legacy?{}:{unit,value:unit==='percent'?String(value):value})}]}}]};
+   }
+   if(t.expect==='fresh186'){
+    if(!w.schemas.some((s:any)=>s.tool==='calculator.run'&&s.kind==='deposit'))return {kind:'tools',calls:[{tool:'calculator.describe',args:{kind:'deposit'}}]};
+    const row=w.schemas.find((s:any)=>s.tool==='calculator.run'&&s.kind==='deposit');assert.ok(row?.schema?.properties?.sourceEvidence);
+    return {kind:'tools',calls:[{tool:'calculator.run',args:{kind:'deposit',principalRubles:'18000',annualRatePercent:'5',months:8,capitalization:false,sourceEvidence:[{field:'principalRubles',quote:'я вложу 18000 рублей'},{field:'annualRatePercent',quote:'под 5% годовых'},{field:'months',quote:'на 8 месяцев'}]}}]};
+   }
+   if(t.expect==='source_terms'){
+    const f=w.confirmed.find((f:any)=>f.sourceKind==='ledger'&&f.unit==='money');if(f)return {kind:'finish',parts:[{type:'answer',text:'Вот итог по выбранной категории и банку.'},{type:'fact',ref:f.ref}]};
+    const scope=w.ledgerScopes?.find((s:any)=>s.metric==='expenses'&&s.grouping==='none');if(scope)return {kind:'tools',calls:[{tool:'ledger.query',args:{scopeRef:scope.id}}]};
+    return {kind:'tools',calls:[{tool:'ledger.select',args:{metric:'expenses',period:{literal:'за октябрь 2026 года',quote:'по Сберу за октябрь 2026 года'},bank:{literal:'Сберу',quote:'потрачено по Сберу'},category:{literal:'Продукты',quote:'в категории Продукты'}}}]};
+   }
+   if(t.expect==='plan'){
+    if(w.step===0&&w.schemas.some((x:any)=>x.tool==='analytics.planbasis'))return {kind:'tools',calls:[{tool:'analytics.planbasis',args:{purpose:'compare_own_monthly_capacity',quote:'построить финансовый план'}}]};
+    return fin('Сначала выделите резерв, затем сравните свободную сумму в обычный и слабый месяц.');
+   }
+   if(t.expect==='annuity')return fin('Регулярный платёж обычно одинаковый. Часть идёт на проценты, остальное уменьшает основной долг.');
+   if(t.expect==='compare_first')return fin('При таких условиях первый дифференцированный платёж обычно выше: с первого месяца гасится одинаковая часть основного долга.');
+   return fin('Для нового вопроса используйте его собственные условия.');
+  };
+  const r=await run(b,app);assert.equal(r.statusCode,200,t.text+' '+r.body+' '+JSON.stringify(wires.map(w=>({seen:w.schemas.map((x:any)=>[x.tool,x.kind]),results:w.results,repair:w.wireCorrection}))));const a=r.json().answer,used=calls-base;
+  const local:Record<string,string>={base123:'1230000',base153:'1530000',base206:'2060000'};
+  if(local[t.expect]){assert.equal(a.calculation?.endingMinor,local[t.expect],r.body);assert.equal(used,0);}
+  if(t.expect==='loanBase'){assert.equal(a.calculation?.regularPaymentMinor,'1000000');assert.equal(used,0);}
+  if(['transit','sber','source_terms'].includes(t.expect)){const v=t.expect==='transit'?'60000':'160000';if(a.analysis){assert.equal(a.analysis.value,v);assert.equal(a.query.filter.from,'2026-10-01');if(t.expect!=='transit')assert.equal(a.query.filter.bankId,'sber');}
+   else assert.ok(wires.at(-1)?.confirmed.some((f:any)=>f.sourceKind==='ledger'&&f.value==='1600.00'),JSON.stringify(wires.map(w=>({scopes:w.ledgerScopes,reason:w.evidenceState,select:w.schemas.some((x:any)=>x.tool==='ledger.select'),results:w.results,issue:w.wireCorrection}))));}
+  if(t.expect==='choose'||desired[t.expect]){
+   const expected:Record<string,string[]>={choose:['12600.00','15600.00'],year132:['13200.00'],half126:['12600.00'],year212:['21200.00'],rate8:['12240.00']};
+   if(used){const ends=wires.at(-1)?.confirmed.filter((f:any)=>f.outputKey==='ending'&&f.sourceKind==='calculation').map((f:any)=>f.value).sort();
+    assert.deepEqual(ends,expected[t.expect],r.body);assert.ok(used<=2,t.text+' extra calls '+used);assert.ok(!wires.some(w=>w.wireCorrection),r.body);
+   }else{assert.equal(expected[t.expect]!.length,1);assert.equal(a.calculation?.endingMinor,String(Math.round(Number(expected[t.expect]![0])*100)));}
+  }
+  if(t.expect==='fresh186'){
+   const final=wires.at(-1)?.confirmed.find((f:any)=>f.outputKey==='ending'&&f.sourceKind==='calculation');assert.equal(used?final?.value:a.calculation?.endingMinor,used?'18600.00':'1860000',JSON.stringify(wires.map(w=>({issue:w.wireCorrection,results:w.results})))+' '+r.body);
+   assert.ok(wires.every(w=>!w.evidenceState.privateReads.length));
+  }
+  if(t.expect==='nochat')assert.ok(wires.every(w=>!w.dialogue&&!w.ledgerScopes.length));
+  if(t.expect==='annuity')assert.doesNotMatch(a.text,/перв[а-я]+ платеж.{0,35}(?:выше|больше)/iu);
+  const n=calls;assert.deepEqual((await run(b,app)).json().answer,a);assert.equal(calls,n);
+  console.log('AGENT_TARGETED_ROW '+JSON.stringify([ds,c.id,ix+1,createHash('sha256').update(t.text).digest('hex')]));
+ }} }finally{await app.close();}
+});
+test('T14: objective constraints and conditional interpretations',async()=>{
+ const {resolveScenarioEdits:r}=await import('../../../packages/analyzer/src/agent/scenario-edits.ts');
+ const a={kind:'deposit',principalRubles:'12000',annualRatePercent:'10',months:3,capitalization:false};
+ const exec=(q:string,value:number|string,unit:any='months',field='months',conditional?:boolean)=>r(a,q,[{field,value,unit,quote:q,...(conditional?{conditional:true}:{})}],[]);
+ assert.equal(exec('Измени только срок на год',12).value.months,12);
+ assert.equal(r(a,'Измени только срок на год',[{field:'months',unit:'months',value:12,quote:'на год'}],[{field:'months',value:'3',unit:'months',quote:'на 3 месяца'}]).value.months,12);assert.equal(exec('увеличить срок одного из этих вкладов до полугода',6).value.months,6);
+ assert.equal(r(a,'до полугода',[{field:'months',quote:'до полугода'}],[]).value.months,6);
+ assert.equal(exec('поменяй годовую ставку на 8% годовых','8','percent','annualRatePercent').value.annualRatePercent,'8.00');
+ for(const [q,v]of [['срок 9 месяцев',6],['срок не указал',12],['12 рублей',12]] as const)assert.throws(()=>exec(q,v));
+ assert.throws(()=>r(a,'ставку не меняй',[{field:'months',quote:'на год',value:12,unit:'months'}],[]));assert.throws(()=>exec('срок 12 месяцев',12,'RUB'));assert.throws(()=>exec('на 601 месяц',601));
+ assert.throws(()=>r(a,'Не на год, а на полгода',[{field:'months',quote:'год',value:12,unit:'months'}],[]));
+ assert.throws(()=>exec('поменяй ставку на 8% в месяц','8','percent','annualRatePercent'));
+ assert.equal(r(a,'Хочу срок на год. Цена квартиры 9000000 рублей обсуждалась отдельно.',[{field:'months',quote:'Хочу срок на год',value:12,unit:'months'}],[]).value.months,12);
+ assert.throws(()=>exec('измени срок',8));const cond=exec('до моей поездки',8);assert.equal(cond.value.months,8);assert.equal(cond.notes[0]?.value,8);
+ assert.throws(()=>exec('расходы 30 долларов','30','RUB','principalRubles'));assert.throws(()=>r(a,'доход 10000 рублей',[{field:'principalRubles',value:'10000',unit:'RUB',quote:'доход 10000 рублей'}],[{field:'monthlyIncomeRubles',value:'1000000',unit:'money',quote:'доход 10000 рублей'}]));
+ const {fromSourceSelection}=await import('../src/analyzer-agent-selection.ts');const {cashflowAdapter}=await import('../src/analyzer-agent-cashflow.ts');
+ const scope={ownerId:'first',chatId:randomUUID(),chatEpoch:randomUUID(),generation:randomUUID()},e:any={scope,requestId:randomUUID(),date:'2027-01-01',global:{revision:0,filter:{}},accessRevision:'1',dataRevision:'1',catalog:{categories:[{id:randomUUID(),name:'Продукты',role:'expense',parentId:null}],accounts:[],counterparties:[]},question:'Расходы по Сберу в категории Продукты за октябрь 2026'};
+ const state:any={scope,history:[]},x={banks:['sber'],merchants:[],overflow:false};
+ const args={metric:'expenses' as const,period:{literal:'за октябрь 2026',quote:'Продукты за октябрь 2026'},bank:{literal:'Сберу',quote:'Расходы по Сберу'},category:{literal:'Продукты',quote:'в категории Продукты'}};
+ assert.equal(fromSourceSelection(e,state,x,args).kind,'selected');
+ for(const more of [{...args,bank:{literal:'Т-Банку',quote:'Расходы по Сберу'}},{...args,period:{literal:'за октябрь 2025',quote:'за октябрь 2026'}}])assert.notEqual(fromSourceSelection(e,state,x,more).kind,'selected');
+ for(const tail of [' кроме детских товаров',' или Т-Банк',' и не дороже 2500 рублей',' без моих операций'])assert.notEqual(fromSourceSelection({...e,question:e.question+tail},state,x,args).kind,'selected');
+ const own='У меня цель. Помоги построить финансовый план.',get=(question:string)=>cashflowAdapter({env:{...e,question},basis:{} as any,calendar:{} as any,within:()=>{throw Error('NO_READ_DURING_VALIDATION');},keepLineage:()=>{}},{question});
+ const plan=get(own)!;assert.ok(plan);assert.equal(plan.parse({id:'c1',after:[],bindings:[],tool:'analytics.planbasis',toolVersion:'1',args:{purpose:'compare_own_monthly_capacity',quote:'построить финансовый план'}},{} as any),'three_closed_months');
+ assert.equal(get('Объясни план для моей подруги без моих личных данных.'),null);
+});
+
+test('T14X: interpreted-only values are visible as hypotheses, not persisted as verified, and contradictions repair once',async()=>{
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
+ try{const b={...await body(),text:'Вклад 12000 рублей под 10% годовых на 3 месяца без капитализации'};assert.equal((await run(b,app)).statusCode,200);
+  const fin=(w:any)=>{const f=w.confirmed.find((v:any)=>v.sourceKind==='calculation'&&v.outputKey==='ending');return f?{kind:'finish',parts:[{type:'answer',text:'Итог для этого примера.'},{type:'fact',ref:f.ref,as:'scenario'}]}:null;};
+  let steps=0;agentResponder=w=>{steps++;const out=fin(w);if(out)return out;
+   return {kind:'tools',calls:[{tool:'history.revise',args:{scenario:w.dialogue.scenarios[0].id,changes:[{field:'months',unit:'months',value:5,quote:'до начала летней поездки'}]}}]};};
+  const q={...b,id:randomUUID(),text:'Покажи пример по тому вкладу до начала летней поездки. Точную дату ещё не назначил.'},r=await run(q,app);assert.equal(r.statusCode,200,r.body);assert.equal(steps,2,r.body);
+  assert.match(r.json().answer.text,/Расчёт условный[\s\S]*5 мес\./u);const st=await saved(q);assert.ok(!st.chatMemory?.find(x=>x.id===q.id)?.calculation);
+  let correction:any;steps=0;agentResponder=w=>{steps++;if(w.wireCorrection)correction=w.wireCorrection;const id=w.dialogue.scenarios.find((s:any)=>s.type==='deposit').id;return {kind:'tools',calls:[{tool:'history.revise',args:{scenario:id,changes:[{field:'months',unit:'months',value:18,quote:'срок ровно 6 месяцев'}]}}]};};
+  const bad=await run({...b,id:randomUUID(),text:'Вернись к вкладу: новый срок ровно 6 месяцев. Сколько будет?'},app);assert.equal(bad.statusCode,200,bad.body);assert.equal(steps,2);assert.equal(correction.code,'AGENT_EDIT_VALUE_CONFLICT');assert.equal(correction.path,'calls[0].args.changes[0].value');assert.ok(correction.expected.includes('months'));
+  assert.match(bad.json().answer.text,/срок в месяцах/u);assert.doesNotMatch(bad.json().answer.text,/недостаточно подтверждённых данных/u);
+ }finally{await app.close();}
+});
+test('T14X: full ledger evidence clause is not the registry operand; loan comparison is checked using the core',async()=>{
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
+ try{const b={...await body(),text:'У меня по Сберу на продукты за октябрь 2026 какая сумма?'};let read=false;agentResponder=w=>{
+   if(!w.step){assert.ok(w.schemas.some((s:any)=>s.tool==='ledger.select'));assert.deepEqual(w.evidenceState.privateReads,[]);
+    return {kind:'tools',calls:[{tool:'ledger.select',args:{metric:'expenses',bank:{literal:'Сберу',quote:'по Сберу на продукты'},category:{literal:'продукты',quote:'на продукты за октябрь 2026'},period:{literal:'за октябрь 2026',quote:'продукты за октябрь 2026'}}}]};}
+   const f=w.confirmed.find((f:any)=>f.value==='1600.00'&&f.sourceKind==='ledger');assert.ok(f,JSON.stringify(w.results));read=true;return {kind:'finish',parts:[{type:'fact',ref:f.ref}]};};
+  const z=await run(b,app);assert.equal(z.statusCode,200,z.body);assert.ok(read,z.body);
+  const {calculateFinancial}=await import('../../../packages/analyzer/src/calculators.ts');
+  for(const [annual,n,sgn] of [['12',12,1],['0',12,0],['12',1,0]] as const){
+   const base={kind:'loan',principalRubles:'120000',annualRatePercent:annual,months:n};
+   const a=calculateFinancial({...base,payment:'annuity'}),d=calculateFinancial({...base,payment:'differentiated'});
+   assert.ok(a.kind==='loan'&&d.kind==='loan');const first=BigInt(d.rows[0]!.paymentMinor)-BigInt(a.rows[0]!.paymentMinor);assert.equal(first>0n?1:first<0n?-1:0,sgn);
+  }
+  let badSource: any; const wires: any[]=[];
+  agentResponder=w=>{wires.push(w);if(w.wireCorrection)badSource=w.wireCorrection;
+   if(!w.schemas.some((s:any)=>s.tool==='calculator.run'&&s.kind==='deposit'))return {kind:'tools',calls:[{tool:'calculator.describe',args:{kind:'deposit'}}]};
+   return {kind:'tools',calls:[{tool:'calculator.run',args:{kind:'deposit',principalRubles:'27000',annualRatePercent:'5',months:8,capitalization:false,
+    sourceEvidence:[{field:'principalRubles',quote:'я вложу 18000 рублей'},{field:'annualRatePercent',quote:'под 5% годовых'},{field:'months',quote:'на 8 месяцев'}]}}]};};
+  const forged=await run({...await body(),text:'Отдельный пример, не тот старый вклад: допустим, я вложу 18000 рублей под 5% годовых на 8 месяцев без капитализации. Сколько получится в конце?'},app);
+  assert.equal(forged.statusCode,200,forged.body);assert.equal(badSource?.code,'AGENT_EDIT_VALUE_CONFLICT',JSON.stringify(wires.map(w=>w.wireCorrection)));
+  assert.ok(wires.every(w=>!w.evidenceState.privateReads.length&&!w.confirmed.some((f:any)=>f.sourceKind==='calculation'&&f.outputKey==='ending')));
+  assert.doesNotMatch(forged.json().answer.text,/27[ \u00a0]*900|27[ \u00a0]*000/u);
+ }finally{await app.close();}
+});

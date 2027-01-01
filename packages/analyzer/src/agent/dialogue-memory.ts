@@ -1,8 +1,7 @@
 /** Bounded working projection of this chat. Stored calculations are optional
  * scenarios, never current balances, ledger scope, bank terms or authority. */
-import {parseCalculatorInput, calculatorCapabilities, calculatorRublesMinor, type CalculatorInput} from '../calculators.ts';
-import {sourceOccurrences,foldSource} from '../next/source-literals.ts';
-import {registeredScalarValue} from '../next/clarification-scalars.ts';
+import {parseCalculatorInput, calculatorRublesMinor, type CalculatorInput} from '../calculators.ts';
+import {resolveScenarioEdits,type TypedEdit} from './scenario-edits.ts';
 import {calculatorFieldLabel} from '../next/local-calculators.ts';
 import {topicExcerpt} from './conversation-policy.ts';
 import {knownInput,type Known} from './context.ts';
@@ -82,37 +81,7 @@ export function recallRows(s:State,e:Environment,declinesLedger:boolean,id:(r:st
 /** Resolve a quoted override, not a financial guess from the whole question.
  * The model chooses the scenario and field. Never permit a stale field to
  * stand in for a new unassigned value, or 'twelve rubles' as twelve months. */
-export function revisedCalculation(a:PlainCalculation,question:string,edits:{field:string;quote:string}[],known:Known[]):PlainCalculation{
- if(!edits.length||edits.length>6||new Set(edits.map(x=>x.field)).size!==edits.length)throw Error('AGENT_CALCULATION_EDIT_REQUIRED');
- const out={...a};
- for(const {field,quote} of edits){
-  if(field==='kind'||!Object.hasOwn(calculatorCapabilities.find(c=>c.kind===a.kind)?.schema.properties??{},field)||!quote||sourceOccurrences(quote,question).length!==1)throw Error('AGENT_CALCULATION_EDIT_NOT_BOUND');
-  const start=question.toLowerCase().indexOf(quote.toLowerCase()),prefix=question.slice(0,start).toLowerCase();
-  if(/(?:^|\s)(?:не|вместо|кроме|против|не более|не менее)\s*$/u.test(prefix)||/(?:^|\s)(?:или|либо)(?=\s|$)/iu.test(question))throw Error('AGENT_CALCULATION_EDIT_AMBIGUOUS');
-  const q=foldSource(quote),k=known.find(k=>k.field===field&&foldSource(k.quote)===q);
-  const label=calculatorFieldLabel(a.kind,field),qualified=!!label&&foldSource(prefix).replace(/(?:\s*(?:[:=]|теперь|будет|составит))+(?:\s*)$/gu,'').trimEnd().endsWith(foldSource(label));
-  if(k&&['money','percent'].includes(k.unit)){
-   const v=BigInt(k.value),n=v<0n?-v:v;out[field]=(v<0n?'-':'')+(n/100n).toString()+'.'+(n%100n).toString().padStart(2,'0');
-  }else{
-   // Use the ordinary registry's typed scalar reader, not a second language.
-   // A bare amount or percent cannot choose its own money/rate role.
-   const v=registeredScalarValue(a.kind,field,q,qualified||field==='months');
-   const isTerm=field==='months'||field.endsWith('Months');
-   const selfDescribing=isTerm&&typeof v==='number'&&/[а-я]/iu.test(q)||typeof v==='boolean'&&q!=='да'&&q!=='нет';
-   if((!qualified&&!selfDescribing)||!(typeof v==='number'||typeof v==='string'||typeof v==='boolean'))throw Error('AGENT_CALCULATION_EDIT_NOT_BOUND');
-   out[field]=v;
-  }
- }
- for(const k of known){if(!Object.hasOwn(out,k.field)||k.conditional||!['months','money','percent'].includes(k.unit))continue;
-  const v=out[k.field];if(v===undefined||String(k.unit==='months'?v:calculatorRublesMinor(String(v)))!==k.value)throw Error('AGENT_LOCKED_VALUE_CONFLICT');}
- // A duration edit does not license silently ignoring another NEW amount
- // or interest rate in the same sentence. Match roles for current bindings;
- // a number mentioned only in the previous conversation is never enough.
- const cash=new Set(Object.entries(out).filter(([f])=>f.endsWith('Rubles')).map(([,v])=>calculatorRublesMinor(String(v))));
- const rates=new Set(Object.entries(out).filter(([f])=>f.endsWith('Percent')).map(([,v])=>calculatorRublesMinor(String(v))));
- for(const m of question.matchAll(/(?<![\p{L}\p{N}.,+-])(\d[\d \u00a0]*(?:[.,]\d{1,2})?)\s*(₽|рубл(?:ей|я|ь)|%)(?!\p{L})/giu)){
-  const value=calculatorRublesMinor(m[1]!.replace(/[ \u00a0]/gu,'').replace(',','.'));if(!(m[2]==='%'?rates:cash).has(value))throw Error('AGENT_CALCULATION_INPUT_CONFLICT');
- }
- const value=plainCalculation(out);if(!value)throw Error('AGENT_CALCULATION_NOT_REUSABLE');return value;
+export function revisedCalculation(a:PlainCalculation,question:string,edits:TypedEdit[],known:Known[]){
+ return resolveScenarioEdits(a,question,edits,known).value;
 }
 export function statementFacts(row:MemoryTurn){return (row.statement??[]).flatMap(k=>{try{const f=knownInput(k);return [{...f,label:('Ранее указано ('+row.date+'): '+f.label).slice(0,160),coverage:'conditional' as const}];}catch{return [];}});}

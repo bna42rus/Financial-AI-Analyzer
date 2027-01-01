@@ -8,8 +8,8 @@ import {isDeepStrictEqual} from 'node:util';
 import {amountMeaning} from '../../../packages/analyzer/src/next/amount-bound-evidence.ts';
 import {isExactPeriodLiteral,historicalReadPeriodExpression} from '../../../packages/analyzer/src/next/period.ts';
 import {conversationPolicy} from '../../../packages/analyzer/src/agent/conversation-policy.ts';
-import {priorReadFilter,readEnvelope,type ExtraEntities,mentionedLedgerScopeOptions} from './analyzer-ledger-entities.ts';
-import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
+import {priorReadFilter,readEnvelope,scalarDisplayClause,type ExtraEntities,mentionedLedgerScopeOptions} from './analyzer-ledger-entities.ts';
+import {foldSource,sourceOccurrences} from '../../../packages/analyzer/src/next/source-literals.ts';
 type Selection={query:Query;label:string;exploratory:false};
 export type SelectionResult={kind:'off'}|{kind:'unresolved';reason:string}|{kind:'selected';options:Selection[]};
 const off={kind:'off'} as const;
@@ -85,12 +85,28 @@ export function selectableRead(e:Environment,state:State,x:ExtraEntities,body:st
  * mutable period or arbitrary operator. Every unconsumed token must be
  * punctuation/neutral request syntax. Failure returns a reason, never a
  * broader query. This affordance itself exports no catalog and reads no rows. */
-export type SourceReadArgs={metric:'expenses'|'income';period:string;bank?:string;category?:string;merchant?:string;account?:string;amount?:string;kind?:string;grouping?:'none'|'category'};
+type AtomicReadArgs={metric:'expenses'|'income';period:string;bank?:string;category?:string;merchant?:string;account?:string;amount?:string;kind?:string;grouping?:'none'|'category'};
+type EvidenceTerm=string|{literal:string;quote:string};
+export type SourceReadArgs=Omit<AtomicReadArgs,'period'|'bank'|'category'|'merchant'|'account'|'amount'|'kind'>&{period:EvidenceTerm}&Partial<Record<'bank'|'category'|'merchant'|'account'|'amount'|'kind',EvidenceTerm>>;
+const literalTerm={type:'string',minLength:1,maxLength:125};
+const sourceTerm={anyOf:[literalTerm,{type:'object',properties:{literal:literalTerm,quote:{type:'string',minLength:1,maxLength:300}},required:['literal','quote'],additionalProperties:false}]};
 export const sourceReadSchema={type:'object',additionalProperties:false,required:['metric','period'],properties:{
  metric:{type:'string',enum:['expenses','income']},grouping:{type:'string',enum:['none','category']},
- ...Object.fromEntries(['period','bank','category','merchant','account','amount','kind'].map(k=>[k,{type:'string',minLength:1,maxLength:125}]))}};
-export function fromSourceSelection(e:Environment,state:State,x:ExtraEntities,args:SourceReadArgs):SelectionResult{
- const src=readEnvelope(e.question)?.body??e.question;
+ ...Object.fromEntries(['period','bank','category','merchant','account','amount','kind'].map(k=>[k,sourceTerm]))}};
+export function fromSourceSelection(e:Environment,state:State,x:ExtraEntities,modelArgs:SourceReadArgs):SelectionResult{
+ // Distinguish the evidence clause from the actual lookup operand. Never
+ // delete the whole quote from the scope: e.g. 'Сбер кроме продуктов' must
+ // still prove the exclusion even if the model extracts just the bank.
+ const args:AtomicReadArgs={metric:modelArgs.metric,period:'',...(modelArgs.grouping?{grouping:modelArgs.grouping}:{})};
+ for(const k of ['period','bank','category','merchant','account','amount','kind'] as const){
+  const v=modelArgs[k];if(!v)continue;
+  if(typeof v==='string')args[k]=v;
+  else if(v&&typeof v.literal==='string'&&typeof v.quote==='string'&&sourceOccurrences(v.quote,e.question).length===1&&sourceOccurrences(v.literal,v.quote).length===1)args[k]=v.literal;
+  else return unresolved('source_literal_not_in_quote');
+ }
+ const full=readEnvelope(e.question)?.body??e.question,display=scalarDisplayClause(full);
+ if(display?.requiresCategory&&!args.category)return unresolved('category_not_bound');
+ const src=display?.body??full;
  if(src.length>720||conversationPolicy(e.question).deny||/["«»“”{}\n]/u.test(src))return unresolved('scope_not_bound');
  if(!args.bank&&!args.category&&!args.account&&!args.merchant)return unresolved('named_filter_required');
  let clean=src.toLowerCase().replace(/ё/gu,'е');

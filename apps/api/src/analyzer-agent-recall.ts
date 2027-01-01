@@ -9,10 +9,13 @@ import {plainCalculation,localScenario} from '../../../packages/analyzer/src/age
 import {canonicalFinancial} from '../../../packages/analyzer/src/next/financial-equality.ts';
 import {createHash} from 'node:crypto';
 import type {State,Environment} from '../../../packages/analyzer/src/next/tasks.ts';
+import {resolveScenarioEdits,ScenarioEditIssue,editUnits,type TypedEdit,type InputNote} from '../../../packages/analyzer/src/agent/scenario-edits.ts';
+import {WireIssue} from '../../../packages/analyzer/src/agent/model-wire.ts';
+import {calculatorFieldLabel} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {topicExcerpt} from '../../../packages/analyzer/src/agent/conversation-policy.ts';
 import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
 import {calculatorAdapter,resultSummary,type ToolAdapter} from '../../../packages/analyzer/src/agent/registry.ts';
-import {recallRows,scenarioFacts,statementFacts,revisedCalculation,memoryPageSize,type PlainCalculation} from '../../../packages/analyzer/src/agent/dialogue-memory.ts';
+import {recallRows,scenarioFacts,statementFacts,memoryPageSize,type PlainCalculation} from '../../../packages/analyzer/src/agent/dialogue-memory.ts';
 import type {Known} from '../../../packages/analyzer/src/agent/context.ts';
 import type {NewFact} from '../../../packages/analyzer/src/agent/facts.ts';
 // Do not pass an erased record, even if an old checkpoint still contains it.
@@ -69,23 +72,32 @@ export function assembleRecall(state:State,e:Environment,opts:{declinesLedger:bo
     // Navigation is not financial evidence and must not become a printable fact.
     return {status:'ok',facts:[],warnings:[],memoryPage:items.map(x=>({id:x.id,type:x.row.calculation?.kind??'topic',title:x.row.question.slice(0,48),...(x.row.calculation?{conditions:Object.fromEntries(Object.entries(x.row.calculation).slice(0,4))}:{})}))};}});
  }
- const revised=new Map<string,PlainCalculation>();
- if(entries.some(x=>x.row.calculation)){
-  const shape={type:'object',properties:{scenario:idSchema,changes:{type:'array',minItems:1,maxItems:6,items:{type:'object',properties:{field:{type:'string',maxLength:60},quote:{type:'string',minLength:1,maxLength:140}},required:['field','quote'],additionalProperties:false}}},required:['scenario','changes'],additionalProperties:false};
-  adapters.push({descriptor:desc('history.revise','Пересчитать выбранный пример: id сценария и изменённые поля с цитатами текущего запроса; остальные условия сохраняются',shape,'calculate'),
-   parse(c){if(c.bindings.length)throw Error('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,shape);
-    const row=rec(c.args.scenario);if(!row.calculation)throw Error('AGENT_CALCULATION_NOT_REUSABLE');
-    const calc=revisedCalculation(row.calculation,e.question,c.args.changes as {field:string;quote:string}[],opts.known);return {row,calc};},
-   async execute(v,ctx,c){const {row,calc}=v as {row:ReturnType<typeof rec>;calc:PlainCalculation};
-    await opts.link([row.id]);const a=calculatorAdapter(()=> 'conditional'),native={...c,tool:'calculator.run',args:calc};
-    const out=await a.execute(a.parse(native,ctx),ctx,native);
-    if(out.status==='ok')revised.set(JSON.stringify(calc),calc);return out;}});
- }
- return {book,adapters,revised,restore(call:{tool:string;args:Record<string,unknown>},r:import('../../../packages/analyzer/src/agent/registry.ts').ToolResult){
+ const revised=new Map<string,PlainCalculation>(),conditionalNotes=new Set<string>();
+ const visibleNotes=(calc:PlainCalculation,notes:InputNote[])=>notes.map(n=>(calculatorFieldLabel(calc.kind,n.field)??n.field)+': '+n.label.trim());
+ const edits={type:'array',minItems:1,maxItems:6,items:{type:'object',properties:{field:{type:'string',minLength:1,maxLength:60},quote:{type:'string',minLength:1,maxLength:180},unit:{type:'string',enum:editUnits},value:{anyOf:[{type:'integer'},{type:'string',minLength:1,maxLength:48},{type:'boolean'}]},conditional:{type:'boolean'}},required:['field','quote','value','unit'],additionalProperties:false}};
+ const shape={type:'object',properties:{scenario:idSchema,changes:edits},required:['scenario','changes'],additionalProperties:false};
+ const old={...shape,properties:{...shape.properties,changes:{...edits,items:{type:'object',properties:{field:edits.items.properties.field,quote:edits.items.properties.quote},required:['field','quote'],additionalProperties:false}}}};
+ const decode=(c:{id?:string;args:Record<string,unknown>})=>{
+  // Existing archived M13 quotes have no canonical scalar. Accept them only
+  // when the cited text independently fixes one value (never a hypothesis).
+  const changes=c.args.changes,legacy=Array.isArray(changes)&&changes.length>0&&changes.every(x=>x&&typeof x==='object'&&!Object.hasOwn(x,'value')&&!Object.hasOwn(x,'unit'));
+  assertClosedSchema(c.args,legacy?old:shape);const row=rec(c.args.scenario);if(!row.calculation)throw Error('AGENT_CALCULATION_NOT_REUSABLE');
+  try{return {row,...resolveScenarioEdits(row.calculation,e.question,c.args.changes as TypedEdit[],opts.known)};}
+  catch(err){if(!(err instanceof ScenarioEditIssue))throw err;const n=Math.max(0,Number((c.id??'c1').slice(1))-1);
+   throw new WireIssue({code:err.message,tool:'history.revise',path:'calls['+n+'].args.changes['+err.index+'].'+err.key,expected:[err.field,...(err.unit?[err.unit]:[])]});}
+ };
+ if(entries.some(x=>x.row.calculation))adapters.push({descriptor:desc('history.revise','Пересчитать сценарий: id, изменённое поле, значение, единица и точная цитата; цитата может быть целой фразой.',shape,'calculate'),
+  parse(c){if(c.bindings.length)throw Error('AGENT_BINDING_CONFLICT');return decode(c);},
+  async execute(v,ctx,c){const {row,value:calc,notes}=v as ReturnType<typeof decode>;
+   await opts.link([row.id]);const a=calculatorAdapter(()=> 'conditional'),native={...c,tool:'calculator.run',args:calc};
+   const out=await a.execute(a.parse(native,ctx),ctx,native);
+   if(out.status==='ok'){if(notes.length){for(const n of visibleNotes(calc,notes))conditionalNotes.add(n);out.warnings.push('AGENT_INTERPRETED_SCENARIO_ONLY');}
+    else revised.set(JSON.stringify(calc),calc);}
+   return out;}});
+ return {book,adapters,revised,conditionalNotes,restore(call:{tool:string;args:Record<string,unknown>},r:import('../../../packages/analyzer/src/agent/registry.ts').ToolResult){
   if(r.status!=='ok')return;
   if(call.tool==='history.list'){for(const item of r.memoryPage??[]){if(!entries.some(x=>x.id===item.id))throw Error('AGENT_BASIS_CHANGED');initialIds.add(item.id);}}
-  else if(call.tool==='history.revise'){const record=rec(call.args.scenario);if(!record.calculation)throw Error('AGENT_BASIS_CHANGED');
-   const calc=revisedCalculation(record.calculation,e.question,call.args.changes as {field:string;quote:string}[],opts.known);revised.set(JSON.stringify(calc),calc);}
+  else if(call.tool==='history.revise'){const {value,notes}=decode(call);if(notes.length){for(const n of visibleNotes(value,notes))conditionalNotes.add(n);}else revised.set(JSON.stringify(value),value);}
  },async linkVisible(){const ids=entries.filter(x=>initialIds.has(x.id)).map(x=>x.row.id);
   // Only for excerpts actually shown. The store guard rechecks current chat
   // erasure and membership before each invocation and final publication.

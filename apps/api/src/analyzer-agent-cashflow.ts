@@ -1,4 +1,5 @@
-import {planningAnchor} from '../../../packages/analyzer/src/agent/conversation-policy.ts';
+import {wholePlanCandidate,conversationPolicy} from '../../../packages/analyzer/src/agent/conversation-policy.ts';
+import {sourceOccurrences} from '../../../packages/analyzer/src/next/source-literals.ts';
 import type {PoolClient} from 'pg';
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
 import {goalBudgetQueries,buildGoalBudget} from '../../../packages/analyzer/src/next/goal-budget.ts';
@@ -17,11 +18,12 @@ export function cashflowAdapter({env,basis,calendar,within,keepLineage}:Input,pl
  // A filtered/partial account is not a household. Do not silently widen the
  // user's global scope to compute a household plan.
  if(Object.keys(env.global.filter).some(k=>!['from','through'].includes(k)))return null;
+ if(planOnly&&(env.question!==planOnly.question||!wholePlanCandidate(env.question)||conversationPolicy(env.question).deny))return null;
  const plain={type:'object',properties:{window:{type:'string',enum:['three_closed_months','twelve_closed_months']}},required:['window'],additionalProperties:false};
- const schema=planOnly?{type:'object',properties:{purpose:{type:'string',enum:['compare_own_monthly_capacity']},quote:{type:'string',minLength:12,maxLength:320}},required:['purpose','quote'],additionalProperties:false}:plain;
- return {descriptor:{id:planOnly?'analytics.planbasis':'analytics.cashflow',version:'1',title:'Средние доходы, расходы и запас',description:planOnly?'Для индивидуального плана: по необходимости запроси ТОЛЬКО средний и наименьший наблюдавшийся поток за 3 закрытых месяца. quote — точная фраза текущего пользователя о собственной ситуации. Не нужен для общего примера, справки, другого лица или узкого фильтра.': 'По закрытым месяцам. Для трёх месяцев также обязательные оттоки, категории для анализа и стресс; годовой оборот не выдаётся за доступный капитал.',effect:'read',inputSchema:schema,outputSchema:resultSummary},
+ const schema=planOnly?{type:'object',properties:{purpose:{type:'string',enum:['compare_own_monthly_capacity']},quote:{type:'string',minLength:3,maxLength:320}},required:['purpose','quote'],additionalProperties:false}:plain;
+ return {descriptor:{id:planOnly?'analytics.planbasis':'analytics.cashflow',version:'1',title:'Средние доходы, расходы и запас',description:planOnly?'Для индивидуального плана: по необходимости запроси ТОЛЬКО средний и наименьший наблюдавшийся поток за 3 закрытых месяца. quote — точная фраза о задаче из текущего вопроса; местоимение внутри цитаты не требуется. Не нужен для общего примера, справки, другого лица или узкого фильтра.': 'По закрытым месяцам. Для трёх месяцев также обязательные оттоки, категории для анализа и стресс; годовой оборот не выдаётся за доступный капитал.',effect:'read',inputSchema:schema,outputSchema:resultSummary},
   parse(c){if(c.bindings.length)throw Error('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,schema);
-   if(planOnly){const q=c.args.quote;if(typeof q!=='string'||!planOnly.question.includes(q)||!planningAnchor(q))throw Error('AGENT_PERSONAL_BASIS_NOT_GROUNDED');return 'three_closed_months';}
+   if(planOnly){const q=c.args.quote;if(typeof q!=='string'||sourceOccurrences(q,env.question).length!==1)throw Error('AGENT_PERSONAL_BASIS_NOT_GROUNDED');return 'three_closed_months';}
    return c.args.window;},
   async execute(w){return within(async db=>{
    const dataset=await operationsDataset(db,basis.ownerId);if(dataset.state.generation!==basis.generation||dataset.state.revision!==basis.dataRevision)throw new Error('AGENT_BASIS_CHANGED');

@@ -1,0 +1,65 @@
+"""A read-only observer for the detached T14 unit. No start/stop, DB or HTTP."""
+import json, os, re, subprocess, sys, time
+from pathlib import Path
+RELEASES=Path('/srv/cashneuro/staging/backend-releases')
+SUITE='typed-v1';TRIAL='diag-typed-14'
+def inspect(run,unit):
+ r=run(['/usr/bin/systemctl','show','--no-pager','-p','ActiveState','-p','InvocationID',unit])
+ props=dict(l.split('=',1) for l in r.stdout.splitlines() if '=' in l)
+ return props.get('ActiveState','inactive'),props.get('InvocationID') or ''
+def watch(sha,started,run,nap,now,report,out,deadline=86400):
+ if not re.fullmatch('[a-f0-9]{40}',sha):raise ValueError('TYPED_INVALID_RELEASE')
+ unit='cashneuro-advice-typed-'+sha[:12]+'.service';origin=now();cursor=None;seen=set();turns=set();total=21;final=None;failed=None;inactive=0;inv=''
+ out('Испытания выполняются на сервере. Окно можно закрыть: это не остановит прогон.')
+ while now()-origin<=deadline:
+  state,latest=inspect(run,unit)
+  if latest and re.fullmatch('[0-9a-f]{32}',latest):inv=latest
+  # Same-batch reconnection: journal seek by invocation when available (do
+  # not hide preceding results), otherwise by launch time for collected units.
+  cmd=['/usr/bin/journalctl','--no-pager','-o','json','-u',unit]
+  if inv:cmd+=['_SYSTEMD_INVOCATION_ID='+inv]
+  if cursor:cmd+=['--after-cursor='+cursor]
+  elif not inv:cmd+=['--since=@'+str(max(0,started-2))]
+  r=run(cmd)
+  if r.returncode:out('Не удалось прочитать журнал. Повторно запускать испытания не нужно.');return 2
+  for line in r.stdout.splitlines():
+   try:row=json.loads(line)
+   except ValueError:continue
+   n=row.get('__CURSOR');cursor=n or cursor
+   if n in seen:continue
+   if n:seen.add(n)
+   msg=row.get('MESSAGE')
+   if not isinstance(msg,str):continue
+   try:d=json.loads(msg)
+   except ValueError:continue
+   if not isinstance(d,dict):continue
+   if d.get('case') and d.get('turn'):
+    turns.add((str(d['case']),d['turn']));out('  '+str(len(turns))+'/'+str(total)+' · '+str(d['case'])+' · '+str(d['turn'])+' · '+str(d.get('status'))+' · '+str(d.get('calls',0))+' выз. · '+str(d.get('spentRub','0'))+' ₽')
+   elif d.get('phase')=='RUNNING_ISOLATED_TARGETED_TESTS':out('Проверка без провайдера: '+str(d.get('registeredTurns','?'))+' реплик.')
+   elif d.get('phase')=='TYPED_READY':total=d.get('turns',21);out('Готово к живому прогону: '+str(d.get('scenarios','?'))+' диалогов, '+str(d.get('turns','?'))+' реплик; предел '+str(d.get('capRub','?'))+' ₽.')
+   elif d.get('status') in ('FINISHED','EXISTING_TRIAL_REPORT_ONLY_NO_RESEND','OWNER_CAP_REACHED_NO_NEW_DISPATCH','ACCOUNT_CAPACITY_BLOCKED_NO_SEND'):
+    final=d;out(json.dumps(d,ensure_ascii=False,separators=(',',':')))
+   elif d.get('status')=='STOP_NO_BLIND_RETRY' or d.get('campaignStatus')=='STOP_NO_BLIND_RETRY':failed=d;out(json.dumps(d,ensure_ascii=False,separators=(',',':')))
+  inactive=inactive+1 if state not in ('active','activating','reloading','deactivating') else 0
+  if inactive>=2:
+   if final is not None and failed is None:
+    code=report(sha)
+    if code:return code
+    if final.get('status') in ('OWNER_CAP_REACHED_NO_NEW_DISPATCH','ACCOUNT_CAPACITY_BLOCKED_NO_SEND'):return 4
+    return 3 if final.get('failedTurns',0) or final.get('dependentNotSent',0) else 0
+   out('Служба остановилась без подтверждённого завершения. Не отправляйте запросы повторно; проверьте журнал: '+unit);return 2
+  nap(1.5)
+ out('Наблюдение завершено по времени; серверная служба не остановлена.');return 2
+def main():
+ if len(sys.argv)!=3 or not re.fullmatch('[0-9]{1,13}',sys.argv[2]) or not re.fullmatch('[a-f0-9]{40}',sys.argv[1]):return 2
+ sha=sys.argv[1];repo=RELEASES/sha;folder=repo/'tools/financial-agent-native'
+ if Path(__file__).resolve()!=folder/'watch-typed.py' or os.geteuid()!=0:return 2
+ print_now=lambda x:print(x,flush=True)
+ def report(s):
+  print_now('Подробные ответы и фактические расходы (чтение без повторной отправки):')
+  return subprocess.run(['/usr/bin/python3','-IB',str(folder/'quality-report.py'),s,SUITE,TRIAL],check=False).returncode
+ def run(cmd):return subprocess.run(cmd,capture_output=True,text=True,timeout=20,check=False)
+ try:return watch(sha,int(sys.argv[2]),run,time.sleep,time.monotonic,report,print_now)
+ except (BrokenPipeError,KeyboardInterrupt):return 0
+ except (subprocess.TimeoutExpired,OSError,ValueError):print_now('Ошибка наблюдения; серверная служба не изменялась.');return 2
+if __name__=='__main__':sys.exit(main())

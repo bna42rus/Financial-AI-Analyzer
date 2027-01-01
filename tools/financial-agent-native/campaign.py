@@ -39,7 +39,7 @@ def new_state(sha,pkg,trial,cap,slots,ds,manifest,evidence):
     return {'version':'cashneuro-native-agent-campaign/1','sha':sha,'package':pkg,'trial':trial,'capRub':cap,'slots':slots,'datasets':ds,'manifest':manifest,'evidence':evidence,'jobs':[],'closed':{},'blocked':False}
 def execute(st,suites,unit,io):
     cap=atoms(st['capRub']);maximum=unit*st['slots'];need(maximum>0,'AGENT_ZERO_QUOTE')
-    usable=('PASS','REVIEW') if (st.get('trial'),st.get('package'))in (('diag-advice-06','advice-v1'),('diag-field-07','field-v1'),('diag-route-08','route-v1'),('diag-authority-09','authority-v1'),('diag-evidence-10','evidence-v1'),('diag-independent-11','independent-v1'),('diag-context-12','context-v1'),('diag-memory-13','memory-v1')) else ('PASS',)
+    usable=('PASS','REVIEW') if (st.get('trial'),st.get('package'))in (('diag-advice-06','advice-v1'),('diag-field-07','field-v1'),('diag-route-08','route-v1'),('diag-authority-09','authority-v1'),('diag-evidence-10','evidence-v1'),('diag-independent-11','independent-v1'),('diag-context-12','context-v1'),('diag-memory-13','memory-v1'),('diag-typed-14','typed-v1')) else ('PASS',)
     while True:
         if io.cancelled():return {'status':'CANCELLED_NO_NEW_DISPATCH','formalAcceptance':False}
         j=next((x for x in st['jobs'] if x['state']!='closed'),None)
@@ -77,7 +77,7 @@ def execute(st,suites,unit,io):
                     j['turns'][ident]={'status':'send_requested'};io.save(st);io.send(j,chat,ident,t)
                     rec=io.report(j);obs=next(r for r in rec['results'] if r['id']==ident)
                 need(obs['state']=='reconciled' and int(rec['heldAtoms'])==0 and spent+int(rec['spentAtoms'])<=cap,'AGENT_ACCOUNTING_RECONCILIATION_REQUIRED')
-                result={**(io.grade_response(s['id'],ix+1,t,obs) if st.get('trial') in ('diag-advice-04','diag-advice-05','diag-advice-06') and st['package']=='advice-v1' or (st.get('trial'),st['package'])in (('diag-field-07','field-v1'),('diag-route-08','route-v1'),('diag-authority-09','authority-v1'),('diag-evidence-10','evidence-v1'),('diag-independent-11','independent-v1'),('diag-context-12','context-v1'),('diag-memory-13','memory-v1')) else grade(t,obs)),'case':s['id'],'turn':ix+1,'observed':obs};j['turns'][ident]=result;io.save(st);io.emit(result);failed=result['status'] not in usable
+                result={**(io.grade_response(s['id'],ix+1,t,obs) if st.get('trial') in ('diag-advice-04','diag-advice-05','diag-advice-06') and st['package']=='advice-v1' or (st.get('trial'),st['package'])in (('diag-field-07','field-v1'),('diag-route-08','route-v1'),('diag-authority-09','authority-v1'),('diag-evidence-10','evidence-v1'),('diag-independent-11','independent-v1'),('diag-context-12','context-v1'),('diag-memory-13','memory-v1'),('diag-typed-14','typed-v1')) else grade(t,obs)),'case':s['id'],'turn':ix+1,'observed':obs};j['turns'][ident]=result;io.save(st);io.emit(result);failed=result['status'] not in usable
         rec=io.report(j);need(int(rec['projectSpentAtoms'])==spent+int(rec['spentAtoms']) and int(rec['projectHeldAtoms'])==int(rec['heldAtoms'])==0 and all(r['state'] in ('reconciled','unseen') for r in rec['results']) and spent+int(rec['spentAtoms'])<=cap,'AGENT_ACCOUNTING_RECONCILIATION_REQUIRED')
         # Retire authorization and absent/skipped requests before the unused
         # headroom can be made available to another group.
@@ -107,7 +107,9 @@ def validate_root_plan(p,j,st,tariff,bound,picks,fixture,owner,now,*,targeted=Fa
     uid,gen,rev,gr,seal,parent,cohort=fixture;need(uid==owner and str(uuid.UUID(gen))==gen and str(uuid.UUID(st['campaignId']))==st['campaignId'] and str(uuid.UUID(j['run']))==j['run'] and j['run']!=st['campaignId'],'AGENT_FROZEN_DATASET_CHANGED')
     a=dt.datetime.fromisoformat(p['startsAt']);b=dt.datetime.fromisoformat(p['expiresAt'])
     need(dt.datetime.fromisoformat(st['campaignStartsAt'])<=a<=now<b<=dt.datetime.fromisoformat(st['campaignExpiresAt']) and b-a<=dt.timedelta(minutes=110,seconds=1),'AGENT_DRAFT_EXPIRED_NO_SEND')
-    if targeted and st.get('trial')=='diag-memory-13':
+    if targeted and st.get('trial')=='diag-typed-14':
+        need(st['package']=='typed-v1' and st['slots']==3 and st['capRub']=='90.00' and not st.get('webDigest') and 0<len(req)<=7 and j['ds'] in ('standard_ledger','credit_ledger') and st['questionCorpusSha256']=='1b7d47396e077ba0445c2049968cee53961ed04bff37b2accd83356dbfc71050','AGENT_TYPED_SCOPE_DENIED')
+    elif targeted and st.get('trial')=='diag-memory-13':
         need(st['package']=='memory-v1' and st['slots']==3 and st['capRub']=='90.00' and not st.get('webDigest') and 0<len(req)<=7 and j['ds'] in ('standard_ledger','credit_ledger') and st['questionCorpusSha256']=='18fc253d8be14774b9c16af4cdd8b661a1147b67751097d285f4a60a6509accc','AGENT_MEMORY_SCOPE_DENIED')
     elif targeted and st.get('trial')=='diag-context-12':
         need(st['package']=='context-v1' and st['slots']==3 and st['capRub']=='45.00' and not st.get('webDigest') and 0<len(req)<=3 and j['ds'] in ('standard_ledger','credit_ledger') and st['questionCorpusSha256']=='bf828cdb60d0a83224479d6470566216e43b4f4a851a3d47466ec0f8d5b5fad3','AGENT_CONTEXT_SCOPE_DENIED')

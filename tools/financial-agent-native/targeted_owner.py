@@ -5,7 +5,7 @@ from pathlib import Path
 TARGET='cashneuro-agent-targeted-diagnostic/1'
 def adapter(m,a):
  m.need(m.q==m.RELEASES/a.sha/'tools/financial-agent-native/staging_owner.py' and not m.hotfix and not m.installed,'TARGET_CURRENT_RELEASE_REQUIRED')
- memory13=a.package=='memory-v1';context12=a.package=='context-v1';independent=a.package=='independent-v1';evlane=a.package=='evidence-v1';authority=a.package=='authority-v1';route=a.package in ('route-v1','authority-v1','evidence-v1','independent-v1','context-v1','memory-v1');field=a.package=='field-v1';broad=route or field or a.package=='advice-v1'
+ typed14=a.package=='typed-v1';memory13=a.package=='memory-v1';context12=a.package=='context-v1';independent=a.package=='independent-v1';evlane=a.package=='evidence-v1';authority=a.package=='authority-v1';route=a.package in ('route-v1','authority-v1','evidence-v1','independent-v1','context-v1','memory-v1','typed-v1');field=a.package=='field-v1';broad=route or field or a.package=='advice-v1'
  gate=m.load(m.q.with_name('registered_target_gate.py' if broad else 'target_gate.py'))
  version=gate.spec(a.package)[2] if broad else gate.VERSION
  expected_tests=len(gate.spec(a.package)[0]) if broad else 5
@@ -13,7 +13,7 @@ def adapter(m,a):
     return gate.verify(tap,cases,a.package) if broad else gate.verify(tap,cases)
  class Target(m.Native):
     def grade_response(self,case,ix,turn,obs):
-        if route:return m.load(m.q.with_name('memory13.py' if memory13 else 'context12.py' if context12 else 'independent11.py' if independent else 'reason10.py' if evlane else 'authority09.py' if authority else 'route08.py')).grade(case,ix,turn,obs)
+        if route:return m.load(m.q.with_name('typed14.py' if typed14 else 'memory13.py' if memory13 else 'context12.py' if context12 else 'independent11.py' if independent else 'reason10.py' if evlane else 'authority09.py' if authority else 'route08.py')).grade(case,ix,turn,obs)
         if field:return m.load(m.q.with_name('field07.py')).grade(case,ix,turn,obs)
         m.need(broad and a.trial in ('diag-advice-04','diag-advice-05','diag-advice-06'),'AGENT_TARGETED_SCOPE_DENIED')
         if getattr(self,'recoveryOld',None) and case=='deadline-gap':
@@ -28,7 +28,7 @@ def adapter(m,a):
     def node(self,mode,obj):
         return super().node({'draft':'targeted-draft','report':'targeted-report'}.get(mode,mode),obj)
     def emit(self,r):
-        if getattr(self,'recoveryOld',None) or a.trial in ('diag-advice-06','diag-field-07','diag-route-08','diag-authority-09','diag-evidence-10','diag-independent-11','diag-context-12','diag-memory-13'):
+        if getattr(self,'recoveryOld',None) or a.trial in ('diag-advice-06','diag-field-07','diag-route-08','diag-authority-09','diag-evidence-10','diag-independent-11','diag-context-12','diag-memory-13','diag-typed-14'):
             o=r['observed'];return m.show({'case':r['case'],'turn':2 if getattr(self,'recoveryOld',None) and r['case']=='deadline-gap' else r['turn'],'status':r['status'],'calls':o['calls'],'spentRub':str(m.core.D(o['spentAtoms'])/m.core.ATOM),'privateAnswerSaved':True})
         return super().emit(r)
     def capacity(self,ds,remaining):
@@ -36,7 +36,7 @@ def adapter(m,a):
         if not broad:return base
         # A diagnostic grant binds at most four requests. Constrain planning
         # as well as root publication without changing the historical executor.
-        return min(base,((7 if ds=='standard_ledger' and 'distant-deposit' in remaining else 4) if memory13 else 3 if route else 2 if field else 4)*a.slots*int(self.node('unit',dict(price=self.price))['quoteAtoms']))
+        return min(base,((7 if ds=='standard_ledger' and 'distant-deposit' in remaining else 4) if memory13 or typed14 else 3 if route else 2 if field else 4)*a.slots*int(self.node('unit',dict(price=self.price))['quoteAtoms']))
     def inventory(self,ds,**scope):
         if ds=='empty_workspace' and getattr(self,'retainedCampaign',None):scope['retainedCampaign']=self.retainedCampaign
         return super().inventory(ds,**scope)
@@ -50,7 +50,7 @@ def adapter(m,a):
         m.need(m.sha(tap)==p['testLogSha256'] and verify(tap,self.cases)==p['rows'],'AGENT_TARGETED_TRANSCRIPT_INVALID')
         return h
     def evidence(self,preferred=None):
-        self.active();directory=m.private(m.private(m.STATE)/a.sha);marker=directory/('targeted-proof-index.json' if a.package=='smoke-v1' else 'targeted-memory-proof-index.json' if memory13 else 'targeted-context-proof-index.json' if context12 else 'targeted-independent-proof-index.json' if independent else 'targeted-evidence-proof-index.json' if evlane else 'targeted-authority-proof-index.json' if authority else 'targeted-route-proof-index.json' if route else 'targeted-field-proof-index.json' if field else 'targeted-advice-proof-index.json')
+        self.active();directory=m.private(m.private(m.STATE)/a.sha);marker=directory/('targeted-proof-index.json' if a.package=='smoke-v1' else 'targeted-typed-proof-index.json' if typed14 else 'targeted-memory-proof-index.json' if memory13 else 'targeted-context-proof-index.json' if context12 else 'targeted-independent-proof-index.json' if independent else 'targeted-evidence-proof-index.json' if evlane else 'targeted-authority-proof-index.json' if authority else 'targeted-route-proof-index.json' if route else 'targeted-field-proof-index.json' if field else 'targeted-advice-proof-index.json')
         fd=os.open(directory/'targeted-proof.lock',os.O_CREAT|os.O_NOFOLLOW|os.O_RDWR,0o600)
         try:
             try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -60,9 +60,9 @@ def adapter(m,a):
                 h=json.loads(m.read(marker))['proof']
                 try:return self.check_proof(h)
                 except ValueError as e:
-                    if str(e)!='AGENT_TARGETED_PROOF_EXPIRED' or a.mode!='prepare-fixtures' and not (a.trial in ('diag-advice-06','diag-field-07','diag-route-08','diag-authority-09','diag-evidence-10','diag-independent-11','diag-context-12','diag-memory-13') and a.mode=='run' and not self.file.exists()):raise
-            m.need(a.mode=='prepare-fixtures' or getattr(a,'recover',False) or a.trial in ('diag-advice-06','diag-field-07','diag-route-08','diag-authority-09','diag-evidence-10','diag-independent-11','diag-context-12','diag-memory-13') and a.mode=='run','AGENT_TARGETED_PROOF_REQUIRED')
-            m.show({'phase':'RUNNING_ISOLATED_TARGETED_TESTS','package':a.package,'registeredTurns':(20 if memory13 else 14 if context12 else 24 if independent else 8 if evlane else 11 if authority else 21 if route else 8 if field else 28 if broad else 14),'paidCalls':0,'formalAcceptance':False})
+                    if str(e)!='AGENT_TARGETED_PROOF_EXPIRED' or a.mode!='prepare-fixtures' and not (a.trial in ('diag-advice-06','diag-field-07','diag-route-08','diag-authority-09','diag-evidence-10','diag-independent-11','diag-context-12','diag-memory-13','diag-typed-14') and a.mode=='run' and not self.file.exists()):raise
+            m.need(a.mode=='prepare-fixtures' or getattr(a,'recover',False) or a.trial in ('diag-advice-06','diag-field-07','diag-route-08','diag-authority-09','diag-evidence-10','diag-independent-11','diag-context-12','diag-memory-13','diag-typed-14') and a.mode=='run','AGENT_TARGETED_PROOF_REQUIRED')
+            m.show({'phase':'RUNNING_ISOLATED_TARGETED_TESTS','package':a.package,'registeredTurns':(21 if typed14 else 20 if memory13 else 14 if context12 else 24 if independent else 8 if evlane else 11 if authority else 21 if route else 8 if field else 28 if broad else 14),'paidCalls':0,'formalAcceptance':False})
             tap,p=gate.isolated(self);self.active()
             m.write(directory/('targeted-log-'+p['testLogSha256']+'.json'),{'tap':tap.decode()},True)
             raw=(json.dumps(p,ensure_ascii=False,sort_keys=True,separators=(',',':'))+'\n').encode();h=m.sha(raw)
