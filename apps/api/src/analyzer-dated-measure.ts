@@ -29,3 +29,15 @@ export function datedMeasureOffer(env:Environment,periods:readonly Window[]){
  if(candidates.size!==1)return;const metric=readCapability.metrics.find(x=>candidates.has(x));if(!metric)return;
  return {label:analyzerLexicon.find(x=>x.family==='metric'&&x.key===metric)!.label+' · '+from+' — '+through,query:readCapability.parse({name:'query_finances',metric,grouping:'none',comparison:'none',filter:{from,through}}),exploratory:false as const};
 }
+
+/** An explicitly named budget is an independently scoped object, not a
+ * merchant or permission for the household ledger. The writer can select
+ * a registered view only for THIS literal name and THIS as-of date. */
+export function datedBudgetOffer(env:Environment){
+ if(conversationPolicy(env.question).deny||env.ledgerPartialRoles?.length||Object.keys(env.global.filter).some(k=>!['from','through'].includes(k)))return;
+ const q=env.question.normalize('NFKC').trim(),match=/^([^«»"!?;.]{1,100})\s+бюджет(?:а|у|е)?\s+[«"]([^«»"\n]{1,100})[»"]\s+на\s+(\d{4}-\d{2}-\d{2})[.!?]?$/iu.exec(q);if(!match)return;
+ const [op,...rest]=words(match[1]!);if(!op||!['покажи','покажите','проверь','проверьте','рассчитай','рассчитайте','оцени','оцените','выведи','выведите','сравни','сравните'].includes(op)||rest.some(w=>!/^(?:по|на|и|с|риск|риски|факт|план|лимит|превышени[ея]|остаток|прогноз|расходы|ориентир|недельный|неделю|исполнение|этого|моего)$/u.test(w)))return;
+ if(!match[2]!.trim()||match[2]!.length>100)return;const date=match[3]!;
+ if(!Number.isFinite(Date.parse(date))||new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date||env.global.filter.from&&date<env.global.filter.from||env.global.filter.through&&date>env.global.filter.through)return;
+ return {name:match[2]!,date};
+}

@@ -1,4 +1,4 @@
-import {datedMeasureOffer} from './analyzer-dated-measure.ts';
+import {datedMeasureOffer,datedBudgetOffer} from './analyzer-dated-measure.ts';
 import {selectorBody,selectableRead,fromSourceSelection,type SourceReadArgs} from './analyzer-agent-selection.ts';
 import {assembleRecall,visibleMemory} from './analyzer-agent-recall.ts';
 import {chatPolicy,memoryWireSizes,type PublicMemory} from '../../../packages/analyzer/src/agent/dialogue-memory.ts';
@@ -228,8 +228,9 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  }
  const recall=!muteChat&&!registryOnly&&!priv.reset&&!hideWords?assembleRecall(state,e,{userOnly,allowPublished,periods:input.selectedPriorWindow?[]:input.periods,declinesLedger:declined||!!evidence.generic||!!evidence.unavailable,known:input.known,oldInputs:[...priorInputs.map(knownInput),...priorCalculation],readUserText:id=>ctx.within(async db=>{const r=(await db.query<{question:string}>('SELECT question FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2 AND id=$3 FOR KEY SHARE',[basis.ownerId,basis.chatId,id])).rows[0];if(!r)throw Error('DEPENDENCY_UNAVAILABLE');return r.question;}),link:ids=>ctx.within(db=>persistAgentLineage(db,basis,{transactionIds:[],fileIds:[],messageIds:ids}))}):undefined;
  const inputSources=new Map<string,typeof input.known[number]>();
+ const budgetScope=!input.privateReadsDeclined&&!registryOnly&&!input.inherited&&!input.inheritedBlocked&&!chatDeny?datedBudgetOffer(e):undefined;
  const tools=assembleAgentTools({basis,state,inputSources,knownForCalculation:input.known,recallAdapters:recall?.adapters,rememberRead,resolveSource:sourceResolver,priorCalculation,priorInputs,priorDisplayed,...(lateral?{planOnly:{question:e.question}}:{}),...(explicitProposal?{explicitProposal}:{}),environment:e,periodCandidates:input.selectedPriorWindow?[]:input.periods,issuedQueries:input.issuedQueries,within:ctx.within,calendar:ctx.calendar,questionDate:e.date,mixedSummary,allowHousehold:household,allowObligations:!input.privateReadsDeclined&&(household||registryOnly&&!Object.keys(e.global.filter).length)?true:undefined,allowHistory:!chatDeny&&!registryOnly&&!unresolvedScope&&!evidence.unavailable&&!evidence.generic&&(!!input.previous||/(?:предыдущ|прошл(?:ый|ого) расч[её]т)/iu.test(e.question)),
-  allowBudget:household?()=>true:undefined,reference:true,...(web&&policy.maxExternalRequests?{web:{config:web,deadline,maxTransfers:policy.maxExternalRequests}}:{}),scenarios:true,guard:async()=>ctx.within(async()=>basis),
+  budgetScope,allowBudget:budgetScope?r=>r.names?.length===1&&r.names[0]===budgetScope.name&&r.date===budgetScope.date&&!r.relatedMonth:household?()=>true:undefined,reference:true,...(web&&policy.maxExternalRequests?{web:{config:web,deadline,maxTransfers:policy.maxExternalRequests}}:{}),scenarios:true,guard:async()=>ctx.within(async()=>basis),
   keepLineage:async(l,db)=>{await persistAgentLineage(db,basis,l);for(const id of l.transactionIds)deps.add(id);},
   ground:(args,c,cited)=>{
    if(args.kind==='financial_expression'){

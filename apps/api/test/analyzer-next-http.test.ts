@@ -8932,3 +8932,14 @@ test('M19X: assigning a literal to this calculation is not permission to relabel
  assert.equal(allowed('Цена 18000 рублей.',money,'principalRubles',{known:[{...money,field:'priceRubles',quote:'Цена 18000 рублей'}]}),false);assert.equal(allowed('Есть 18000 рублей.',money,'principalRubles',{value:'1799900'}),false);
  for(const sourceKind of ['ledger','calculation'])assert.equal(allowed('Есть 18000 рублей.',money,'principalRubles',{sourceKind}),false);
 });
+test('M19X: selected budget views preserve distinct dates, estimate roles and amounts at the native agent HTTP entry',async()=>{
+ const name='Учебный бюджет',id=randomUUID();await pg.owner.query("INSERT INTO finance.budget(user_id,id,name,definition,limits) VALUES('first',$1,$2,$3,$4)",[id,name,JSON.stringify({filter:{accountIds:[account]},basis:'net',period:{kind:'fixed',from:'2026-09-01',through:'2026-09-30'},timezone:'Europe/Moscow'}),JSON.stringify([{from:'2026-09-01',limitMinor:'40000'}])]);
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});try{
+  for(const view of ['forecast','weekly'] as const){
+   let done=false;const seen:any[]=[];const date='2026-09-15';agentResponder=w=>{seen.push({schemas:w.schemas.map((d:any)=>d.tool),scope:w.evidenceState,results:w.results,facts:w.confirmed.map((f:any)=>[f.outputKey,f.value,f.period,f.coverage]),issue:w.wireCorrection});if(!w.step){assert.ok(w.schemas.some((v:any)=>v.tool==='analytics.read'));return {kind:'tools',calls:[{tool:'analytics.read',args:{names:[name],date,view}}]};}
+    const f=w.confirmed.find((f:any)=>f.outputKey==='budget1_'+view);assert.ok(f,JSON.stringify(w.results));assert.equal(f.coverage,'conditional');assert.deepEqual(f.period,{from:'2026-09-01',through:'2026-09-30'});assert.equal(f.value,view==='forecast'?'493.80':'71.44');
+    const limit=w.confirmed.find((f:any)=>f.outputKey==='budget1_limit');assert.equal(limit.coverage,'exact');assert.equal(f.meaning,'forecast');done=true;return {kind:'finish',parts:[{type:'fact',ref:f.ref}]};};
+   const q=(view==='forecast'?'Оцени риск превышения бюджета':'Оцени недельный ориентир бюджета')+' «'+name+'» на '+date;const r=await run({...await body(),text:q},app);assert.equal(r.statusCode,200,JSON.stringify(seen)+' '+r.body);assert.ok(done,JSON.stringify(seen)+' '+r.body);
+  }
+ }finally{await app.close();}
+});

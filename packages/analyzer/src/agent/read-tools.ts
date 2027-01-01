@@ -41,7 +41,7 @@ export class LedgerScopeBook{
 }
 const {overrunOnly:_legacyOverrun,...budgetArgs}=budgetScopedReadSchema.properties;
 const viewSchema={...budgetScopedReadSchema,properties:{...budgetArgs,view:{type:'string',enum:[...budgetViews]}},required:['view']};
-export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:Ports,allowedBudget:(r:BudgetTaskRequest)=>boolean):ToolAdapter[]{
+export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:Ports,allowedBudget:(r:BudgetTaskRequest)=>boolean,budgetScope?:{name:string;date:string}):ToolAdapter[]{
  const adapters:ToolAdapter[]=[];
  if(ports.ledger){
   const read=ports.ledger,scopes=book.handles(basis);
@@ -97,8 +97,9 @@ export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:P
   }
  }
  if(ports.budgets){const read=ports.budgets;
-  adapters.push({descriptor:{id:'analytics.read',version:'1',title:'Исполнение бюджетов',description:'Чтение выбранных бюджетов и их показателей; прогноз не является фактически потраченной суммой.',effect:'read',inputSchema:viewSchema,outputSchema:resultSummary},
-   parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)refuse('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,viewSchema);
+  const shape=budgetScope?{type:'object',additionalProperties:false,properties:{view:{type:'string',enum:[...budgetViews]},names:{type:'array',minItems:1,maxItems:1,items:{type:'string',enum:[budgetScope.name]}},date:{type:'string',enum:[budgetScope.date]}},required:['view','names','date']}:viewSchema;
+  adapters.push({descriptor:{id:'analytics.read',version:'1',title:'Исполнение бюджетов',description:'Чтение выбранных бюджетов и их показателей; прогноз не является фактически потраченной суммой.',effect:'read',inputSchema:shape,outputSchema:resultSummary},
+   parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)refuse('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,shape);
     const r=structuredClone(c.args) as BudgetTaskRequest;if(r.date)dateFact({precision:'day',date:r.date});
     if(!allowedBudget(r))throw new TypeError('AGENT_BUDGET_SCOPE_DENIED');return r;
    },async execute(raw){
@@ -107,8 +108,23 @@ export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:P
     if(!result.items.length)return empty('AGENT_NO_BUDGET_DATA');
     // Without a separately verified statement window actual spending is a
     // booked-data subtotal, not proof of total personal spending.
-    const facts=sectionFacts({index:1,label:'Бюджет',budgets:result}).map(f=>fact(f,'partial'));
-    return {status:'partial',facts,warnings:['AGENT_LEDGER_COVERAGE_PARTIAL']};
+    if(result.view&&result.view!==r.view)refuse('AGENT_BUDGET_VIEW_MISMATCH');
+    const facts:NewFact[]=sectionFacts({index:1,label:'Бюджет',budgets:result}).map(f=>{
+     const out=fact(f,'partial'),m=/^budget([1-9]\d*)_(limit|used|remaining|over)$/u.exec(out.outputKey??''),item=m&&result.items[Number(m[1])-1];
+     if(!m||!item){out.coverage='exact';return out;}
+     // Dates belong to the individual saved budget, not to a shared headline.
+     out.label=out.label.slice(0,160);out.scopeLabel=item.name.slice(0,120);out.period={from:item.period.from,through:item.period.through};
+     if(m[2]==='limit'){out.coverage='exact';out.meaning='input';}if(m[2]==='remaining')out.label=item.name.slice(0,100)+' · остаток лимита бюджета';return out;});
+    let missing=false;
+    for(const [i,b] of result.items.slice(0,10).entries()){
+     const label=b.name.slice(0,85),period={from:b.period.from,through:b.period.through};
+     const amount=(key:string,description:string,value:string)=>facts.push({outputKey:'budget'+(i+1)+'_'+key,label:label+' · '+description,scopeLabel:label,period,value,unit:'money',meaning:'forecast',coverage:'conditional',sourceKind:'ledger',dependencies:[],sourceRefs:[]});
+     if((r.view==='forecast'||r.view==='weekly')&&b.scenarioQuality){
+      const c=b.scenarioQuality;facts.push({outputKey:'budget'+(i+1)+'_coverage',label:label+' · сверка данных для оценки',scopeLabel:label,period:{from:c.from,through:c.through},value:({reconciled:'Указанный интервал сверён',partial:'Часть данных за интервал не сверена',unverified:'Полнота данных за интервал не подтверждена'})[c.status],unit:'text',coverage:'partial',sourceKind:'ledger',dependencies:[],sourceRefs:[]});}
+     if(r.view==='forecast'){if(b.projection){amount('forecast','условный прогноз расходов на конец периода (на '+b.projection.asOf+')',b.projection.projectedMinor);amount('forecast_over','возможное превышение к концу периода',b.projection.overMinor);}else missing=true;}
+     if(r.view==='weekly'){if(b.weeklyMinor!==undefined)amount('weekly','ориентир на следующие семь дней или до конца периода',b.weeklyMinor);else missing=true;}
+    }
+    return {status:'partial',facts,warnings:['AGENT_LEDGER_COVERAGE_PARTIAL',...(result.items.length>10?['AGENT_TRUNCATED']:[]),...(r.view==='forecast'||r.view==='weekly'?['AGENT_BUDGET_ORIENTATIONS_NOT_ACTUAL']:[]),...(missing?['AGENT_REQUESTED_BUDGET_VIEW_INCOMPLETE']:[])]};
    }});
  }
  return adapters;

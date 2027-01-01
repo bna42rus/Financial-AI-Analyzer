@@ -30,10 +30,10 @@ export function historyAdapter(basis:AgentBasis,state:State):ToolAdapter|null{
   parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)reject('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,input);return c.args.result;},
   async execute(h){const old=saved.find(r=>r.handle===h);if(!old)throw new TypeError('AGENT_HISTORY_UNKNOWN');
    const stale=old.dataRevision!==basis.dataRevision;
-   const facts=sectionFacts(old.kind==='calculation'?{index:1,label:'Сохранённый расчёт',calculation:old.result}:
-    {index:1,label:'По сохранённым операциям',answer:{mode:'deterministic',text:'',registryVersion:'',query:old.node.query,result:old.result}})
-    .slice(0,32).map((f):NewFact=>({label:f.label,value:f.value,unit:f.unit,...(old.kind==='read'&&old.node.query.filter.from&&old.node.query.filter.through?{period:{from:old.node.query.filter.from,through:old.node.query.filter.through}}:{}),coverage:old.kind==='calculation'?'conditional':'partial',sourceKind:old.kind==='calculation'?'calculation':'ledger',sourceRefs:[],dependencies:[]}));
-   return {status:'partial',facts,warnings:[stale?'AGENT_HISTORICAL_REVISION':'AGENT_SAVED_RESULT']};
+   const savedFacts=sectionFacts(old.kind==='calculation'?{index:1,label:'Сохранённый расчёт',calculation:old.result}:
+    {index:1,label:'По сохранённым операциям',answer:{mode:'deterministic',text:'',registryVersion:'',query:old.node.query,result:old.result}});
+   const facts=savedFacts.slice(0,32).map((f):NewFact=>({...(old.kind==='calculation'?{calculatorKind:old.result.kind}:{}),outputKey:f.ref.slice('s1.'.length),label:f.label,value:f.value,unit:f.unit,...(old.kind==='read'&&old.node.query.filter.from&&old.node.query.filter.through?{period:{from:old.node.query.filter.from,through:old.node.query.filter.through}}:{}),coverage:old.kind==='calculation'?'conditional':'partial',sourceKind:old.kind==='calculation'?'calculation':'ledger',sourceRefs:[],dependencies:[]}));
+   return {status:'partial',facts,warnings:[stale?'AGENT_HISTORICAL_REVISION':'AGENT_SAVED_RESULT',...(savedFacts.length>32?['AGENT_TRUNCATED']:[])]};
   }};
 }
 /** Only the server can mint an offer after normal intent/selection/rights

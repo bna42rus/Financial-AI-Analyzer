@@ -36,7 +36,12 @@ class Prism(unittest.TestCase):
   c=json.loads((HERE/'prism18.json').read_bytes())['datasets'];texts=[t['text'] for d in ('credit_ledger','goal_history') for x in c[d] for t in x['turns']]
   self.assertEqual(len(set(texts)),20);self.assertEqual(len(c['credit_ledger']),2);self.assertEqual(H((HERE/'prism18.json').read_bytes()),A.PIN)
   for p in HERE.glob('*.json'):
-   if p.name!='prism18.json':self.assertFalse(any(json.dumps(t,ensure_ascii=False) in p.read_text() for t in texts))
+   if p.name=='audit19.json':
+    # Successor explicitly replays four observed requests plus the unexecuted
+    # basket follow-up. No other overlap is allowed; M18's original 20 stay pinned.
+    later=json.loads(p.read_bytes())['datasets'];rows={t['text'] for cs in later.values() for sc in cs for t in sc['turns']}
+    self.assertEqual({(sc['id'],i) for cs in c.values() for sc in cs for i,t in enumerate(sc['turns'],1) if t['text'] in rows},{('mixed-loan',1),('interest-vs-basis',1),('inflation-relations',1),('inflation-relations',2),('reference-not-offer',1)})
+   elif p.name!='prism18.json':self.assertFalse(any(json.dumps(t,ensure_ascii=False) in p.read_text() for t in texts))
 
  def test_exact_update_and_watch_use_the_same_detached_lane(self):
   import os

@@ -87,7 +87,7 @@ export function assembleAgentTools(input:Input){
       // Compatibility only: no invented origin, stale/user-equivalent-but-
       // unrelated fact, hypothesis, ledger value, duplicate occurrence or
       // conflicting scalar may be normalised to an already-issued reference.
-      if(!k||k.conditional||k.estimate||v.conditional||f.sourceKind!=='user'||f.coverage!=='exact'||!f.bindFields?.includes(field)||k.unit!==f.unit||k.value!==f.value||ks?.length!==1||vs.length!==1)return error('AGENT_CALC_REF_ALREADY_SOURCED');
+      if(!k||k.conditional||k.estimate||v.conditional||f.sourceKind!=='user'||f.coverage!=='exact'||!(f.bindFields?.includes(field)||requestOperand(f,field,a.kind))||k.unit!==f.unit||k.value!==f.value||ks?.length!==1||vs.length!==1)return error('AGENT_CALC_REF_ALREADY_SOURCED');
       const x=ks[0]!,y=vs[0]!;if(!(x.start<=y.start&&x.end>=y.end||y.start<=x.start&&y.end>=x.end))return error('AGENT_CALC_REF_QUOTE_CONFLICT');
       bound.add(field);
      }
