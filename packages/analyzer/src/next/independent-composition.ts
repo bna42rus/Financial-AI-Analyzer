@@ -72,7 +72,7 @@ export function dependentCompositionSignal(question:string,limit=5):boolean{
 export const nowDiscourseParticle='теперь';
 
 /** Explicit abandonment is never inferred from a bare value. */
-const freshTaskPrefix=/^(?:(?:без ии)[.!?;,:]\s*)?(?:(?:начнем )?новый (?:вопрос|расчет|отчет)|новая (?:тема|задача)|отдельная задача)\s*[:,]\s*(?=\S)/iu;
+const freshTaskPrefix=/^(?:(?:без ии)[.!?;,:]\s*)?(?:(?:начнем )?новый (?:вопрос|запрос|расчет|отчет)|новая (?:тема|задача)|отдельная задача)\s*[:,]\s*(?=\S)/iu;
 export function explicitNewCompositionTask(question:string):boolean{
  return freshTaskPrefix.test(question.trim().replace(/ё/giu,'е'));
 }

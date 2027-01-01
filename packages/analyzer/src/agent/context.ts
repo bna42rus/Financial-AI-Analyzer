@@ -104,7 +104,7 @@ export function prepareAgentContext(env:Environment,memo?:AgentMemo,lockedQuery?
   add(label+' · '+w.label,{name:'query_finances',metric,grouping:'none',comparison:'none',filter});
   add(label+' по месяцам · '+w.label,{name:'query_finances',metric,grouping:'time',comparison:'none',filter});
  }
- let inheritedBlocked=!!memo?.selection&&!inherited&&!access.reset&&!lockedQuery;
+ let inheritedBlocked=!!(memo?.scopeNotReusable||memo?.selection&&!inherited)&&!access.reset&&!lockedQuery;
  if(inheritedBlocked)queryList.length=0;
  if(inherited){if(!fresh){queryList.length=0;inheritedBlocked=true;}else{
   const filters=Object.entries(inherited.filter).filter(([k])=>k!=='from'&&k!=='through');

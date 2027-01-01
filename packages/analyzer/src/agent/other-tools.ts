@@ -13,7 +13,7 @@ export function obligationAdapter(basis:AgentBasis,read:()=>Promise<ObligationBo
   parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)reject('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,emptySchema);return null;},
   async execute(){const book=await read();if(book.generation!==basis.generation)reject('AGENT_BASIS_CHANGED');
    const active=book.entries.filter(e=>e.enabled&&e.entry.kind==='mandatory');
-   if(!active.length)return {status:'unavailable',facts:[],warnings:['AGENT_NO_RECORDED_OBLIGATIONS']};
+   if(!active.length)return {status:'ok',facts:[{label:'Записанные активные обязательные платежи',outputKey:'recorded_obligation_count',meaning:'observation',unit:'count',value:'0',sourceKind:'ledger',coverage:'exact',dependencies:[],sourceRefs:[]}],warnings:['AGENT_NO_RECORDED_OBLIGATIONS']};
    const facts:NewFact[]=active.slice(0,12).flatMap(({entry:e})=>[
     {meaning:'liability',label:'Сумма по записи: '+e.label,value:calculatorRublesMinor(e.amountRubles),unit:'money',coverage:'conditional',sourceKind:'ledger',dependencies:[],sourceRefs:[]},
     {label:'Первая дата: '+e.label,value:e.firstDate,unit:'date',coverage:'exact',sourceKind:'ledger',dependencies:[],sourceRefs:[]},

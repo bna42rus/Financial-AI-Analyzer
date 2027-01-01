@@ -6,8 +6,9 @@ export function conversationPolicy(question:string){
  const reset=/(?:^|[.!?;]\s*)(?:(?:а )?теперь )?(?:нов(?:ый|ая|ое) (?:вопрос|запрос|тема|задача)|другая (?:тема|задача)|отмена|забудь|начнем (?:сначала|заново))(?=$|[\s:,.!?;])/u.test(s);
  const privateN='(?:истори|операци|выписк|запис|личн[а-я]* данн|мо[а-я]* данн|финансов[а-я]* данн|данн[а-я]* (?:сч[её]т|профил|аккаунт))';
  const negative='(?:не (?:надо |нужно |следует |хочу |нужн[а-я]* )?(?:использ|чита|бери|брать|запраш|смотр|учитыва|брат|открыва|обраща|трога|анализир|подтяг|заглядыва)|без (?:обращения|доступа|использования|учета))';
- const deny=new RegExp(negative+'[^.!?;]{0,44}'+privateN+'|'+privateN+'[^.!?;]{0,44}'+negative+'|без (?:(?:мо[а-я]*|наших|личных) )?'+privateN,'u').test(s);
- return {reset,deny};
+ const deny=/(?:^|[.!?;:,]\s*)без новых (?:личных )?чтений(?:[.!?;:,]|$)/u.test(s)||new RegExp(negative+'[^.!?;]{0,44}'+privateN+'|'+privateN+'[^.!?;]{0,44}'+negative+'|без (?:(?:мо[а-я]*|наших|личных) )?'+privateN,'u').test(s);
+ const onlyObligations=/(?:^|[.!?;:]\s*)(?:учитывай|учти|проверь|возьми|используй)(?:те)? только (?:(?:известные|записанные|сохраненные) )?обязательства(?=$|[.!?,;:]| и не меняй)/u.test(s);
+ return {reset,deny,onlyObligations};
 }
 // Never send a previous answer, ledger values, query handles, URLs or IDs as
 // an unbound topic. This is a bounded excerpt of a USER message, not a basis

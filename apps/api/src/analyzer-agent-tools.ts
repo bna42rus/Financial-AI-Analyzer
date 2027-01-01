@@ -32,7 +32,7 @@ export function observedCreditParts(ops:readonly OperationRow[],total:string):Am
  * Data never comes from model-supplied identities. The caller must retain
  * lineage (privately) for final publication and source erasure. */
 export function assembleOwnedAgentReads(input:{basis:AgentBasis;book:LedgerScopeBook;calendar:{now:Date;timezone:string};within:Within;
- keepLineage:(l:Lineage,db:PoolClient)=>void|Promise<void>;allowObligations?:true;allowBudget?:(r:BudgetTaskRequest)=>boolean}){
+ rememberRead?:(query:import('../../../packages/analyzer/src/registry.ts').Query)=>void;keepLineage:(l:Lineage,db:PoolClient)=>void|Promise<void>;allowObligations?:true;allowBudget?:(r:BudgetTaskRequest)=>boolean}){
  const {basis,book,calendar,within,keepLineage}=input;
  const adapters=nativeReadAdapters(basis,book,{
   ledger:query=>within(async db=>{
@@ -51,7 +51,7 @@ export function assembleOwnedAgentReads(input:{basis:AgentBasis;book:LedgerScope
       c.accounts.every(a=>a.coveredDays===days&&!a.uncovered.length&&!a.balanceConflictFiles);
     }
    }
-   await keepLineage({transactionIds:dependencyIds,fileIds:files},db);
+   await keepLineage({transactionIds:dependencyIds,fileIds:files},db);input.rememberRead?.(query);
    // Preserve the native selector; do not aggregate connected lineage rows.
    const f=query.filter,eligible=query.metric==='loan_payments'&&query.grouping==='none'&&query.comparison==='none'&&!query.options&&f.kind==='loan_payment'&&Object.keys(f).every(k=>k==='kind'||k==='from'||k==='through');
    const parts=eligible&&answer.result?observedCreditParts(createOperationSelector(dataset.operations,dataset.state)(f),answer.result.totals.loan_payments??''):undefined;

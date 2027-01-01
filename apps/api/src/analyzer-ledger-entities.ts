@@ -1,5 +1,5 @@
 import {hasAdditionalAction} from './analyzer-next-clause.ts';
-import {runtimeDependencySignal,independentActionClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {runtimeDependencySignal,independentActionClauses,explicitNewTaskBody} from '../../../packages/analyzer/src/next/independent-composition.ts';
 /** Source-grounded, positive single-read scopes. The local catalogue never leaves the server.
  * A fuzzy name can produce a question, never a filter. Unconsumed prose is not proof. */
 import type {PoolClient} from 'pg';
@@ -43,7 +43,7 @@ const incomeHead=(h:RegExpExecArray|null)=>!!h&&(/доход/iu.test(h[0])||inco
 // An initial calendar expression and an AND between positive operands are syntax,
 // not evidence: segment() still consumes every token and certifies the original date.
 const possibleFront=/^((?:За|В|С) [^,;!?\n]{1,100}?)(?:,\s*|\s+)(?=(?:покажи|посчитай|выведи|найди|расходы|доходы|траты)\s)/iu;
-export function maybeEntityRead(q:string){return q.length<=520&&!/[;\n]/u.test(q)&&(head.test(q)||possibleFront.test(q));}
+export function maybeEntityRead(q:string){q=readEnvelope(q)?.body??q;return q.length<=520&&!/[;\n]/u.test(q)&&(head.test(q)||possibleFront.test(q));}
 // Operator-maintained merchant aliases may suggest a name, but a merchant can
 // bind only if that exact canonical label also exists among THIS owner's rows.
 function catalogMerchantName(s:string){
@@ -156,8 +156,14 @@ const typedRole=(s:string):Role=>/категори/iu.test(s)?'categories':/ба
 // A display request is not a financial operand. Only a separate, fully
 // consumed sentence giving one scalar display qualifies; keep the original
 // text for binding/authority. Any other suffix remains unconsumed.
+export function readEnvelope(q:string){
+ const clean=q.trim(),reset=explicitNewTaskBody(clean);
+ if(reset&&!/^без ии/iu.test(clean))return {body:reset,mode:'reset' as const};
+ const c=/^(?:а теперь|теперь),?\s+(?=(?:посчитай|покажи|выведи|найди|сколько|расходы|траты|доходы)\s)/iu.exec(clean);
+ return c?{body:clean.slice(c[0].length),mode:'continue' as const}:null;
+}
 export function scalarDisplayClause(q:string){
- const m=/^([^!?;.\n]+)[.?!]\s+(?:(?:нужна|покажи(?:те)?|выведи(?:те)?)\s+(?:только|лишь)\s+(?:сумм[ау]|итог)(?:\s+(?:за|по)\s+(эту категорию|этой категории))?|(?:ответь(?:те)?|покажи(?:те)?)\s+одним числом)[.!]?$/iu.exec(q.trim());
+ const m=/^([^!?;.\n]+)[.?!]\s+(?:(?:нужна|покажи(?:те)?|выведи(?:те)?)\s+(?:только|лишь)\s+(?:сумм[ау]|итог)(?:\s+(?:за|по)\s+(эту категорию|этой категории))?|(?:ответь(?:те)?|покажи(?:те)?)\s+одним числом|(?:дай|дайте|покажи(?:те)?|выведи(?:те)?)\s+(?:итог|ответ)\s+одной суммой)[.!]?$/iu.exec(q.trim());
  return m?{body:m[1]!,requiresCategory:!!m[2]}:null;
 }
 function segment(q:string,env:Environment,d:Directory,legacy=false){
@@ -256,8 +262,8 @@ function partialLiterals(q:string,date:string):Clause[]{
  }
  return facts;
 }
-export type ScopePlan={status:'ready';complete:boolean;intent:Read;entries:Entry[];directory:Directory;locked:LedgerFact[];hints:Record<string,unknown>;bindings:NonNullable<Environment['readEntityBindings']>};
-export type LookupReason='no_exact_visible_match'|'multiple_visible_matches'|'incomplete_catalog'|'unclear_combination'|'metric_missing'|'period_year_unresolved';
+export type ScopePlan={envelope?:{body:string;mode:'continue'|'reset'};status:'ready';complete:boolean;intent:Read;entries:Entry[];directory:Directory;locked:LedgerFact[];hints:Record<string,unknown>;bindings:NonNullable<Environment['readEntityBindings']>};
+export type LookupReason='prior_scope_not_bound'|'no_exact_visible_match'|'multiple_visible_matches'|'incomplete_catalog'|'unclear_combination'|'metric_missing'|'period_year_unresolved';
 export type ScopeQuestion={status:'ask';reason:LookupReason;text:string;options:EntityOffer[]};
 // An operation owns the grammatical space outside its typed operands. Do not invent
 // a global single-read scope for a report or feed a numerator to its denominator.
@@ -273,6 +279,13 @@ export function ledgerOperationFrame(q:string,date:string){
 }
 export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:EntityOffer[]=[],legacy=false,
  task=legacy?null:ledgerOperationFrame(env.question,env.date)):ScopePlan|ScopeQuestion|OperationBindings|null{
+ const frame=!legacy&&!selected.length?readEnvelope(env.question):null;
+ if(frame&&!readEnvelope(frame.body)){
+  // No arbitrary prefix/suffix removal: the complete inner clause still has to
+  // account for all financial conditions, and the original question stays sealed.
+  const inner=planLedgerEntities({...env,question:frame.body},x,[],false);
+  if(inner?.status==='ready'&&inner.complete)return {...inner,envelope:frame,bindings:{...inner.bindings,question:env.question}};
+ }
  if(task==='no_entity_operands')return null;
  const candidate=maybeEntityRead(env.question)&&(!legacy||legacyHead.test(env.question));
  if(!task&&!candidate&&!ledgerNamedEvidenceSignal(env.question))return null;
@@ -344,14 +357,32 @@ export function proveCompleteLedger(plan:ScopePlan,env:Environment,state:State){
   // The exact suffix has already been consumed and represented by 'short'.
   // Compile only the attested financial operands so an imperative display
   // instruction is not a second transaction. Keep the original in storage.
-  const display=plan.intent.presentation.detail==='short'&&env.question===plan.bindings.question&&scalarDisplayClause(env.question);
-  const compiledEnv=display?{...env,question:display.body,readEntityBindings:{...plan.bindings,question:display.body}}:env;
+  if(plan.bindings.question!==env.question)return null;
+  const text=plan.envelope?.body??env.question,display=plan.intent.presentation.detail==='short'&&scalarDisplayClause(text);
+  const core=display?display.body:text;
+  const compiledEnv={...env,question:core,readEntityBindings:{...plan.bindings,question:core}};
   const c=compileTask(state,compiledEnv,plan.intent),p=c.preparation;
   if(p.status!=='ready'||p.task.kind!=='read')return null;
   const q=p.task.node.query;
   if(q.metric!==plan.intent.parameters.metric||q.grouping!=='none'||q.comparison!=='none')return null;
+  const prior=plan.envelope?.mode==='continue'?priorReadFilter(state,env):undefined;
+  if(prior===null)return null;
+  if(prior){
+   // Families are explicit: an upper limit replaces the former lower limit;
+   // an omitted bank/leaf/period is never removed just by saying "теперь".
+   const has=(k:string)=>k==='amountFrom'||k==='amountThrough'?q.filter.amountThrough!==undefined||q.filter.amountFrom!==undefined:Object.hasOwn(q.filter,k);
+   if(Object.keys(prior).some(k=>!has(k)))return null;
+  }
   return matchesLockedRead(plan,q)?c:null;
  }catch{return null;}
+}
+export function priorReadFilter(state:State,env:Environment):OperationsFilter|null|undefined{
+ const a=state.agentLast,l=state.localUserTopic,topic=a??l;
+ if(!topic)return;
+ const old=a?.selection?.filter??(!a&&l?(()=>{const t=state.history.find(v=>v.handle===state.active&&v.requestId===l.requestId);return t?.kind==='read'?t.node.query.filter:undefined;})():undefined);
+ if(!old)return;
+ if(topic.privateReadsDeclined||topic.dataRevision!==env.dataRevision||topic.accessRevision!==env.accessRevision||topic.globalRevision!==env.global.revision||topic.date!==env.date)return null;
+ return structuredClone(old);
 }
 function matchesLockedRead(plan:ScopePlan,q:Extract<import('../../../packages/analyzer/src/next/tasks.ts').Prepared,{kind:'read'}>['node']['query']){
   const f=q.filter as Record<string,unknown>;

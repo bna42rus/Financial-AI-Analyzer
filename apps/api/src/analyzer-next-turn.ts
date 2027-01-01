@@ -41,7 +41,7 @@ import {localReportIntent,resolveNamedReportFrame,localComposedReadClarification
 import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
 import {bankProductLookupQuestion,bankLookupOutOfScopeText} from '../../../packages/analyzer/src/next/market-only-scope.ts';
 import {localSourceIntent} from '../../../packages/analyzer/src/next/local-source.ts';
-import {ledgerNamedEvidenceSignal,ledgerOperationFrame,maybeEntityRead,planLedgerEntities,bindLedgerRead,type ExtraEntities,type EntityOffer} from './analyzer-ledger-entities.ts';
+import {ledgerNamedEvidenceSignal,ledgerOperationFrame,maybeEntityRead,priorReadFilter,planLedgerEntities,bindLedgerRead,type ExtraEntities,type EntityOffer} from './analyzer-ledger-entities.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {conceptDialogue} from '../../../packages/analyzer/src/next/concept-dialogue.ts';
 import {courtesyText} from '../../../packages/analyzer/src/next/courtesy.ts';
@@ -170,6 +170,12 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const namedOperation=!hasRoute&&localText===env.question?ledgerOperationFrame(localText,env.date):null;
   const roleScope=namedOperation!=='no_entity_operands'&&additional?.entityNames&&!freshCheckpoint.pending&&!freshCheckpoint.running&&!freshCheckpoint.failure&&(namedOperation||maybeEntityRead(localText)||ledgerNamedEvidenceSignal(localText))&&
    localText===env.question?planLedgerEntities(env,await names(),affirmed,hasRoute,namedOperation):null;
+  if(roleScope?.status==='ready'&&roleScope.envelope?.mode==='continue'&&initialState&&
+   priorReadFilter(initialState,env)&&initialState.localUserTopic&&initialState.history.some(h=>h.kind==='read'&&h.handle===initialState.active&&h.requestId===initialState.localUserTopic!.requestId)){
+   // The native compiler replaces only the named condition families and pins the
+   // rest to this exact previous task. Do not manufacture a mutable global filter.
+   roleScope.intent={...roleScope.intent,binding:{mode:'continue',conditions:'pin'}};
+  }
   if(roleScope?.status==='ask'){
    await authorize();recordRoutingTime();
    // An unmatched mention is NOT itself a request to read financial records.
@@ -476,9 +482,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   }
   // Never run an unverified local read that might have ignored explicitly identified names.
   const preferComplete=scoped?.complete&&!hasRoute&&(!priorLocal||priorLocal.action==='read')&&
-    (affirmed.length||priorLocal?.action==='read'||!freshCheckpoint.active&&!freshCheckpoint.history.length||!freshCheckpoint.pending&&/^(?:покажи|посчитай|выведи|расходы|доходы|траты)\s/iu.test(localText));
+    (!!scoped.envelope||affirmed.length||priorLocal?.action==='read'||!freshCheckpoint.active&&!freshCheckpoint.history.length||!freshCheckpoint.pending&&/^(?:покажи|посчитай|выведи|расходы|доходы|траты)\s/iu.test(localText));
   const complete=preferComplete&&scoped?proveCompleteLedger(scoped,env,session.snapshot()):null;
-  if(preferComplete&&!complete){await authorize();return ask('TASK_READ_SCOPE_CONFLICT','Не удалось подтвердить все условия запроса одновременно. Проверьте период, область и границы суммы; более широкую выборку не считал.');}
+  if(preferComplete&&!complete){await authorize();if(scoped?.envelope&&localOnly===null&&additional?.wantsAgent?.(undefined,false))throw new FinancialAgentHandoff(undefined,undefined,true,'prior_scope_not_bound');return ask('TASK_READ_SCOPE_CONFLICT','Не удалось подтвердить все условия запроса одновременно. Проверьте период, область и границы суммы; более широкую выборку не считал.');}
   const specialized=scoped&&!scoped.complete&&!hasRoute?proveSpecializedLedger(scoped,env,session.snapshot()):null;
   const authoritative=specialized&&isDeepStrictEqual(priorLocal,specialized.source)?specialized:null;
   const local=complete&&scoped?scoped.intent:scoped&&!scoped.complete&&priorLocal?.action==='read'?authoritative?.intent:priorLocal;

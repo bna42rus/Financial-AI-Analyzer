@@ -56,8 +56,8 @@ export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:P
      if(answer.generation!==basis.generation||answer.revision!==basis.dataRevision)refuse('AGENT_BASIS_CHANGED');
      if(!answer.query||canonicalQuery(answer.query)!==canonicalQuery(query)||!answer.result)throw new TypeError('AGENT_LEDGER_RESULT_MISMATCH');
      if(coverage!=='exact'&&coverage!=='partial')throw new TypeError('AGENT_COVERAGE_REQUIRED');
-     if(!answer.result.operationCount&&coverage!=='exact')return empty('AGENT_NO_CONFIRMED_LEDGER_DATA');
      const {from,through}=query.filter,period=from&&through?{from,through}:undefined;
+     if(!answer.result.operationCount&&coverage!=='exact')return {status:'partial',facts:[{label:'Подходящие учтённые операции',outputKey:'recorded_match_count',meaning:'observation',method:'count',scopeLabel:label,value:'0',unit:'count',sourceKind:'ledger',coverage:'partial',period,dependencies:[],sourceRefs:[]}],warnings:['AGENT_NO_MATCHING_RECORDED_ROWS','AGENT_LEDGER_COVERAGE_PARTIAL']};
      const facts=evidenceSectionFacts({index:1,label,answer}).map(f=>fact(f,coverage,period));
      for(const f of facts)if(f.unit==='money')f.meaning=parts&&f.outputKey==='total'?'payment':['expenses','income','loan_costs','loan_payments','fees','loan_principal'].includes(query.metric)?'flow':'observation';
      // The selected amount and the denominator come from this same owned,

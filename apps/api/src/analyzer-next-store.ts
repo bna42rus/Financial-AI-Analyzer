@@ -1111,7 +1111,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     // Only an already committed answer can cross a release or catalog
     // change. Pending claims retain the exact dispatch authorization.
     if(old.state!=='completed'&&stableJSON(old.request)!==stableJSON(request))fail('AI_REQUEST_CHANGED');
-    if(old.state==='pending'&&old.expected.agent&&old.expected.agentAuthority!=='action-owned/3')fail('AI_COST_RECONCILIATION_REQUIRED');
+    if(old.state==='pending'&&old.expected.agent&&old.expected.agentAuthority!=='action-owned/4')fail('AI_COST_RECONCILIATION_REQUIRED');
     if(scopedWriter&&old.state==='completed')return fail('ANALYZER_SCOPED_PRIVATE_READ_REQUIRED');
     const markedDepositEdit=!!old.expected&&Object.hasOwn(old.expected,'depositEdit');
     if(markedDepositEdit&&!hasExactRecognitionDepositEditScope(old.expected))return fail('AI_CHAT_PROTOCOL_CHANGED');
@@ -1617,7 +1617,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    if(checkpoint&&!publication)restoreNextSessionForStore(scope,checkpoint,key,body.generation);
    const calendar=profileCalendar(at,now.timezone);
    const input={now:at.toISOString(),date:calendar.currentDate,timezone:now.timezone,global};
-   const expected:Expected={...(newAgent?{agent:newAgent,agentAuthority:'action-owned/3' as const}:{}),checkpointMac:checkpoint?.mac??null,...(publication?{checkpointHead:checkpoint?.head??null,recognitionScopeVersion:1 as const}:{}),
+   const expected:Expected={...(newAgent?{agent:newAgent,agentAuthority:'action-owned/4' as const}:{}),checkpointMac:checkpoint?.mac??null,...(publication?{checkpointHead:checkpoint?.head??null,recognitionScopeVersion:1 as const}:{}),
     globalRevision:global.revision,dataRevision:now.workspace.revision,accessRevision:now.accessRevision,erasureRevision:now.erasureRevision,timezone:now.timezone,
     ...(!recognition&&pgRevision(now.workspace.config_revision)?{legacyReadSettingsRevision:now.workspace.config_revision}:{})};
    const gap=previous&&reader!.calculatorGapFromPublication(previous);
@@ -3499,7 +3499,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    // Do not preserve an agent memo as the active calculator, report or binding.
    // Only the most recent user-authored topic may be offered on a later
    // unbound agent turn. The result and all numeric inputs stay private.
-   session.clearAgentTurn(agentPolicy&&execution.result.status==='completed'?{requestId:body.id,question:topicExcerpt(environment.question),date:environment.date,dataRevision:environment.dataRevision,accessRevision:environment.accessRevision,globalRevision:environment.global.revision,privateReadsDeclined:denied}:undefined);
+   session.clearAgentTurn(agentPolicy&&execution.result.status==='completed'?{...(!journal.receipt.calls.length&&execution.result.understandingCalls===0&&['loan','calculation'].includes(execution.result.outcome.kind)?{nativeCalculatorInputs:true as const}:{}),requestId:body.id,question:topicExcerpt(environment.question),date:environment.date,dataRevision:environment.dataRevision,accessRevision:environment.accessRevision,globalRevision:environment.global.revision,privateReadsDeclined:denied}:undefined);
   }
   const checkpoint=sealNextSession(session,key),result=execution.result;
   if(result.asOfRevision!==expected.dataRevision||result.status==='discarded')fail('AI_STATE_CHANGED');

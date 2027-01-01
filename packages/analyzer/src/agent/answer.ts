@@ -7,7 +7,7 @@ import type {SourceBook} from './reference.ts';
 export type AdviceBlock={kind:'conclusion'|'explanation'|'recommendation'|'limitation';text:string;prominent?:true};
 export type AgentAdvice={version:typeof agentVersion;status:'complete'|'partial'|'clarify'|'unavailable';blocks:AdviceBlock[];
  basisNotes?:string[];sources:{title:string;url:string;retrievedAt:string;publishedDate?:string}[];nextSteps:string[];unresolved:string[]};
-export type AgentMemo={version:typeof agentVersion;requestId:string;question:string;answer:string;date:string;dataRevision:string;accessRevision:string;globalRevision:number;
+export type AgentMemo={scopeNotReusable?:true;version:typeof agentVersion;requestId:string;question:string;answer:string;date:string;dataRevision:string;accessRevision:string;globalRevision:number;
  status:AgentAdvice['status'];publishedRefs?:readonly string[];topicParent?:string;privateReadsDeclined?:true;rootQuestion?:string;scopeHash?:string;periods?:{source:string;period:{from?:string;through?:string}}[];selection?:{label:string;filter:import('../registry.ts').Query['filter']};facts?:AgentFact[];citations?:ReturnType<SourceBook['get']>[];field?:string;known:import('./input-evidence.ts').Known[]};
 export type AgentTurnResult={advice:true;replayed:boolean;historical:boolean;understandingCalls:number;asOfRevision:string}&(
  {status:'completed';outcome:{kind:'agent_answer';requestId:string}}|{status:'ambiguous'|'partial'|'unavailable';code:string});
