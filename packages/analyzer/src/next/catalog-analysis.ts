@@ -1,5 +1,5 @@
 import {foldSource,sourceNameIndex} from './source-literals.ts';
-import {isExactPeriodLiteral,periodExpression} from './period.ts';
+import {isExactPeriodLiteral,historicalReadPeriodExpression as periodExpression} from './period.ts';
 import type {Environment} from './tasks.ts';
 type Period={from?:string;through?:string};
 export type CatalogAnalysis=

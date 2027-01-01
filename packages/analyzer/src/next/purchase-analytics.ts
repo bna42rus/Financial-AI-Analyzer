@@ -1,4 +1,4 @@
-import {isExactPeriodLiteral,periodExpression} from './period.ts';
+import {isExactPeriodLiteral,historicalReadPeriodExpression as periodExpression} from './period.ts';
 import type {OperationsFilter} from '../../../finance-core/src/operations.ts';
 import type {GlobalSnapshot} from '../task-context.ts';
 import {foldSource} from './source-literals.ts';

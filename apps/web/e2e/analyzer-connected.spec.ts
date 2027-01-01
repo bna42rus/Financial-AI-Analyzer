@@ -544,3 +544,28 @@ test('A9 UI: selected figures and ordinary explanations are visible; basis stays
  await expect(answer.getByText(/6 100/)).toBeVisible();await expect(answer.getByText(/Продукты: 4 000/)).toBeVisible();await expect(answer.getByText('Хотите разобрать крупные покупки?')).toBeVisible();await expect(answer.getByText('Следующий шаг',{exact:true})).toHaveCount(0);
  await expect(answer.getByText('Период выписки: октябрь 2026 года.')).toBeHidden();await answer.getByText('На чём основан вывод').click();await expect(answer.getByText('Период выписки: октябрь 2026 года.')).toBeVisible();
 });
+
+
+test('independent UI: both server-only E10 amounts actually render from captured API responses',async({page})=>{
+ const file=process.env.CASHNEURO_E10_UI_REPLAY;
+ test.skip(!file,'local PG18 public synthetic replay required');
+ const cap=JSON.parse((await import('node:fs')).readFileSync(file!,'utf8'));
+ expect(cap.map((v:any)=>v.case)).toEqual(['one-sum','other-scalar']);
+ const h=await setup(page),now=new Date().toISOString();
+ for(const item of cap){
+  const a=item.answer,r=a.query.filter;expect(a.mode).toBe('deterministic');expect(a.analysis.value).toBe('60000');
+  expect(a.text).toBe('Расчёт по вашим сохранённым операциям.');expect(r.categoryIds).toHaveLength(1);
+  // Bind the list to the captured server generation and exact synthetic category.
+  // Do not change the response or its amount before handing it to ServerAnalyzer.
+  Object.assign(h.state,{generation:a.generation,revision:a.revision,categories:[{id:r.categoryIds[0],name:'Транспорт',parentId:null,role:'expense',hidden:false}]});
+  h.chats.unshift({id:crypto.randomUUID(),title:item.case,pinned:false,createdAt:now,modifiedAt:now,messages:[{id:crypto.randomUUID(),question:item.question,createdAt:now,actionId:null,answer:a}]});
+  await page.reload();
+  const result=log(page).locator('strong').filter({hasText:/600\s*₽/u});
+  await expect(result).toBeVisible();
+  await expect(page.getByText(a.text,{exact:true})).toHaveCount(0);
+  await expect(log(page)).toContainText(item.question);
+  await expect(page.getByRole('button',{name:'Как рассчитано'})).toBeVisible();
+  h.chats.splice(0);
+ }
+ expect(h.calls.filter(c=>['/finance/analyzer-query','/finance/analyzer-task','/finance/analyzer-propose','/finance/commit'].includes(c.path))).toHaveLength(0);
+});

@@ -45,13 +45,13 @@ def checked_predecessor(m,io,marker,base,module,corpus,pin,parent,expected_spent
 def plan(m,io):
  return run_registered(m,io,PACKAGE,TRIAL,CAP,PIN,verify_previous,'AUTHORITY_READY')
 
-def run_registered(m,io,package,trial,cap,pin,verify,phase):
+def run_registered(m,io,package,trial,cap,pin,verify,phase,permitted_datasets=frozenset(('standard_ledger','goal_history','credit_ledger'))):
  a=io.a;check=lambda b:m.need(b,'AGENT_ROUTE_SCOPE_DENIED')
  check((a.mode,a.package,a.trial,a.slots,a.max_rub,a.dataset,a.confirm)==('run',package,trial,3,cap,'all','targeted-'+package) and not a.reviewed_free_public_search)
  io.acquire();io.active();check(not io.cancelled());marker=m.STATE/'active-trial.json'
  if io.file.exists():m.show({'status':'EXISTING_TRIAL_REPORT_ONLY_NO_RESEND','paidCallsAdded':0});return 4
  prior=verify(m,io,json.loads(m.read(marker)));h=io.evidence();cases=io.cases
- SCOPE={ds:[c["id"] for c in rows] for ds,rows in cases.items() if rows};check(cases["empty_workspace"]==[] and set(SCOPE)=={"standard_ledger","goal_history","credit_ledger"} and io.meta["questionCorpusSha256"]==pin)
+ SCOPE={ds:[c["id"] for c in rows] for ds,rows in cases.items() if rows};check(cases["empty_workspace"]==[] and set(SCOPE)==permitted_datasets and io.meta["questionCorpusSha256"]==pin)
  unit=int(io.node('unit',dict(price=io.price))['quoteAtoms']);check(0<unit*9<=m.core.atoms(cap))
  for ds in SCOPE:
   for i in range(3):

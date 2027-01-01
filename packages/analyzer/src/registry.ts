@@ -1,3 +1,6 @@
+import {resolveLexeme} from './next/lexicon.ts';
+import {calendarDay} from '../../finance-core/src/budgets.ts';
+import {lastObservedMonthYear} from './civil-day-window.ts';
 import {metrics as coreMetrics} from '../../finance-core/src/metrics.ts';
 import {groupings as coreGroupings} from '../../finance-core/src/overview.ts';
 import {parseAnalysisOptions} from './analysis.ts';
@@ -72,7 +75,12 @@ export function interpret(text:string,global:OperationsFilter,context?:Query,now
  else return {relevance:followUp||q.length<8?'ambiguous':financial?'financial':'unrelated',periodFromQuestion:false,followUp:false};
  let filter:OperationsFilter=resolveScope(global,followUp&&context?context.filter:undefined,previousGlobal).filter;
  if(date)filter={...filter,from:date[1],through:date[2]};
- if(month){const n=months.findIndex(m=>new RegExp('^'+m).test(month[1]!)),year=Number(month[2]??new Intl.DateTimeFormat('en',{timeZone:timezone,year:'numeric'}).format(now));filter={...filter,from:`${year}-${String(n+1).padStart(2,'0')}-01`,through:new Date(Date.UTC(year,n+1,0)).toISOString().slice(0,10)};}
+ if(month){
+  const term=resolveLexeme('calendar_month',month[1]!,false);if(term.status!=='known')return {relevance:'ambiguous',periodFromQuestion:false,followUp};
+  const n=months.findIndex(m=>new RegExp('^'+m).test(term.canonical));
+  const bound=followUp&&context?filter:global;
+  if(!month[2]&&(bound.from||bound.through)&&(!bound.from||!bound.through||bound.from.slice(0,4)!==bound.through.slice(0,4)))return {relevance:'ambiguous',periodFromQuestion:false,followUp};
+  const year=month[2]?Number(month[2]):bound.from&&bound.through?Number(bound.from.slice(0,4)):lastObservedMonthYear(calendarDay(now,timezone),n+1);filter={...filter,from:`${year}-${String(n+1).padStart(2,'0')}-01`,through:new Date(Date.UTC(year,n+1,0)).toISOString().slice(0,10)};}
  filter=parseOperationsFilter(filter);
  if(comparison!=='none'&&(!filter.from||!filter.through))return {relevance:'ambiguous',periodFromQuestion:false,followUp:false};
  return {relevance:'financial',query:{name:'query_finances',metric,grouping,comparison,filter},periodFromQuestion:!!periodSuffix,followUp};

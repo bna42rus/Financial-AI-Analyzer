@@ -3,7 +3,7 @@
 import type {Intent} from './intent.ts';
 import type {Query} from '../registry.ts';
 import {assistantAmountLiteral} from '../assistant-money.ts';
-import {isCompletePeriodLiteral,periodExpression} from './period.ts';
+import {isCompletePeriodLiteral,historicalReadPeriodExpression as periodExpression} from './period.ts';
 const fold=(s:string)=>s.normalize('NFKC').toLocaleLowerCase('ru-RU').replaceAll('ё','е').replace(/\s+/gu,' ').trim();
 function conflict():never{throw new TypeError('TASK_CONTEXT_DECISION_CONFLICT');}
 type NamedValues=Partial<Record<'accounts'|'categories'|'counterparties'|'merchant',readonly string[]>>;

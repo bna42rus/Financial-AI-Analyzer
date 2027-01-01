@@ -4,7 +4,7 @@
 import {dateFact} from '../../../finance-core/src/model.ts';
 import {parseOperationsFilter} from '../../../finance-core/src/operations.ts';
 import type {OperationsFilter} from '../../../finance-core/src/operations.ts';
-import {civilDayWindow,civilDayWindowSurfaces,matchedCivilMonthPeriods} from '../civil-day-window.ts';
+import {lastObservedMonthYear,civilDayWindow,civilDayWindowSurfaces,matchedCivilMonthPeriods} from '../civil-day-window.ts';
 import type {CivilDayWindowSurface} from '../civil-day-window.ts';
 import {periodLiteral} from '../task-literals.ts';
 import {analyzerLexicon,resolveLexeme} from './lexicon.ts';
@@ -39,7 +39,7 @@ function qualifiedYear(value:string,date:string,reference:Period,strict:boolean)
  const contextual=sameYearBody(value);
  let body=contextual??value,year:number|null=null,calendar=false;
  if(contextual===null){
-  const match=/^(.+?) ([\p{L}]+) (?:год|года|году)$/u.exec(value);
+  const match=/^(.+?) (?:в )?([\p{L}]+) (?:год|года|году)$/u.exec(value);
   if(match){const relation=resolveLexeme('time_relation',match[2]!);body=match[1]!;calendar=true;if(relation.status==='known')year=Number(date.slice(0,4))+(relation.key==='previous'?-1:relation.key==='next'?1:0);}
  }
  if(contextual===null&&!calendar)return null;
@@ -257,6 +257,45 @@ export function periodFacts(question:string,date:string,previous:Period={},refer
  const inferred=civilWindows.some(s=>s.year===undefined&&!s.yearRel&&!s.prefixContext);
  if(inferred&&maximal.some(row=>!same(row.period,maximal[0]!.period)))fail('TASK_PERIOD_YEAR_AMBIGUOUS');
  return maximal.map(({start,end,period})=>({start,end,period,source:question.slice(start,end)}));
+}
+// Never attach a ledger year to an arbitrary user goal. We accept only a
+// maximal standalone month span, not a month embedded in an explicit year,
+// date interval, closing date, quoted name, or second independent calendar operand.
+function loneMonth(source:string){
+ const name=foldSource(source).replace(/^(?:в|за)\s+/u,'').replace(/\.$/u,'');
+ const m=resolveLexeme('calendar_month',name,false);return m.status==='known'?m:null;
+}
+type PeriodFact=ReturnType<typeof periodFacts>[number];
+function historicalBasis(question:string,date:string,previous:Period,reference:Period){
+ const masks=[...question.matchAll(/«[^»\n]*»|"[^"\n]*"|“[^”\n]*”|'[^'\n]*'/gu)].map(m=>[m.index!,m.index!+m[0].length] as const);
+ const covered=(p:PeriodFact)=>masks.some(([start,end])=>p.start>=start&&p.end<=end);
+ const all=periodFacts(question,date,previous,reference).filter(p=>!covered(p));
+ const bare=all.filter(p=>loneMonth(p.source));
+ if(!bare.length)return {all};
+ const pinned=previous.from&&previous.through&&previous.from.slice(0,4)===previous.through.slice(0,4);
+ if(!pinned&&(all.length!==1||previous.from||previous.through))fail('TASK_PERIOD_YEAR_AMBIGUOUS');
+ if(pinned)return {all}; // explicit active scope or already bound continuation
+ const row=bare[0]!,m=Number(row.period.from!.slice(5,7));
+ // Do not discard an unparsed adjacent year or relative-year qualification.
+ const left=question.slice(0,row.start).match(/([\p{L}]+)\s*$/u)?.[1],right=question.slice(row.end).match(/^\s*([\p{L}]+)/u)?.[1];
+ if([left,right].some(v=>v&&resolveLexeme('time_relation',v,false).status==='known'))fail('TASK_PERIOD_YEAR_AMBIGUOUS');
+ const outside=(question.slice(0,row.start)+' '+question.slice(row.end)).replace(/«[^»]*»|"[^"]*"/gu,' ');
+ if(/(?:^|[^\p{L}])(?:(?:в|к) \d{4}(?![\p{L}\d]|\s*(?:₽|руб|доллар|евро))|(?:за|до|после) \d{4} (?:году|год[ау]?)|(?:через|спустя|следующ\p{L}*|прошл\p{L}*|будущ\p{L}*|эт\p{L}*|предыдущ\p{L}*|текущ\p{L}*|того же) (?:год(?:а|у)?))(?![\p{L}\d])/iu.test(outside))fail('TASK_PERIOD_YEAR_AMBIGUOUS');
+ const y=lastObservedMonthYear(date,m),period=canonical(String(y).padStart(4,'0')+'-'+String(m).padStart(2,'0'))!;
+ return {all:[{...row,period}],single:{source:row.source,period}};
+}
+export const historicalMonthLabel=(source:string,period:Period)=>loneMonth(source)&&period.from?source+' '+period.from.slice(0,4)+' года':source;
+export function historicalReadPeriodFacts(question:string,date:string,previous:Period={},reference:Period=previous){
+ return historicalBasis(question,date,previous,reference).all;
+}
+export function historicalReadPeriodExpression(expression:string,question:string,date:string,previous:Period={},reference:Period=previous):Period{
+ const {single,all}=historicalBasis(question,date,previous,reference);
+ if(!all.length&&periodFacts(question,date,previous,reference).length)fail('TASK_EVIDENCE_MISSING'); // only quoted entity labels supplied a month
+ if(single){
+  const c=canonical(expression.trim());if(c){if(!same(c,single.period))fail('TASK_PERIOD_EVIDENCE_MISMATCH');return c;}
+  if(loneMonth(expression)?.key===loneMonth(single.source)?.key)return single.period;
+ }
+ return periodExpression(expression,question,date,previous,reference);
 }
 export function periodExpression(expression:string,question:string,date:string,previous:Period={},reference:Period=previous):Period{
  if(!question||question.length>2000||!expression||expression.length>2000)fail('TASK_PERIOD_UNSUPPORTED');

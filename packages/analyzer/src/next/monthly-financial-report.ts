@@ -10,7 +10,7 @@ import {assertReadResultScope} from './composition-errors.ts';
 import {sectionFacts} from '../report.ts';
 import {parseTool} from '../registry.ts';
 import {foldSource} from './source-literals.ts';
-import {isExactPeriodLiteral,periodExpression} from './period.ts';
+import {isExactPeriodLiteral,historicalReadPeriodExpression as periodExpression} from './period.ts';
 import {fullCalendarMonths} from '../../../finance-core/src/monthly-flow-evidence.ts';
 export type MonthlyFinancialReport={kind:'month';from:string;through:string;observedThrough:string}|{kind:'clarify';reason:'period'|'future'};
 export type MonthlyReportRequest=Extract<MonthlyFinancialReport,{kind:'month'}>;

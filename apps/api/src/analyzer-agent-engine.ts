@@ -1,3 +1,4 @@
+import {historicalReadPeriodFacts} from '../../../packages/analyzer/src/next/period.ts';
 import {deriveReportFact} from '../../../packages/analyzer/src/report.ts';
 import {scalarSource,statedReduction} from '../../../packages/analyzer/src/agent/scalar-proof.ts';
 import {wholePlanCandidate,conversationPolicy} from '../../../packages/analyzer/src/agent/conversation-policy.ts';
@@ -33,6 +34,12 @@ import {canonicalFinancial} from '../../../packages/analyzer/src/next/financial-
  * state, not the presence of a word such as “complex”. */
 export function handOffToAgent(local:Intent|undefined,ctx:NextStoreContext,whole:boolean){
  if(!ctx.journal.receipt.agent)return false;
+ // Never publish a local history comparison whose years are still unbound.
+ // This gate uses the candidate's typed action, not the user's choice of words.
+ if(whole&&local?.binding.mode==='new'&&(local.action==='read'||local.action==='report'&&local.parameters.steps.some(s=>s.intent.action==='read'))){
+  const e=ctx.environment;try{historicalReadPeriodFacts(e.question,e.date,e.global.filter);}
+  catch(err){if(err instanceof TypeError&&/^TASK_PERIOD_/u.test(err.message))return true;throw err;}
+ }
  return !!ctx.journal.receipt.calls.length||!local||!whole;
 }
 export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefined,scoped:Intent|undefined,model:AssistantModel,deadline:number,web?:import('./analyzer-agent-web.ts').WebConfig,unresolvedScope=false,lookupReason?:import('./analyzer-ledger-entities.ts').LookupReason):Promise<NextExecution>{
@@ -56,7 +63,7 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  const namedSelf=/(?:\bмой\b|(?:^|[^\p{L}])мо[ияеюё][йих]? (?:расход|доход|категори|сч[её]т|бюджет|истори)|по моим|на мо[её]м|у меня|в мо(?:ем|ём|ей)|по моим данным)/iu.test(e.question);
  const definition=/^(?:расскажи[, ]+)?(?:что (?:такое|так[ио]е|знач(?:ит|ат)|означа(?:ет|ют))|чем отлич|объясни(?:те)? (?:что|смысл|разниц)|как (?:вообще )?работа)/iu.test(e.question.trim());
   const stockFlowConcept=/(поступлен|оборот|доход)/iu.test(e.question)&&/(остат[ок]|баланс|лежат|сейчас на сч)/iu.test(e.question)&&/(можно ли считать|одно и то же|чем отлич|разниц|равн)/iu.test(e.question)&&!/(сколько|посчитай|покажи мои операции|рассчитай)/iu.test(e.question);
- const withoutPriorScope=input.inheritedBlocked||unresolvedScope;
+ const withoutPriorScope=input.inheritedBlocked||unresolvedScope||input.calendarUnresolved;
  const task=evidence.positionCheck?undefined:evidence.capacity?'liability-capacity':taskFor(e.question,input.previous?.question)??(evidence.debt?'credit-components':evidence.incomeStress?'income-stress':evidence.household||evidence.reserve?'reserve-flow':evidence.expenses?'expense-categories':undefined);
  // The old admission must independently allow this continuation AND every
  // query is intersected with its previous filter. It remains inert until the
@@ -115,7 +122,7 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  const explicitProposal=explicitAdvisoryProposal(e,state);
  // A model-elected aggregate is neither a household directory nor an
  // exploratory ledger scope: no automatic read, balances, details or IDs.
- const lateral= !unresolvedScope&&!needsPrivate&&!lockedQuery&&!e.ledgerPartialRoles?.length&&!household&&!qualified&&!input.inheritedBlocked&&!evidence.unavailable&&!evidence.generic&&!evidence.positionCheck&&!stockFlowConcept&&!definition&&!state.agentLast?.selection&&!Object.keys(e.global.filter).length&&!input.periodKnown&&wholePlanCandidate(e.question)&&!mentionedLedgerScopeOptions(e,{banks:e.ownedBankIds?[...e.ownedBankIds]:[],merchants:[],overflow:false}).length;
+ const lateral= !input.calendarUnresolved&&!unresolvedScope&&!needsPrivate&&!lockedQuery&&!e.ledgerPartialRoles?.length&&!household&&!qualified&&!input.inheritedBlocked&&!evidence.unavailable&&!evidence.generic&&!evidence.positionCheck&&!stockFlowConcept&&!definition&&!state.agentLast?.selection&&!Object.keys(e.global.filter).length&&!input.periodKnown&&wholePlanCandidate(e.question)&&!mentionedLedgerScopeOptions(e,{banks:e.ownedBankIds?[...e.ownedBankIds]:[],merchants:[],overflow:false}).length;
  const previous=state.agentLast,priorInputs=input.contextCandidate&&previous&&!unresolvedScope&&previous.date===e.date&&previous.accessRevision===e.accessRevision&&previous.dataRevision===e.dataRevision&&previous.globalRevision===e.global.revision&&!evidence.unavailable&&!input.privateReadsDeclined&&!previous.selection?
   previous.known.filter(k=>!k.conditional&&k.field!=='unassignedMoney'&&!sourceByRole.has(k.field)).slice(0,12):[];
  // Do not re-grant an older private scope. This is a subset of a previously
@@ -256,7 +263,7 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  // Communicate why a read is not available, independently of its authority.
  // If no deterministic source established the cause, say only "not bound".
  const scopeReason=input.privateReadsDeclined||evidence.refusePersonal?'user_declined_private_data':lookupReason??
-  (input.inheritedBlocked?(state.agentLast&&(state.agentLast.dataRevision!==e.dataRevision||state.agentLast.globalRevision!==e.global.revision||state.agentLast.date!==e.date||state.agentLast.accessRevision!==e.accessRevision)?'prior_context_changed':'prior_scope_not_bound'):
+  (input.calendarUnresolved?'period_year_unresolved':input.inheritedBlocked?(state.agentLast&&(state.agentLast.dataRevision!==e.dataRevision||state.agentLast.globalRevision!==e.global.revision||state.agentLast.date!==e.date||state.agentLast.accessRevision!==e.accessRevision)?'prior_context_changed':'prior_scope_not_bound'):
    literalIssue??(
    withoutPriorScope||needsNamedResolution||unknownScope?'scope_not_bound':undefined));
  const result=await runAgentLoop({scopeReason,...(priorFlow?{priorEvidence:{pastObservation:'period_cashflow' as const,balance:'not_established_by_flow' as const}}:{}),deriveNative:()=>nativeResult,contextCandidate:input.contextCandidate,agency:true,requiresTopicForScope:(!!input.inherited&&!input.previous)||input.selectedPriorWindow,unresolvedScope:withoutPriorScope||needsNamedResolution||unknownScope,scopedDerivations:true,stockConcept:stockFlowConcept,positionFocus:evidence.positionCheck,limits:policy,basis,facts:tools.facts,sources:tools.sources,registry:tools.registry,scopes:tools.scopes,previous:(evidence.unavailable||evidence.generic||evidence.positionCheck)&&input.previous?{...input.previous,answer:null}:input.previous,changes:shifted?[shifted]:[],

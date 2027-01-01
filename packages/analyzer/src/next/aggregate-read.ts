@@ -1,6 +1,6 @@
 /** Aggregate conditions and exact hypothetical edits of an existing report. */
 import {foldSource,sourceOccurrences} from './source-literals.ts';
-import {isExactPeriodLiteral,periodExpression,quotedRolePeriod} from './period.ts';
+import {isExactPeriodLiteral,historicalReadPeriodExpression as periodExpression,quotedRolePeriod} from './period.ts';
 import {calculatorRublesMinor} from '../calculators.ts';
 import {parseQuotedMoney} from '../money-literals.ts';
 import {questionQuote} from '../task-literals.ts';

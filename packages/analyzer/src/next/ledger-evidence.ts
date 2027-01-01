@@ -1,3 +1,4 @@
+import {historicalReadPeriodExpression} from './period.ts';
 import {questionQuote} from '../task-literals.ts';
 import {calculatorRublesMinor} from '../calculators.ts';
 import {periodExpression} from './period.ts';
@@ -85,6 +86,6 @@ export function resolveLedgerEvidence(subject:LedgerSubject,env:Environment,stat
  const categoryId=env.catalog.categories[sourceNameIndex('categories',quoted,env.question,names)]!.id;
  if(subject.kind==='category_children')return {kind:subject.kind,categoryId};
  const merchant=foldSource(questionQuote(subject.merchantQuote,env.question)).replace(/^"|"$/gu,'');
- const period=periodExpression(questionQuote(subject.periodQuote,env.question),env.question,env.date);
+ const period=historicalReadPeriodExpression(questionQuote(subject.periodQuote,env.question),env.question,env.date);
  return {kind:subject.kind,merchant,categoryId,period};
 }

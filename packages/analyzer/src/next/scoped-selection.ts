@@ -1,7 +1,7 @@
 /** Closed whole-question grammar for correlated scopes. Literal user labels
  * are resolved only against the authenticated current catalog. No model IDs. */
 import {foldSource} from './source-literals.ts';
-import {isExactPeriodLiteral,periodExpression} from './period.ts';
+import {isExactPeriodLiteral,historicalReadPeriodExpression as periodExpression} from './period.ts';
 import {literalReadFilter} from './read-filters.ts';
 import {calculatorRublesMinor} from '../calculators.ts';
 import {resolveDirectScopedRead,resolveOwnedCategory} from './direct-scoped-read.ts';

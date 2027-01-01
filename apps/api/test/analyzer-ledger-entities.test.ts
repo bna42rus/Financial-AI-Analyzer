@@ -239,3 +239,11 @@ test('lookup facts do not authorize a read or reveal a hidden label; partial and
  const p=planLedgerEntities({...env,question:'Покажи расходы по банку «Т-Банк» за октябрь 2026'}, {...x,overflow:true});
  assert.ok(p?.status==='ask'&&p.reason==='incomplete_catalog');
 });
+
+test('a standalone owned read and its independent proof bind the last October, not a future month or another year supplied by the model',()=>{
+ const q='Покажи расходы по категории «Продукты» за октябрь';
+ for(const [d,expected] of [['2026-09-05','2025-10-01'],['2026-10-05','2026-10-01'],['2027-01-01','2026-10-01']] as const){
+  const e={...env,question:q,date:d};const p=planLedgerEntities(e,x);assert.ok(p?.status==='ready'&&p.complete);
+  const g=proveCompleteLedger(p,{...e,readEntityBindings:p.bindings},state)?.preparation;assert.ok(g?.status==='ready'&&g.task.kind==='read');assert.equal(g.task.node.query.filter.from,expected);
+ }
+});

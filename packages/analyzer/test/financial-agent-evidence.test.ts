@@ -86,3 +86,26 @@ test('an additive grouped projection may cover only the same scoped scalar, not 
  const g={...q,grouping:'category' as const};assert.ok(fits(q,g));
  for(const b of [{...g,metric:'income' as const},{...g,filter:{...g.filter,bankId:'sber'}},{...g,filter:{...g.filter,from:'2026-10-02'}},{...g,comparison:'previous' as const},{...g,options:{statistic:'mean' as const}}])assert.equal(fits(q,b),false);
 });
+
+test('sole historical month uses the latest occurrence on the supplied civil day; forecasts/explicit years and comparison ambiguity are not rewritten',async()=>{
+ const {historicalReadPeriodFacts:hist,historicalReadPeriodExpression:single,periodExpression}=await import('../src/next/period.ts');
+ const {interpret}=await import('../src/registry.ts');
+ const october='Расходы за октябрь',q='За октябрь и за февраль';
+ for(const [d,want] of [['2026-09-30','2025-10-01'],['2026-10-01','2026-10-01'],['2026-12-31','2026-10-01'],['2027-01-01','2026-10-01'],['2027-10-01','2027-10-01']] as const){
+  assert.equal(hist(october,d)[0]!.period.from,want);assert.equal(single('октябрь',october,d).from,want);
+  assert.equal(interpret('Мои расходы за октябрь',{},undefined,new Date(d+'T12:00:00Z')).query?.filter.from,want);
+ }
+ assert.equal(single('за февраль','Расходы за февраль','2024-02-03').through,'2024-02-29');
+ assert.equal(single('в октябре','Траты в октябре до 2000 рублей','2027-01-01').from,'2026-10-01');
+ assert.equal(single('в октябре в этом году','Траты в октябре в этом году','2027-01-01').from,'2027-10-01');
+ assert.equal(single('октябрь 2028','Траты за октябрь 2028','2027-01-01').from,'2028-10-01');
+ assert.equal(hist('Траты «Май» за октябрь','2027-01-01').length,1);
+ assert.equal(periodExpression('в октябре','Планирую поездку в октябре','2027-01-01').from,'2027-10-01'); // a goal date is not a history read
+ assert.throws(()=>single('2027-10',october,'2027-01-01'),/MISMATCH/);
+ assert.throws(()=>hist(q,'2027-01-01'),/AMBIGUOUS/);
+ assert.throws(()=>hist('Что будет за следующий октябрь?','2027-01-01'),/AMBIGUOUS/);
+ const ctx=prepareAgentContext(env(q),undefined,undefined,true);assert.ok(ctx.calendarUnresolved);assert.equal(ctx.issuedQueries.length,0); // no wider 12m fallback
+ const prior={from:'2023-03-01',through:'2023-03-31'};assert.equal(single('май','А за май?','2027-01-01',prior).from,'2023-05-01');
+ assert.deepEqual(hist('Сравни за октябрь 2025 и за февраль 2026','2027-01-01').map(f=>f.period.from),['2025-10-01','2026-02-01']);
+ assert.equal(hist('Расходы за октябрь', '2027-01-01')[0]!.period.through,'2026-10-31');
+});

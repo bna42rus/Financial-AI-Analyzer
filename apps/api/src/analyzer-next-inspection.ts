@@ -11,7 +11,7 @@ import {ChangeError} from '../../../packages/analyzer/src/assistant-changes.ts';
 import type {ChangeInspection} from '../../../packages/analyzer/src/next/local-change.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {fullCalendarMonths} from '../../../packages/finance-core/src/monthly-flow-evidence.ts';
-import {isExactPeriodLiteral,periodExpression} from '../../../packages/analyzer/src/next/period.ts';
+import {isExactPeriodLiteral,historicalReadPeriodExpression} from '../../../packages/analyzer/src/next/period.ts';
 import {periodLiteral} from '../../../packages/analyzer/src/task-literals.ts';
 import {loadFinance,prepareFinance,previewFinance} from './finance.ts';
 import {currentAssistantAnswer,currentAssistantSelection} from './assistant-changes.ts';
@@ -150,10 +150,10 @@ export async function inspectAnalyzerChange(db:PoolClient,userId:string,inspecti
   const car=BigInt(inspection.priceMinor)+BigInt(inspection.monthlyMinor)*BigInt(inspection.months),money=(amount:bigint)=>factDisplay(String(amount),'money');
   const costs='Цена покупки: '+money(BigInt(inspection.priceMinor))+'. Указанные расходы в месяц: '+money(BigInt(inspection.monthlyMinor))+'. Покупка и указанные расходы на машину за '+inspection.months+' мес. составят '+money(car)+'. ';
   const limitations='Это сценарий денежных затрат, не полная стоимость владения: неуказанные налоги, страховка, ремонт, проценты по кредиту, парковка и остаточная стоимость не оценены. Без подтверждения полноты истории прогноз условный; незагруженные операции не считаю нулём.';
-  let range:ReturnType<typeof periodExpression>;
+  let range:ReturnType<typeof historicalReadPeriodExpression>;
   try{
    if(inspection.historyPeriod&&!isExactPeriodLiteral(period,calendar.currentDate))throw Error('PERIOD_REQUIRED');
-   range=inspection.historyPeriod?periodExpression(period,period,calendar.currentDate):periodLiteral(period,period,calendar.currentDate);
+   range=inspection.historyPeriod?historicalReadPeriodExpression(period,period,calendar.currentDate):periodLiteral(period,period,calendar.currentDate);
   }catch{return {text:costs+'Для сравнения укажите точный период из полных завершённых календарных месяцев. '+limitations,dependencyIds:[]};}
   const historicalMonths=range.from&&range.through&&range.through<calendar.currentDate?fullCalendarMonths({from:range.from,through:range.through}):null;
   if(!historicalMonths)return {text:costs+'Для сравнения укажите точный период из полных завершённых календарных месяцев. '+limitations,dependencyIds:[]};

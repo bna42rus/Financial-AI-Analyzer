@@ -20,8 +20,10 @@ test('provider token usage rejects floats, negative values and unbounded integer
 
 test('closed financial action wrapper rejects privileged, unknown and destructive reset commands',()=>{const answerId='10000000-0000-4000-8000-000000000001';for(const kind of ['sql','reset_financial','set_password','grant_access','admin','unknown'])assert.throws(()=>parseTool({name:'finance_action',answerId,intent:{kind}}));assert.throws(()=>parseTool({name:'edit_operations',answerId,patch:{password:'secret'}}));assert.throws(()=>parseTool({name:'edit_operations',answerId,patch:{comment:'x'},operationIds:[answerId,answerId]}));});
 test('confirmation distinguishes reversible edits from broad settings, model changes and destructive actions',async()=>{const {actionConfirmation}=await import('../src/actions.ts');for(const intent of [{kind:'operation',patch:{comment:'x'}},{kind:'account',patch:{name:'x'}},{kind:'category',patch:{name:'x'}},{kind:'rule'},{kind:'undo'}])assert.equal(actionConfirmation(intent),false);for(const intent of [{kind:'bulk_operations'},{kind:'account',patch:{type:'loan'}},{kind:'analytics'},{kind:'delete_financial'},{kind:'merge_categories'},{kind:'category',patch:{parentId:null}},{kind:'operation',patch:{corrections:{}}}])assert.equal(actionConfirmation(intent),true);});
-test('finite fallback uses the supplied profile year across opposite sides of New Year',()=>{
- const edge=new Date('2026-12-31T23:30:00.000Z');assert.equal(interpret('Мои расходы за май',{},undefined,edge,undefined,'Asia/Tokyo').query?.filter.from,'2027-05-01');assert.equal(interpret('Мои расходы за май',{},undefined,edge,undefined,'Pacific/Honolulu').query?.filter.from,'2026-05-01');
+test('finite fallback uses the latest historical month on the supplied profile day across New Year',()=>{
+ const edge=new Date('2026-12-31T23:30:00.000Z');
+ assert.equal(interpret('Мои расходы за январь',{},undefined,edge,undefined,'Asia/Tokyo').query?.filter.from,'2027-01-01');assert.equal(interpret('Мои расходы за январь',{},undefined,edge,undefined,'Pacific/Honolulu').query?.filter.from,'2026-01-01');
+ assert.equal(interpret('Мои расходы за май',{},undefined,edge,undefined,'Asia/Tokyo').query?.filter.from,'2026-05-01');assert.equal(interpret('Мои расходы за май',{},undefined,edge,undefined,'Pacific/Honolulu').query?.filter.from,'2026-05-01');
 });
 
 test('read capability exposes the same selectable metrics and distinguishes counts from money',()=>{

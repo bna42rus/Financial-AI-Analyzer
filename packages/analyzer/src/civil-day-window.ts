@@ -2,13 +2,19 @@ import {dateFact} from '../../finance-core/src/model.ts';
 import {parseOperationsFilter} from '../../finance-core/src/operations.ts';
 import {analyzerLexicon,resolveLexeme} from './next/lexicon.ts';
 
+/** Latest occurrence of a month as of a specified local civil day, for
+ * one historical read only. Not for goals, forecasts or comparisons. */
+export function lastObservedMonthYear(localDay:string,month:number){
+ dateFact({precision:'day',date:localDay});if(!Number.isInteger(month)||month<1||month>12)throw new TypeError('TASK_PERIOD_MONTH_INVALID');
+ const y=Number(localDay.slice(0,4))-Number(month>Number(localDay.slice(5,7)));if(y<1)throw new TypeError('TASK_PERIOD_MONTH_INVALID');return y;
+}
 /** Closed civil calendar bounds. The caller supplies its authorized local
  * day, not the current process or database clock. Only a sole rolling
  * reference may choose the last occurrence of a month without a year. */
 export function civilDayWindow(localDay:string,first:number,last:number,month:number,year?:number){
  const anchor=dateFact({precision:'day',date:localDay});
  if(anchor.precision!=='day')throw new TypeError('TASK_PERIOD_DAY_RANGE_DATE');
- const actualYear=year??(Number(localDay.slice(0,4))-Number(month>Number(localDay.slice(5,7))));
+ const actualYear=year??lastObservedMonthYear(localDay,month);
  if(!Number.isInteger(actualYear)||actualYear<1||actualYear>9999||
     !Number.isInteger(month)||month<1||month>12||!Number.isInteger(first)||!Number.isInteger(last)||
     first<1||last>31||last<first)throw new TypeError('TASK_PERIOD_DAY_RANGE_DATE');

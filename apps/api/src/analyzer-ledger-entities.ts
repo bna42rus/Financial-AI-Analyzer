@@ -13,7 +13,7 @@ import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-ana
 import {compileTask,type Environment,type State} from '../../../packages/analyzer/src/next/tasks.ts';
 import {literalReadFilter} from '../../../packages/analyzer/src/next/read-filters.ts';
 import {foldSource,sourceNameIndex,namedSourceSpans} from '../../../packages/analyzer/src/next/source-literals.ts';
-import {isExactPeriodLiteral,periodExpression,periodFacts} from '../../../packages/analyzer/src/next/period.ts';
+import {isExactPeriodLiteral,historicalReadPeriodExpression as periodExpression,periodFacts} from '../../../packages/analyzer/src/next/period.ts';
 import {amountMeaning,equivalentAmountBound} from '../../../packages/analyzer/src/next/amount-bound-evidence.ts';
 import {isDeepStrictEqual} from 'node:util';
 export type ExtraEntities={banks:string[];merchants:string[];overflow:boolean};
@@ -257,7 +257,7 @@ function partialLiterals(q:string,date:string):Clause[]{
  return facts;
 }
 export type ScopePlan={status:'ready';complete:boolean;intent:Read;entries:Entry[];directory:Directory;locked:LedgerFact[];hints:Record<string,unknown>;bindings:NonNullable<Environment['readEntityBindings']>};
-export type LookupReason='no_exact_visible_match'|'multiple_visible_matches'|'incomplete_catalog'|'unclear_combination'|'metric_missing';
+export type LookupReason='no_exact_visible_match'|'multiple_visible_matches'|'incomplete_catalog'|'unclear_combination'|'metric_missing'|'period_year_unresolved';
 export type ScopeQuestion={status:'ask';reason:LookupReason;text:string;options:EntityOffer[]};
 // An operation owns the grammatical space outside its typed operands. Do not invent
 // a global single-read scope for a report or feed a numerator to its denominator.
@@ -326,7 +326,8 @@ export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:Enti
   if(xs.length&&xs.length<=8&&!env.ledgerPartialRoles?.some(r=>r===field)&&xs.every(r=>r.label.length<=40&&!/\d/u.test(r.label)))hints[field]=xs.map(r=>r.label);}
  const locked:LedgerFact[]=entries.map(e=>({field:e.ref.field,quote:e.clause.expression,value:e.ref.label}));
  for(const c of s.clauses)if(c.field==='amount'||c.field==='period'||c.field==='kind'){
-  const value=c.field==='amount'?amountMeaning(c.expression,true):c.field==='period'?periodExpression(c.expression,env.question,env.date):'purchase';
+  let value;try{value=c.field==='amount'?amountMeaning(c.expression,true):c.field==='period'?periodExpression(c.expression,env.question,env.date,env.global.filter):'purchase';}
+  catch(err){if(err instanceof TypeError&&err.message==='TASK_PERIOD_YEAR_AMBIGUOUS')return {status:'ask',reason:'period_year_unresolved',text:'Уточните год для периода расчёта.',options:[]};throw err;}
   locked.push({field:c.field,quote:c.expression,value});
  }
  const metricQuote=(full?.bare?entries[0]?.clause.expression:head.exec(env.question)?.[0]?.trim())??'';

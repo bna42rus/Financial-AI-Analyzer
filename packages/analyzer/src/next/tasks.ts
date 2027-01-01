@@ -1,3 +1,4 @@
+import {historicalReadPeriodExpression} from './period.ts';
 import {fundingOperand} from './funding-operand.ts';
 import {explicitBankRole} from './read-filters.ts';
 import {compileGroupFilter} from '../group-filter.ts';
@@ -822,7 +823,7 @@ function expressionEdit(field:Condition,expression:string,env:Environment,base:Q
  let value:OperationsFilter;
  if(field==='period'||field==='postedPeriod'){
   let period;
-  try{period=periodExpression(expression,env.question,env.date,{from:field==='period'?base.filter.from:base.filter.postedFrom,through:field==='period'?base.filter.through:base.filter.postedThrough},{from:field==='period'?reference.from:reference.postedFrom,through:field==='period'?reference.through:reference.postedThrough});}
+  try{period=historicalReadPeriodExpression(expression,env.question,env.date,{from:field==='period'?base.filter.from:base.filter.postedFrom,through:field==='period'?base.filter.through:base.filter.postedThrough},{from:field==='period'?reference.from:reference.postedFrom,through:field==='period'?reference.through:reference.postedThrough});}
   catch(error){if(error instanceof TypeError&&/^(?:TASK_|INVALID_)[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
   value=field==='period'?period:{postedFrom:period.from,postedThrough:period.through};
  }else if(field==='amount')value=assistantAmountLiteral(expression,'absolute_operation');

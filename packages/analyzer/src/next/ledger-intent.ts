@@ -1,7 +1,7 @@
 import type {Intent,SimpleIntent,ConditionEdit} from './intent.ts';
 import type {Environment} from './tasks.ts';
 import {foldSource,sourceNameIndex,sourceOccurrences} from './source-literals.ts';
-import {monthHalfPeriods,periodExpression,periodFacts} from './period.ts';
+import {monthHalfPeriods,historicalReadPeriodExpression as periodExpression,periodFacts} from './period.ts';
 import {hasExplicitComparisonBase} from './comparison-periods.ts';
 import {literalReadFilter} from './read-filters.ts';
 

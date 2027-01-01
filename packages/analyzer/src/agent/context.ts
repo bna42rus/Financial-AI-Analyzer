@@ -6,7 +6,7 @@ import {inputEvidence,conversationalLink,type Known} from './input-evidence.ts';
 export type {Known} from './input-evidence.ts';
 import {foreignGoalUnit} from '../next/goal-context.ts';
 import {foldSource} from '../next/source-literals.ts';
-import {periodFacts} from '../next/period.ts';
+import {historicalMonthLabel,historicalReadPeriodFacts as periodFacts} from '../next/period.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
 import {calculatorRublesMinor,calculatorCapabilities} from '../calculators.ts';
 import {readCapability,type Query} from '../registry.ts';
@@ -81,15 +81,15 @@ export function prepareAgentContext(env:Environment,memo?:AgentMemo,lockedQuery?
   }else if(['risk_preference','profession','liquidity'].includes(memo.field)&&q.length<=100&&!/[<>@]|https?:/iu.test(q))known.set(memo.field,{field:memo.field,value:q,quote:q,unit:'text'});
  }
  const conflicts:string[]=[];for(const [role,rows] of byRole){if(rows.length!==1){known.delete(role);conflicts.push(role);}else known.set(role,rows[0]!);}
- let selectedPriorWindow=false;
+ let selectedPriorWindow=false,calendarUnresolved=false;
  const queryList:{label:string;query:Query;exploratory?:boolean}[]=[],add=(label:string,query:Query,exploratory=true)=>{const normalized=readCapability.parse(query);if(!queryList.some(x=>canonicalQuery(x.query)===canonicalQuery(normalized)))queryList.push({label,query:normalized,exploratory});};
  if(lockedQuery)add('По явно установленным условиям запроса',lockedQuery,false);
- const global=env.global.filter,periods=(()=>{try{return (()=>{const current=periodFacts(q,env.date,global);const rel=closedWindow(q,env.date);if(rel&&!current.length)return [rel];if(current.length||!memo)return current;
+ const global=env.global.filter,periods=(()=>{try{return (()=>{const bound=continuation&&sameVersions&&memo?.periods?.length===1?memo.periods[0]!.period:global;const current=periodFacts(q,env.date,bound);const rel=closedWindow(q,env.date);if(rel&&!current.length)return [rel];if(current.length||!memo)return current;
  if(!continuation){if(!modelOwnsTopic||!candidate||!sameVersions||!memo.periods?.length)return current;selectedPriorWindow=true;return memo.periods;}
- if(memo.periods?.length)return memo.periods;const root=memo.rootQuestion??memo.question;const old=periodFacts(root,env.date,global),r=closedWindow(root,env.date);return old.length?old:r?[r]:[];})().filter(p=>p.period.from&&p.period.through).slice(0,4);}catch{return [];}})();
+ if(memo.periods?.length)return memo.periods;const root=memo.rootQuestion??memo.question;const old=periodFacts(root,env.date,global),r=closedWindow(root,env.date);return old.length?old:r?[r]:[];})().filter(p=>p.period.from&&p.period.through).slice(0,4);}catch(error){if(error instanceof TypeError&&/^TASK_PERIOD_/u.test(error.message))calendarUnresolved=true;return [];}})();
  // These are offered *labelled* evidence windows, not a guessed answer to an
  // unresolved date. Respect active account/category scope on every query.
- const windows=periods.length?periods.map(p=>({label:p.source,from:p.period.from!,through:p.period.through!})):
+ const windows=calendarUnresolved?[]:periods.length?periods.map(p=>({label:historicalMonthLabel(p.source,p.period),from:p.period.from!,through:p.period.through!})):
   global.from||global.through?[{label:'активный период',from:global.from,through:global.through}]:[{label:'последние двенадцать завершённых месяцев',...yearWindow(env.date)}];
  const inherited=(continuation||modelOwnsTopic&&topicEligible&&sameVersions&&!!candidate)&&memo?.selection?memo.selection:null;
  // Only merge restrictions, never take their union. A changed dataset requires
@@ -113,7 +113,8 @@ export function prepareAgentContext(env:Environment,memo?:AgentMemo,lockedQuery?
    return [{...item,exploratory:false,query:readCapability.parse({...item.query,filter:f}),label:item.label+' · '+inherited.label}];});
   queryList.splice(0,queryList.length,...q2);inheritedBlocked=!q2.length;
  }}
- return {selectedPriorWindow,periods:periods.map(v=>({source:v.source,period:v.period})),inherited,inheritedBlocked,unassigned:parsed.unknown,known:[...known.values()],conflicts,periodKnown:periods.length>0||!!(global.from&&global.through),issuedQueries:queryList,privateReadsDeclined:declined,contextCandidate:candidate,previous:continuation?{question:memo!.rootQuestion??memo!.question,lastQuestion:memo!.question,...(fresh&&memo!.topicParent?{userTopic:memo!.topicParent}:{}),answer:null,field:memo!.field??null}:null};
+ if(calendarUnresolved)queryList.length=0;
+ return {calendarUnresolved,selectedPriorWindow,periods:periods.map(v=>({source:v.source,period:v.period})),inherited,inheritedBlocked,unassigned:parsed.unknown,known:[...known.values()],conflicts,periodKnown:periods.length>0||!!(global.from&&global.through),issuedQueries:queryList,privateReadsDeclined:declined,contextCandidate:candidate,previous:continuation?{question:memo!.rootQuestion??memo!.question,lastQuestion:memo!.question,...(fresh&&memo!.topicParent?{userTopic:memo!.topicParent}:{}),answer:null,field:memo!.field??null}:null};
 }
 export function knownInput(k:Known):NewFact{
  const op=operandField(k.field);

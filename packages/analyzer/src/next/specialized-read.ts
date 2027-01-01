@@ -4,7 +4,7 @@ import type {Fact} from '../report.ts';
 import {questionQuote} from '../task-literals.ts';
 import {resolveBudgetComparison} from './budget-decisions.ts';
 import {resolveCatalogAnalysis} from './catalog-analysis.ts';
-import {isExactPeriodLiteral,periodExpression,periodFacts,quotedRolePeriod} from './period.ts';
+import {isExactPeriodLiteral,historicalReadPeriodExpression as periodExpression,periodFacts,quotedRolePeriod} from './period.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
 import {spokenMoneyLiteral,spokenPercentLiteral} from './spoken-numbers.ts';
 import {resolveSpendingPlan} from './spending-plans.ts';
