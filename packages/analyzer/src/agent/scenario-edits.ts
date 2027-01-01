@@ -98,7 +98,7 @@ export function resolveScenarioEdits(a:PlainCalculation,question:string,edits:Ty
    // it as a verified reusable user input. A bare slot is not evidence.
    const bare=/^(?:(?:поменяй|измени|друг(?:ой|ая|ое)|нов(?:ый|ая|ое)|только)\s+)*(?:срок|ставку|ставка|сумма|сумму|условия|значение|его|ее|это)[.!?]*$/u.test(q);
    if(legacy||bare||ws.length>1&&edit.conditional!==true)hint('AGENT_EDIT_CONFIRM_INTERPRETATION',i,field,'value',unit);
-   const value=nkey(v);notes.push({field,unit,value:v,quote,label:value+' '+ru[unit]});}
+   const value=nkey(v);notes.push({field,unit,value:v,quote,label:unit==='enum'?quote:unit==='boolean'?(v?'да':'нет'):value+' '+ru[unit]});}
   try{assertClosedSchema(v,(props as Record<string,unknown>)[field]);}catch{hint('AGENT_EDIT_OUTSIDE_CALCULATOR_RANGE',i,field,'value',unit);}
   out[field]=v;
  }

@@ -19,6 +19,20 @@ export function conversationPolicy(question:string){
  return {reset,deny:deny||broad,turnOnly,hidePublished,hideUserWords,onlyObligations};
 }
 // A previous veto is not lifted by an incidental mention of finances.
+const affirmativeRead='(?:проверь|посмотри|прочитай|используй|разрешаю (?:использовать|читать))';
+/** Affirmative action in an independently bounded user clause. This signal
+ * alone NEVER grants access: the normal scope, veto and account gates still apply. */
+// For a new minimal aggregate whose accompanying question is conceptual,
+// require a closed source declaration and aggregate-only request vocabulary.
+// This is a conservative authority proof, not a classifier of the whole task.
+const aggregateWords=/^(?:по|моим|мои|моей|из|за|в|и|а|какой|каким|какие|сколько|был|была|были|самый|самым|наиболее|после|до|зафиксирован\p{L}*|зарегистрирован\p{L}*|учтен\p{L}*|моих|операци\p{L}*|запис\p{L}*|выписк\p{L}*|проверь\p{L}*|посмотр\p{L}*|прочитай\p{L}*|используй\p{L}*|посчитай\p{L}*|рассчитай\p{L}*|вычисли\p{L}*|сравни\p{L}*|покажи\p{L}*|средн\p{L}*|наименьш\p{L}*|миним\p{L}*|слаб\p{L}*|остат\p{L}*|остава\p{L}*|поток\p{L}*|месяц\p{L}*|доход\p{L}*|расход\p{L}*|отток\p{L}*|поступлен\p{L}*|трат\p{L}*)$/u;
+export function asksOwnedRead(clause:string,periodSource:string){
+ const s=foldSource(clause);if(!periodSource||!clause.includes(periodSource)||conversationPolicy(clause).deny)return false;
+ const rest=foldSource(clause.replace(periodSource,' ')).replace(/[.!?]$/u,'');
+ if(!/^[\p{L}\s,]+$/u.test(rest)||!rest.split(/[\s,]+/u).filter(Boolean).every(w=>aggregateWords.test(w)))return false;
+ const explicit=new RegExp('(?:^|[^а-я])'+affirmativeRead+'(?:те)?(?=$|[^а-я])','u').test(s);
+ return (explicit||/(?:^|[^а-я])(?:посчитай|рассчитай|вычисли|сравни|покажи)(?:те)?(?=$|[^а-я])/u.test(s))&&/(?:^|[^а-я])(?:по моим (?:операциям|записям|выпискам)|мои (?:операции|записи|доходы|расходы))(?=$|[^а-я])/u.test(s);
+}
 export function privateReadVeto(question:string,previous?:{privateReadsDeclined?:boolean}){
  const p=conversationPolicy(question);if(p.deny)return true;if(!previous?.privateReadsDeclined)return false;
  const explicit=/(?:проверь|посмотри|прочитай|используй|разрешаю (?:использовать|читать)) (?:снова |теперь )?(?:мои |мою |моих |моей |наши |нашу )?(?:операции|выписку|историю операций|записи)(?=$|[\s.,?!;])/u.test(foldSource(question));

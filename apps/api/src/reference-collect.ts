@@ -78,7 +78,7 @@ async function program(id:Program,url:string,at:string,fetcher:typeof fetch){
    notice+=' Это диапазон или верхняя граница из справочника; не используется как точная ставка заёмщика.';
   }
  }
- return {id:'s1',title:spec.title+' · '+new URL(url).hostname,url,retrievedAt:at,facts,notice} satisfies VerifiedSource;
+ return {id:'s1',...(facts.length===1?{evidenceClass:'directory' as const}:{}),title:spec.title+' · '+new URL(url).hostname,url,retrievedAt:at,facts,notice} satisfies VerifiedSource;
 }
 // A dated official educational bulletin, not a standing rate: match the current-rules
 // section, the previous→current rate distinction, and the explicit federal contract deadline.
@@ -115,7 +115,7 @@ async function candidate(spec:SourceSpec,reserve:boolean,day:string,at:string,fe
   if(spec.request.topic===repaymentRule.topic){const s=readRuleSection(html,at,clean);if(!s||url!==s.url)throw new FinancialSourceError('FINANCIAL_SOURCE_RULE_NOT_VERIFIED');return {default:[s]};}
   const anchors={tax_deposits:/вклад|процентн.{0,18}доход/iu,tax_deductions:/налогов.{0,12}вычет/iu,deposit_insurance:/страхован.{0,18}вклад/iu,credit_insurance:/страхо[вх]/iu,investment_risks:/инвестор|ценны.{0,8}бумаг/iu};
   if(!heading||!anchors[spec.request.topic].test(text))invalid();
-  return {default:[{id:'s1',url,title:spec.title,retrievedAt:at,facts:[{label:'Проверенный официальный раздел',value:heading.slice(0,200),unit:'text'}],notice:'Справочный материал. Числовые нормы и их применимость к вашему случаю не проверены.'}]};
+  return {default:[{id:'s1',evidenceClass:'directory',url,title:spec.title,retrievedAt:at,facts:[{label:'Проверенный официальный раздел',value:heading.slice(0,200),unit:'text'}],notice:'Справочный материал. Числовые нормы и их применимость к вашему случаю не проверены.'}]};
  }
  if(spec.id==='currency')return currencies(spec,reserve,day,fetcher,at);
  if(Object.hasOwn(programs,spec.id))return {default:[await program(spec.id as Program,url,at,fetcher)]};

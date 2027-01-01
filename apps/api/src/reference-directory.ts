@@ -27,7 +27,7 @@ function ageOK(spec:SourceSpec,s:Snapshot,date:string){
   f.label==='Окончание действия программы'?validSourceDay(f.value)&&date<=f.value:f.label==='Начало действия программы'?validSourceDay(f.value)&&date>=f.value:true));
 
 }
-export async function readReference(db:DB,raw:unknown,currentDate:string):Promise<FinancialSourcesResult>{
+export async function readReference(db:DB,raw:unknown,currentDate:string,queueHistory=true):Promise<FinancialSourcesResult>{
  const r=parseFinancialSourceRequest(raw);
  if(r.kind==='bank_offers')return unavailable('FINANCIAL_SOURCE_BANK_PRODUCT_OUT_OF_SCOPE');
  const id=r.kind==='market_reference'?r.product:r.kind==='official_guidance'?r.topic:r.kind;
@@ -42,7 +42,7 @@ export async function readReference(db:DB,raw:unknown,currentDate:string):Promis
  const s=result.rows[0];
  if(!historical&&s?.program_blocked_urls!=null)return unavailable(s.program_blocked_urls.length?'FINANCIAL_SOURCE_PROGRAM_INACTIVE':'FINANCIAL_SOURCE_UNAVAILABLE');
  if(!s?.observed_at){
-  if(historical&&['key_rate','currency'].includes(id)){const q=await db.query('SELECT public_reference.request_history($1,$2::date) AS queued',[id,date]);return unavailable(q.rows[0]?.queued?'FINANCIAL_SOURCE_HISTORY_PENDING':'FINANCIAL_SOURCE_UNAVAILABLE');}
+  if(historical&&['key_rate','currency'].includes(id)){if(!queueHistory)return unavailable('FINANCIAL_SOURCE_HISTORY_NOT_CACHED');const q=await db.query('SELECT public_reference.request_history($1,$2::date) AS queued',[id,date]);return unavailable(q.rows[0]?.queued?'FINANCIAL_SOURCE_HISTORY_PENDING':'FINANCIAL_SOURCE_UNAVAILABLE');}
   return unavailable();
  }
  if(id===repaymentRule.topic&&(s.incident_since||s.facts.default?.length!==1||s.facts.default?.[0]?.url!==repaymentRule.url||!s.facts.default?.[0]?.publishedDate||s.facts.default?.[0]?.facts.length!==1||s.facts.default[0].facts[0]?.value!==repaymentRule.scope+' '+repaymentRule.statement))return unavailable('FINANCIAL_SOURCE_RULE_NOT_VERIFIED');

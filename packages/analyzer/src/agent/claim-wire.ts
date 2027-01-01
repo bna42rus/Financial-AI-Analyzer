@@ -69,7 +69,7 @@ const relationText=(r:ClaimRelation,left:AgentFact,right:AgentFact):TrustedSegme
 };
 const en=(...v:string[])=>({type:'string',enum:v});
 const str={type:'string',minLength:1,maxLength:2400};
-export function claimsSchema(refs:readonly string[],missing:readonly string[],consultation:boolean,prepared:readonly string[]=[],frames?:ReadonlyMap<string,readonly string[]>,relations:readonly ClaimRelation[]=[],limits:readonly Boundary[]=[],scenarioOptions:readonly string[]=[],subjectRefs:readonly string[]=[],citableUserRefs:readonly string[]=[]){
+export function claimsSchema(refs:readonly string[],missing:readonly string[],consultation:boolean,prepared:readonly string[]=[],frames?:ReadonlyMap<string,readonly string[]>,relations:readonly ClaimRelation[]=[],limits:readonly Boundary[]=[],scenarioOptions:readonly string[]=[],subjectRefs:readonly string[]=[],citableUserRefs:readonly string[]=[],sourceRefs:readonly string[]=[]){
  const obj=(p:O,required:string[])=>({type:'object',properties:p,required,additionalProperties:false});
  const after={type:'array',items:{type:'integer',minimum:1,maximum:12},uniqueItems:true,maxItems:8},r=en(...refs);
  const factForms=refs.length?[obj({type:en('fact'),ref:r,after},['type','ref']),...frameNames.flatMap(type=>{
@@ -80,7 +80,7 @@ export function claimsSchema(refs:readonly string[],missing:readonly string[],co
  const procedure=obj({type:en('procedure'),text:str,measure:en('sample_count','days_of_observation','months_of_observation'),from:quantity,through:quantity,after},['type','text','measure','from']);
  const kinds=[procedure,...factForms,...(options.length?[obj({type:en('option'),ref:en(...options),after},['type','ref'])]:[]),...(limits.length?[obj({type:en('boundary'),id:en(...limits),after},['type','id'])]:[]),...(relations.length?[obj({type:en('relation'),id:en(...relations.map(r=>r.id)),after},['type','id'])]:[]),
  obj({type:en('answer','recommendation','assumption','limit'),text:str,after,...(refs.length?{evidence:obj({ref:r},['ref'])}:{})},['type','text'])];
- const props={kind:en('finish'),parts:{type:'array',minItems:1,maxItems:12,items:{anyOf:kinds}},
+ const props={kind:en('finish'),...(sourceRefs.length?{sourceRefs:{type:'array',maxItems:Math.min(8,sourceRefs.length),uniqueItems:true,items:en(...sourceRefs)}}:{}),parts:{type:'array',minItems:1,maxItems:12,items:{anyOf:kinds}},
  ...(prepared.length&&prepared.every(r=>refs.includes(r))?{show:en('prepared')}:{}),next:{...str,maxLength:200}};
  const ordinary=obj(props,['kind','parts']);
  if(!missing.length)return ordinary;
@@ -125,7 +125,7 @@ function textIssue(t:string,c:ClaimScope,role:SpeechRole='answer'){
 // numeral from within a statement. Retained statements cannot depend on a
 // rejected one, including through another surviving statement.
 export function decodeClaims(raw:O,scope:AgentActionScope,c:ClaimScope){
- check(only(raw,['kind','parts','show','next','ask'])&&raw.kind==='finish'&&Array.isArray(raw.parts)&&raw.parts.length>0&&raw.parts.length<=12,'AGENT_CLAIM_ENVELOPE');
+ check(only(raw,['kind','parts','show','next','ask','sourceRefs'])&&raw.kind==='finish'&&Array.isArray(raw.parts)&&raw.parts.length>0&&raw.parts.length<=12,'AGENT_CLAIM_ENVELOPE');
  check((raw.parts as unknown[]).reduce<number>((n,p)=>n+(object(p)&&typeof p.text==='string'?p.text.length:0),0)<=8000,'AGENT_CLAIM_ENVELOPE');
 
  const review=new Set<string>();
@@ -257,6 +257,8 @@ const usedBoundaries:Boundary[]=[],parts=raw.parts as unknown[],issues:ClaimIssu
   blocks.unshift({kind:'conclusion',segments:[{text:'Если сумма уже есть, она уменьшает остаток цели; если её ещё предстоит собрать, это будущий взнос, а не имеющиеся деньги.'}]});appended++;
  }
  if(!c.agency&&pending&&!blocks.some(b=>b.kind==='limitation'))blocks.push({kind:'limitation',segments:[{text:'Точный расчёт зависит от ответа на уточнение.'}]});
- const action:Extract<AgentAction,{kind:'finish'}>={kind:'finish',version:agentVersion,blocks,sourceRefs:[],unresolved:[],nextSteps:next};
+ const sources=raw.sourceRefs??[];check(Array.isArray(sources)&&sources.length<=8&&new Set(sources).size===sources.length&&sources.every(x=>typeof x==='string'),'AGENT_SOURCE_INVALID');
+ const validSources:string[]=[];for(const [i,r] of (sources as string[]).entries()){try{scope.source(r);validSources.push(r);}catch{issues.push({code:'AGENT_SOURCE_UNKNOWN',path:'sourceRefs['+i+']'});}}
+ const action:Extract<AgentAction,{kind:'finish'}>={kind:'finish',version:agentVersion,blocks,sourceRefs:validSources,unresolved:[],nextSteps:next};
  return {action,errors:[] as ClaimIssue[],pending,claimMeta:{issues,authored,prose,factual,appended,usedBoundaries,review:[...review],reviewNotes}};
 }

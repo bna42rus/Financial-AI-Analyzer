@@ -1,3 +1,6 @@
+/** Public product inventory: no owners, IDs, available balances or capability
+ * grants. An integration assertion compares this map with all actual registry effects. */
+export const publicToolDirectory={calculator:'describe run',catalog:'describe',ledger:'query details select',analytics:'cashflow planbasis read',obligations:'window read',history:'list read inputs disclosed revise',scenario:'assume compare compose portion',sources:'reference search read',proposal:'prepare'} as const;
 // Discovery is useful exactly until a schema is provided. Filter its actual
 // input enum, not only its catalogue description. All other capabilities and
 // their server authorization are unchanged. Never expand a ledger scope.

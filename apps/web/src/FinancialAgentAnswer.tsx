@@ -12,6 +12,7 @@ export function FinancialAgentAnswer({advice,disabled,onStep,options=[]}:{advice
   {advice.unresolved.map((u,i)=><p className={s.note} key={'u'+i}>{u}</p>)}
   {details.length>0&&<details><summary>На чём основан вывод</summary>{[...new Set(details)].map((s,i)=><p key={i}>{s}</p>)}</details>}
   {advice.sources.length>0&&<details><summary>Источники ({advice.sources.length})</summary><ul>{advice.sources.map((v,i)=>{const href=safeUrl(v.url);return <li key={i}>{href?<a href={href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{v.title}</a>:v.title}<small>Проверено: {v.retrievedAt.slice(0,10)}{v.publishedDate?' · опубликовано: '+v.publishedDate:''}</small></li>;})}</ul></details>}
+  {!!advice.furtherReading?.length&&<details><summary>Где проверить</summary><ul>{advice.furtherReading.map((v,i)=>{const href=safeUrl(v.url);return <li key={i}>{href?<a href={href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{v.title}</a>:v.title}</li>;})}</ul></details>}
   {options.length>0&&<div className={s.actions} role="group" aria-label="Варианты ответа">
    {options.slice(0,6).map((v,i)=><button type="button" disabled={disabled} onClick={()=>onStep(v.reply)} key={'o'+i}>{v.label}</button>)}
   </div>}

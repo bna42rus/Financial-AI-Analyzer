@@ -15,14 +15,14 @@ const fieldFrom=(names:readonly string[])=>({type:'string',enum:[...names]});
 // Only public, executable choices. The per-tool args schema in the same
 // request context is taken from the registry, not a second hand-written API.
 type Entry={tool:string;schema:unknown;kind?:string;lockedSlots?:Record<string,string>};
-export function actionSchema(entries:readonly Entry[],missing:readonly string[],consultation:boolean,canRead:boolean,maxCalls:number,visibleRefs:readonly string[]=[],preparedRefs:readonly string[]=[],claimProtocol=false,frames?:ReadonlyMap<string,readonly string[]>,slotChoices?:ReadonlyMap<string,ReadonlyMap<string,readonly string[]>>,relations:readonly ClaimRelation[]=[],limits:readonly Boundary[]=[],scenarioOptions:readonly string[]=[],subjectRefs:readonly string[]=[],citableUserRefs:readonly string[]=[]){
+export function actionSchema(entries:readonly Entry[],missing:readonly string[],consultation:boolean,canRead:boolean,maxCalls:number,visibleRefs:readonly string[]=[],preparedRefs:readonly string[]=[],claimProtocol=false,frames?:ReadonlyMap<string,readonly string[]>,slotChoices?:ReadonlyMap<string,ReadonlyMap<string,readonly string[]>>,relations:readonly ClaimRelation[]=[],limits:readonly Boundary[]=[],scenarioOptions:readonly string[]=[],subjectRefs:readonly string[]=[],citableUserRefs:readonly string[]=[],sourceRefs:readonly string[]=[]){
  const fields=['kind','answer'];
  const {show,...requiredProperties}=finishSchema.properties;
  const selection={...show,items:fieldFrom(visibleRefs)};
  const allowPrepared=preparedRefs.length>0&&preparedRefs.every(r=>visibleRefs.includes(r));
  const answer={...finishSchema,required:fields,properties:{...requiredProperties,...(visibleRefs.length?{show:allowPrepared?{anyOf:[selection,fieldFrom(['prepared'])]}:selection}:{})}},forms:unknown[]=[answer];
  if(missing.length){const {next:_,...props}=answer.properties;forms.push({...answer,required:[...fields,'ask'],properties:{...props,ask:{type:'object',additionalProperties:false,required:['field','question'],properties:{field:fieldFrom(missing),question:{...textField,maxLength:200}}}}});}
- if(claimProtocol)forms.splice(0,forms.length,claimsSchema(visibleRefs,missing,consultation,preparedRefs,frames,relations,limits,scenarioOptions,subjectRefs,citableUserRefs));
+ if(claimProtocol)forms.splice(0,forms.length,claimsSchema(visibleRefs,missing,consultation,preparedRefs,frames,relations,limits,scenarioOptions,subjectRefs,citableUserRefs,sourceRefs));
  if(canRead&&maxCalls>0&&entries.length){
   const choices=entries.map(e=>{
    const args=e.tool==='calculator.run'?calculatorWireSchema(e.schema,slotChoices?.get(e.kind??''),e.lockedSlots):e.schema;
@@ -142,7 +142,8 @@ export function modelAction(raw:unknown,scope:AgentActionScope,catalog:Catalog,s
    canonical.push(call);
   }catch(e){
    const code=e instanceof Error&&/^[A-Z][A-Z_0-9]{2,79}$/u.test(e.message)?e.message:'AGENT_ARGUMENT_INVALID';
-   const detail=e instanceof WireIssue?e.issue:{code,path:path+'.args',tool};
+   const bad=e instanceof Error&&'bindingField' in e&&typeof e.bindingField==='string'&&/^[a-z][A-Za-z0-9]{0,60}$/u.test(e.bindingField)?e.bindingField:undefined;
+   const detail=e instanceof WireIssue?e.issue:bad?{code,path:path+'.args.'+bad,tool,expected:['issued_compatible_ref','value_with_exact_current_quote']}:{code,path:path+'.args',tool};
    if(!independent||/AUTH|DENIED|ACCESS|BASIS|SCOPE|CHANGED|LIMIT|RECONCIL|OWNER|PERMIT/u.test(code))throw new WireIssue(detail);
    errors.push(detail);
   }

@@ -267,7 +267,7 @@ export async function marketReference(request:Extract<FinancialSourceRequest,{ki
   const html=await bounded(fetcher,program.url,{},'html');
   const title=clean(/<title[^>]*>([\s\S]*?)<\/title>/iu.exec(html)?.[1]??'');
   if(!title)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
-  return {id:'s1',title:program.title,url:program.url,retrievedAt,facts:[{label:'Проверенная страница источника',value:title.slice(0,240),unit:'text'}],notice:'Средневзвешенная номинальная ставка по выбранной программе пока не подтверждена сопоставимыми данными и весами выдачи. Числовой ориентир не подставлен; рыночная ставка не является заменой. Страница источника не подтверждает индивидуальное право, доступность кредита или ставку договора.'};
+  return {id:'s1',evidenceClass:'directory' as const,title:program.title,url:program.url,retrievedAt,facts:[{label:'Проверенная страница источника',value:title.slice(0,240),unit:'text'}],notice:'Средневзвешенная номинальная ставка по выбранной программе пока не подтверждена сопоставимыми данными и весами выдачи. Числовой ориентир не подставлен; рыночная ставка не является заменой. Страница источника не подтверждает индивидуальное право, доступность кредита или ставку договора.'};
  }
  const latest=forcedPeriod??await (async()=>{
  const index=await marketDocument(fetcher,marketIndex);
@@ -382,7 +382,7 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
    if(request.kind==='official_guidance'){
     if(request.topic===repaymentRule.topic){const body=await bounded(fetcher,repaymentRule.url,{},'html',2_000_000);return readRuleSection(body,retrievedAt,clean)??error('FINANCIAL_SOURCE_RULE_NOT_VERIFIED');}
     const source=guidance[request.topic],html=await bounded(fetcher,source.url,{},'html'),title=clean(/<title[^>]*>([\s\S]*?)<\/title>/iu.exec(html)?.[1]??'');if(!title)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
-    return {id:'s1',title:source.title,url:source.url,retrievedAt,facts:[{label:'Проверенная официальная страница',value:title.slice(0,240),unit:'text' as const}],notice:'Проверена доступность первичного источника. Сама ссылка не подтверждает применимость конкретной нормы. Для точного налога/страхового покрытия нужны период, статус и условия; числовые правила без проверки документа не подставляются.'};
+    return {id:'s1',evidenceClass:'directory' as const,title:source.title,url:source.url,retrievedAt,facts:[{label:'Проверенная официальная страница',value:title.slice(0,240),unit:'text' as const}],notice:'Проверена доступность первичного источника. Сама ссылка не подтверждает применимость конкретной нормы. Для точного налога/страхового покрытия нужны период, статус и условия; числовые правила без проверки документа не подставляются.'};
    }
    if(request.kind==='currency'){
     const url='https://www.cbr.ru/scripts/XML_daily.asp?date_req='+date.split('-').reverse().join('/'),xml=await bounded(fetcher,url);
@@ -451,7 +451,7 @@ export async function readAnalyzerFinancialSources(raw:unknown,currentDate:strin
  try{
   const html=await bounded(fetcher,descriptor.url,{},'html'),visible=clean(html);
   if(!descriptor.marker.test(visible))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
-  const source:VerifiedSource={id:'s1',title:descriptor.title,url:descriptor.url,retrievedAt:at.toISOString(),facts:[{label:'Проверенная справочная страница',value:descriptor.title,unit:'text'}],notice:'Справочный материал, не персональное предложение. Актуальная числовая ставка и право на льготу не подтверждены этим адаптером. Уточните условия программы и сообщите ставку для расчёта. Для семейной военной ипотеки общая справка НИС не подтверждает специальные семейные условия.'};
+  const source:VerifiedSource={id:'s1',evidenceClass:'directory' as const,title:descriptor.title,url:descriptor.url,retrievedAt:at.toISOString(),facts:[{label:'Проверенная справочная страница',value:descriptor.title,unit:'text'}],notice:'Справочный материал, не персональное предложение. Актуальная числовая ставка и право на льготу не подтверждены этим адаптером. Уточните условия программы и сообщите ставку для расчёта. Для семейной военной ипотеки общая справка НИС не подтверждает специальные семейные условия.'};
   return {version:'cashneuro-financial-sources/1',request,sources:[source]};
  }catch(e){if(e instanceof FinancialSourceError)throw e;error('FINANCIAL_SOURCE_UNAVAILABLE');}
 }

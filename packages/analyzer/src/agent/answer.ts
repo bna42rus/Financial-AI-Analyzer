@@ -6,7 +6,7 @@ import type {AgentBasis,AgentFact,AgentFacts} from './facts.ts';
 import type {SourceBook} from './reference.ts';
 export type AdviceBlock={kind:'conclusion'|'explanation'|'recommendation'|'limitation';text:string;prominent?:true};
 export type AgentAdvice={version:typeof agentVersion;status:'complete'|'partial'|'clarify'|'unavailable';blocks:AdviceBlock[];
- basisNotes?:string[];sources:{title:string;url:string;retrievedAt:string;publishedDate?:string}[];nextSteps:string[];unresolved:string[]};
+ furtherReading?:{title:string;url:string;retrievedAt:string}[];basisNotes?:string[];sources:{title:string;url:string;retrievedAt:string;publishedDate?:string}[];nextSteps:string[];unresolved:string[]};
 export type AgentMemo={scopeNotReusable?:true;version:typeof agentVersion;requestId:string;question:string;answer:string;date:string;dataRevision:string;accessRevision:string;globalRevision:number;
  status:AgentAdvice['status'];publishedParts?:readonly string[];publishedRefs?:readonly string[];topicParent?:string;privateReadsDeclined?:true;privateReadTurnOnly?:true;privateFactsDeclined?:boolean;privateWordsDeclined?:boolean;rootQuestion?:string;scopeHash?:string;periods?:{source:string;period:{from?:string;through?:string}}[];selection?:{label:string;filter:import('../registry.ts').Query['filter']};facts?:AgentFact[];citations?:ReturnType<SourceBook['get']>[];field?:string;known:import('./input-evidence.ts').Known[]};
 export type AgentTurnResult={advice:true;replayed:boolean;historical:boolean;understandingCalls:number;asOfRevision:string}&(
@@ -30,7 +30,8 @@ export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentB
    const f=facts.get(basis,prev.factRef),unit=f.unit==='money'?'₽':f.unit==='percent'?'%':null;
    // Deterministic display-only normalization, never replace/reinterpret a number.
    if(seg.text==='.'&&f.display.endsWith('.'))return '';return unit&&f.display.endsWith(unit)?seg.text.replace(new RegExp('^\\s*'+unit+'(?=\\s|[.,;:!?)]|$)','u'),''):seg.text;
-  }const f=facts.get(basis,seg.factRef);used.set(f.ref,f);return b.kind==='explanation'&&b.segments.length===1?f.label+': '+f.display:f.display;
+  }const f=facts.get(basis,seg.factRef);used.set(f.ref,f);const months=f.extremumMonths?.map(m=>new Intl.DateTimeFormat('ru-RU',{year:'numeric',month:'long',timeZone:'UTC'}).format(new Date(m+'-01T12:00:00Z')).replace(/\s*г\.$/u,''));
+  const d=f.display+(months?.length?' ('+months.join(', ')+')':'');return b.kind==='explanation'&&b.segments.length===1?f.label+': '+d:d;
  }).join('').trim()})).map((block,i)=>{
   const rows=a.blocks[i]!.segments.flatMap(v=>'factRef'in v?[facts.get(basis,v.factRef)]:[]);
   const scope=rows.filter(f=>f.sourceKind==='ledger'&&f.scopeLabel&&f.period&&f.unit==='money').map(f=>'Выборка: '+f.scopeLabel+' ('+f.period!.from+' — '+f.period!.through+').');
@@ -57,6 +58,8 @@ export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentB
   if(compact&&[...used.values()].every(f=>f.sourceKind==='ledger'&&f.coverage!=='unknown'))described.add(routine);
   else blocks.push({kind:'limitation',text:'Расчёт опирается на доступные записи. Полнота данных не подтверждена.'});
  }
+ // Collapse exact repeats emitted by independent typed parts; no semantic censor.
+ const seen=new Set<string>();for(let i=0;i<blocks.length;){const key=blocks[i]!.text.trim().replace(/\s+/gu,' ');if(seen.has(key)){blocks.splice(i,1);continue;}seen.add(key);i++;}
  return {version:agentVersion,...(described.size?{basisNotes:[...described]}:{}),status:partial||a.unresolved.length?'partial':'complete',blocks,sources,nextSteps:a.nextSteps,unresolved:a.unresolved};
 }
 export function adviceText(v:AgentAdvice){return [...new Set([...v.blocks.map(b=>b.text),...v.unresolved,...v.nextSteps].map(s=>s.trim()).filter(Boolean))].join('\n\n');}

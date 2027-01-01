@@ -15,7 +15,7 @@ export type ToolStatus='ok'|'partial'|'needs_input'|'unavailable'|'denied'|'fail
 export type Descriptor={id:string;version:'1';title:string;description:string;effect:ToolEffect;inputSchema:unknown;outputSchema:unknown};
 export type WebEvidence={transfers:number;candidates?:{ref:string;url:string;title:string;authority:'official'|'background'}[]};
 export type MemoryCard={variant?:number;originTurn?:number;revision?:number;id:string;type:string;title:string;conditions?:Partial<import('./dialogue-memory.ts').PlainCalculation>};
-export type LedgerPresentation={axis:string;components:'available'|'not_established'|'not_applicable'};
+export type LedgerPresentation={axis:string;granularity?:string;components:'available'|'not_established'|'not_applicable'};
 export type ToolOutput={ledgerPresentation?:LedgerPresentation;memoryPage?:MemoryCard[];web?:WebEvidence;status:ToolStatus;facts:AgentFact[];warnings:string[];descriptions?:{id:string;version:string;kind?:string;schema:unknown}[]};
 export type ToolResult=ToolOutput & {callId:string;toolId:string;toolVersion:string};
 type AdapterOutput=Omit<ToolOutput,'facts'> & {facts:NewFact[]};
@@ -118,38 +118,42 @@ export class AgentRegistry{
 }
 export const resultSummary={type:'object',additionalProperties:false,properties:{status:{type:'string',enum:['ok','partial','unavailable','denied','failed','needs_input']},factCount:{type:'integer',minimum:0,maximum:128},warnings:{type:'array',maxItems:16,items:{type:'string',minLength:1,maxLength:80,pattern:'^[A-Z_0-9]+$'}}},required:['status','factCount','warnings']};
 const descriptor=(id:string,title:string,inputSchema:unknown,description:string):Descriptor=>({id,version:'1',title,description,effect:'calculate',inputSchema,outputSchema:resultSummary});
-function boundValue(f:AgentFact,target:string){
+type RequestOperand=(f:AgentFact,field:string,kind:string)=>boolean;
+function boundValue(f:AgentFact,target:string,requestRaw=false){
  // A type match alone cannot turn transaction turnover or a forecast into
  // current cash. This first adapter consumes server-authorized assumptions or
  // calculator facts only; real ledger bindings need flow/stock proof.
  if(f.coverage!=='exact'&&f.coverage!=='conditional'||f.sourceKind==='ledger'&&!(f.coverage==='exact'&&f.period&&['monthlyIncomeRubles','monthlyExpensesRubles'].includes(target))||f.sourceKind==='public'&&!(target==='annualRatePercent'&&f.unit==='percent'&&f.coverage==='conditional'&&f.sourceRefs.length))invalid('AGENT_BINDING_BASIS_REQUIRED');
- if(!f.bindFields?.includes(target))invalid('AGENT_BINDING_ROLE');
+ if(!f.bindFields?.includes(target)&&!requestRaw)invalid('AGENT_BINDING_ROLE');
  if(target==='months'||target.endsWith('Months')){
   if(f.unit!=='months'||!/^\d{1,4}$/u.test(f.value))invalid('AGENT_BINDING_UNIT');return Number(f.value);
  }
  if(!target.endsWith('Rubles')&&!target.endsWith('Percent')||f.unit!==(target.endsWith('Rubles')?'money':'percent'))invalid('AGENT_BINDING_UNIT');
  const n=BigInt(f.value),a=n<0n?-n:n;return (n<0n?'-':'')+String(a/100n)+'.'+String(a%100n).padStart(2,'0');
 }
-export function availableOperands(facts:readonly AgentFact[],kind:string){
+export function availableOperands(facts:readonly AgentFact[],kind:string,requestOperand?:RequestOperand){
  const map=new Map<string,string[]>();for(const f of facts){if(f.bindKind&&f.bindKind!==kind)continue;
-  for(const field of f.bindFields??[]){try{boundValue(f,field);}catch{continue;}map.set(field,[...(map.get(field)??[]),f.ref]);}
+  const cap=requestOperand&&!f.bindFields?.length&&f.sourceKind==='user'?calculatorCapabilities.find(c=>c.kind===kind):null;
+  const mapped=cap?Object.keys(cap.schema.properties).filter(field=>requestOperand!(f,field,kind)):[];
+  for(const field of [...(f.bindFields??[]),...mapped]){try{boundValue(f,field,mapped.includes(field));}catch{continue;}map.set(field,[...(map.get(field)??[]),f.ref]);}
  }return map;
 }
-function boundCalculator(call:ToolCall,ctx:Context){
+function boundCalculator(call:ToolCall,ctx:Context,requestOperand?:RequestOperand){
  if(typeof call.args.kind!=='string')invalid('AGENT_CALCULATOR_UNKNOWN');
  const cap=calculatorCapabilities.find(c=>c.kind===call.args.kind);if(!cap)throw new TypeError('AGENT_CALCULATOR_UNKNOWN');
  const args={...call.args};if(args.kind==='financial_expression'&&args.formulaOutput==='number')delete args.formulaOutput; // redundant legacy default, never coerce percent or incompatible operands
  for(const b of call.bindings){
   if(!Object.hasOwn(cap.schema.properties,b.targetField)||Object.hasOwn(args,b.targetField))invalid('AGENT_BINDING_CONFLICT');
-  const fact=ctx.facts.get(ctx.basis,b.factRef);if(fact.bindKind&&fact.bindKind!==call.args.kind)invalid('AGENT_BINDING_ROLE');args[b.targetField]=boundValue(fact,b.targetField);
+  const fact=ctx.facts.get(ctx.basis,b.factRef);try{if(fact.bindKind&&fact.bindKind!==call.args.kind)invalid('AGENT_BINDING_ROLE');args[b.targetField]=boundValue(fact,b.targetField,requestOperand?.(fact,b.targetField,cap.kind)===true);}
+  catch(e){if(e instanceof TypeError&&/^AGENT_BINDING_[A-Z_]+$/u.test(e.message))Object.assign(e,{bindingField:b.targetField});throw e;}
  }
  return parseCalculatorInput(args);
 }
 /** Only enable after validating relevance/grounding of *literal* arguments
  * against the user's plan. An invented rate cannot become a confirmed fact. */
-export function calculatorAdapter(checkGrounding:(args:ReturnType<typeof parseCalculatorInput>,call:ToolCall)=>'exact'|'conditional'):ToolAdapter{
+export function calculatorAdapter(checkGrounding:(args:ReturnType<typeof parseCalculatorInput>,call:ToolCall)=>'exact'|'conditional',requestOperand?:RequestOperand):ToolAdapter{
  return {descriptor:descriptor('calculator.run','Финансовый расчёт',{anyOf:calculatorCapabilities.map(c=>c.schema)},'Исполняет выбранный штатный калькулятор; возвращает ссылки на рассчитанные показатели.'),
-  parse:(c,x)=>{const a=boundCalculator(c,x);const coverage=checkGrounding(a,c);if(coverage!=='exact'&&coverage!=='conditional')throw new TypeError('AGENT_GROUNDING_REQUIRED');return {a,coverage};},
+  parse:(c,x)=>{const a=boundCalculator(c,x,requestOperand);const coverage=checkGrounding(a,c);if(coverage!=='exact'&&coverage!=='conditional')throw new TypeError('AGENT_GROUNDING_REQUIRED');return {a,coverage};},
   execute:async(raw,x,c)=>{
    const {a,coverage}=raw as {a:ReturnType<typeof parseCalculatorInput>;coverage:'exact'|'conditional'};const result=calculateFinancial(a);
    const reportFacts=sectionFacts({index:1,label:'Результат расчёта',calculation:result});
@@ -172,7 +176,7 @@ export function calculatorAdapter(checkGrounding:(args:ReturnType<typeof parseCa
     const bindFields=d&&alias?fields.filter(field=>compositionFactAccepts(d,field)||explicitCapitalFact(result.kind,alias,field)):[];
     const keyBytes=new TextEncoder().encode(series+'|'+(alias??key)+'|'+f.unit);
     const comparisonKey=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',keyBytes)),x=>x.toString(16).padStart(2,'0')).join('');
-    const input:NewFact={comparisonKey,method:'modelled',...(alias?{outputKey:alias}:{}),label:f.label,value:f.value,unit:d?.role==='duration'?'months':f.unit,sourceKind:'calculation',coverage:effective,dependencies:deps,sourceRefs:[],bindFields};
+    const input:NewFact={calculatorKind:a.kind,comparisonKey,method:'modelled',...(alias?{outputKey:alias}:{}),label:f.label,value:f.value,unit:d?.role==='duration'?'months':f.unit,sourceKind:'calculation',coverage:effective,dependencies:deps,sourceRefs:[],bindFields};
     return input;
    }));
    return {status:facts.length?'ok':'partial',facts,warnings:facts.length?[]:['AGENT_NO_PROJECTABLE_FACTS']};

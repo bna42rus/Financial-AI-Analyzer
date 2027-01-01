@@ -2,7 +2,7 @@
 import json, os, re, subprocess, sys, time
 from pathlib import Path
 RELEASES=Path('/srv/cashneuro/staging/backend-releases')
-LANES={'prism':('prism-v1','diag-prism-18',20,'PRISM_READY'),'typed':('typed-v1','diag-typed-14b',21,'TYPED_READY'),'scope':('scope-v1','diag-scope-15',15,'SCOPE_READY'),'calendar':('calendar-v1','diag-calendar-16',22,'CALENDAR_READY'),'atlas':('atlas-v1','diag-atlas-17',22,'ATLAS_READY')}
+LANES={'audit':('audit-v1','diag-audit-19',17,'AUDIT_READY'),'prism':('prism-v1','diag-prism-18',20,'PRISM_READY'),'typed':('typed-v1','diag-typed-14b',21,'TYPED_READY'),'scope':('scope-v1','diag-scope-15',15,'SCOPE_READY'),'calendar':('calendar-v1','diag-calendar-16',22,'CALENDAR_READY'),'atlas':('atlas-v1','diag-atlas-17',22,'ATLAS_READY')}
 def unit_name(lane,sha):
  if lane not in LANES or not re.fullmatch('[a-f0-9]{40}',sha):raise ValueError('WATCH_LANE')
  return 'cashneuro-advice-'+lane+'-'+sha[:12]+'.service'
