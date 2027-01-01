@@ -19,7 +19,7 @@ import {nextStoreVersion,runNextRequest} from './analyzer-next-store.ts';
 import type {NextTimings} from './analyzer-next-store.ts';
 import {executeNextTurn,FinancialAgentHandoff} from './analyzer-next-turn.ts';
 import {privateReadVeto} from '../../../packages/analyzer/src/agent/conversation-policy.ts';
-import {executeAgentTurn,handOffToAgent} from './analyzer-agent-engine.ts';
+import {executeAgentTurn,handOffToAgent,freshReadAfterTurnVeto} from './analyzer-agent-engine.ts';
 import type {AgentLimits} from '../../../packages/analyzer/src/agent/limits.ts';
 import {presentNextResult} from './analyzer-next-presenter.ts';
 import {obligationDialog,obligationDialogRequest,registryDialogRead} from './analyzer-obligation-dialog.ts';
@@ -181,7 +181,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
   };
   const snapshot=session.snapshot(),pending=snapshot.pending?.draft;
   const priorPrivacy=snapshot.agentLast??snapshot.localUserTopic;
-  if(journal.receipt.agent&&privateReadVeto(env.question,priorPrivacy)){
+  if(journal.receipt.agent&&privateReadVeto(env.question,priorPrivacy)&&!freshReadAfterTurnVeto(ctx)){
    const deadline=performance.now()+Math.max(0,journal.receipt.agent.turnDeadlineMs-Math.max(0,Date.now()-calendar.now.getTime()));
    return executeAgentTurn(ctx,undefined,undefined,observed(provider.forNextRequest()),deadline,web);
   }

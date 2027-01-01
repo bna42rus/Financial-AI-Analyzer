@@ -18,16 +18,22 @@ export function provenRelation(a:AgentFact,b:AgentFact,op:Operation){
 // A projection of the SAME admission predicate the runtime enforces. Give a
 // bounded signature, not thousands of repeated JSON branches. Operands must
 // have the relationship identified by wholeRef or the same scenarioFamily.
+const portionBase=(a:AgentFact)=>a.unit==='money'&&a.sourceKind==='ledger'&&!!a.period&&!!a.direction&&['sum','group_sum'].includes(a.method??'');
+const portionRate=(a:AgentFact)=>a.unit==='percent'&&a.sourceKind==='user'&&a.outputKey==='stated_percentage';
 export function currentDerivation(id:string,facts:readonly AgentFact[]){
+ const enumOf=(s:Iterable<string>)=>({type:'string',enum:[...new Set(s)]});const shape=(props:Record<string,unknown>)=>({type:'object',additionalProperties:false,required:Object.keys(props),properties:props});
+ if(id==='scenario.portion'){const base=facts.filter(portionBase).map(x=>x.ref),percent=facts.filter(portionRate).map(x=>x.ref);return base.length&&percent.length?shape({base:enumOf(base),percent:enumOf(percent)}):null;}
  if(id!=='scenario.compose'&&id!=='scenario.compare')return;
  const ops=id==='scenario.compare'?['difference','ratio'] as const:['sum','difference','ratio'] as const;
- const allowed=new Set<Operation>(),left=new Set<string>(),right=new Set<string>();
- for(const a of facts)for(const b of facts)for(const op of ops)if(provenRelation(a,b,op)){
-   allowed.add(op);left.add(a.ref);right.add(b.ref);
+ // Emit only actual compatible triples, not a Cartesian product. A bounded
+ // menu of proved pairs is a convenience, never evidence that other facts
+ // or operations do not exist. The runtime repeats comparison and unit checks.
+ const grouped=new Map<string,{ops:string[];left:string[];right:string[]}>();
+ for(const op of ops)for(const a of facts){
+  const right=facts.filter(b=>provenRelation(a,b,op)).map(x=>x.ref).slice(0,24);if(!right.length)continue;
+  const k=JSON.stringify([op,right]);let group=grouped.get(k);if(!group){if(grouped.size>=18)continue;group={ops:[op],left:[],right};grouped.set(k,group);}if(group.left.length<24)group.left.push(a.ref);
  }
- if(!allowed.size)return null;
- const choices=(s:Set<string>)=>({type:'string',enum:[...s]});
- return {type:'object',additionalProperties:false,required:['op','left','right'],properties:{op:choices(allowed),left:choices(left),right:choices(right)}};
+ const forms=[...grouped.values()].map(v=>shape({op:enumOf(v.ops),left:enumOf(v.left),right:enumOf(v.right)}));return forms.length>1?{anyOf:forms}:forms[0]??null;
 }
 /** Caller proves comparability and shared basis for the particular decision.
  * Same currency is not sufficient to compare *income* and *capital*. */
@@ -36,7 +42,7 @@ export function portionAdapter():ToolAdapter{
  return {descriptor:{id:'scenario.portion',version:'1',title:'Процент от суммы',description:'Посчитать часть подтверждённой суммы по указанному пользователем проценту. Это величина изменения, не новый остаток и не фактическая операция.',effect:'calculate',inputSchema:schema,outputSchema:resultSummary},
   parse(c,x){assertClosedSchema(c.args,schema);if(c.bindings.length)throw Error('AGENT_BINDING_CONFLICT');
    const a=x.facts.get(x.basis,c.args.base as string),p=x.facts.get(x.basis,c.args.percent as string);
-   if(a.unit!=='money'||a.sourceKind!=='ledger'||!a.period||!a.direction||!['sum','group_sum'].includes(a.method??'')||p.unit!=='percent'||p.sourceKind!=='user'||p.outputKey!=='stated_percentage')throw Error('AGENT_PERCENT_BASIS_INVALID');return {a,p};},
+   if(!portionBase(a)||!portionRate(p))throw Error('AGENT_PERCENT_BASIS_INVALID');return {a,p};},
   async execute(raw){const {a,p}=raw as {a:AgentFact;p:AgentFact};
    const values:Fact[]=[{ref:a.ref,value:a.value,display:a.display,label:a.label,unit:'money'},{ref:p.ref,value:p.value,display:p.display,label:p.label,unit:'percent'}];
    const result=deriveReportFact({kind:'derive',operation:'percentage',left:a.ref,right:{ref:p.ref},label:'Доля от суммы'},1,values).value;

@@ -109,7 +109,7 @@ test('generic shares use the issued whole from the same atomic batch, not a matc
  for(const [name,sum,val] of [['Велоремонт','9107','2600'],['Связь (план +)','12003','1971']]){
   const batch=()=>fs.addBatch(b,[{...base,value:sum!,method:'sum',outputKey:'sum'},{...base,value:val!,label:name!,outputKey:'group1',method:'group_sum',withinBatchWhole:'sum'}]);
   const [whole,part]=batch(),[other,otherPart]=batch();assert.ok(whole&&part&&other&&otherPart);
-  const schema=currentDerivation('scenario.compare',[whole,part]);assert.deepEqual(schema?.properties.op.enum,['ratio']);assert.deepEqual(schema?.properties.left.enum,[part.ref]);assert.deepEqual(schema?.properties.right.enum,[whole.ref]);assert.deepEqual(part.dependencies,[whole.ref]);
+  const schema=currentDerivation('scenario.compare',[whole,part]);const {assertClosedSchema}=await import('../src/closed-schema.ts');assertClosedSchema({op:'ratio',left:part.ref,right:whole.ref},schema);assert.throws(()=>assertClosedSchema({op:'sum',left:part.ref,right:whole.ref},schema));assert.throws(()=>assertClosedSchema({op:'ratio',left:whole.ref,right:part.ref},schema));assert.deepEqual(part.dependencies,[whole.ref]);
   const registry=new AgentRegistry({basis:b,check:async()=>b},fs,scenarioAdapters(provenRelation));
   const calc=(op:string,left:string,right:string)=>registry.execute({...req({op,left,right}),tool:'scenario.compare'});
   const o=await calc('ratio',part.ref,whole.ref);assert.equal(o.facts[0]?.unit,'percent');assert.equal(o.facts[0]?.value,((BigInt(val!)*10000n+BigInt(sum!)/2n)/BigInt(sum!)).toString());assert.equal(o.facts[0]?.coverage,'partial');assert.deepEqual(o.facts[0]?.period,period);

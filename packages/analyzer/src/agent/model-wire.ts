@@ -31,19 +31,21 @@ export function actionSchema(entries:readonly Entry[],missing:readonly string[],
  }
  return forms.length===1?forms[0]:{anyOf:forms};
 }
-const operand=(k:string)=>k==='months'||k.endsWith('Months')||k.endsWith('Rubles')||k.endsWith('Percent');
+import {referenceSlot as operand,quotedSlot} from './operand-modes.ts';
 // A required slot stays required. It takes the literal's ORIGINAL type or
 // exactly one typed reference in that same slot, not a second bindings list.
 export function calculatorWireSchema(raw:unknown,choices?:ReadonlyMap<string,readonly string[]>,locked:Readonly<Record<string,string>>={}){
  const s=raw as {properties:Obj;required:string[]};
  if(!obj(s?.properties)||!Array.isArray(s.required))throw new TypeError('AGENT_CALCULATOR_SCHEMA_MISSING');
- return {...s,properties:Object.fromEntries(Object.entries(s.properties).map(([k,v])=>{
+ const legacy=s.properties.sourceEvidence as {items?:{properties?:{field?:{enum?:string[]}}}}|undefined;
+ const cited=new Set(legacy?.items?.properties?.field?.enum??[]);
+ return {...s,properties:Object.fromEntries(Object.entries(s.properties).filter(([k])=>k!=='sourceEvidence').map(([k,v])=>{
   if(k==='formulaOutput')return [k,fieldFrom(['percent'])]; // dimensional outputs are inferred by the native expression engine
-  if(!operand(k))return [k,v];
+  if(!operand(k))return [k,cited.has(k)?quotedSlot(v):v];
   if(locked[k])return [k,{type:'object',properties:{ref:fieldFrom([locked[k]!])},required:['ref'],additionalProperties:false}];
   const curr=choices?.get(k)??[],symbolic={type:'string',pattern:'^c[1-9][0-9]{0,3}\\.[a-z][a-z0-9_]{0,40}$'};
   const ref=choices?{anyOf:[...(curr.length?[fieldFrom(curr)]:[]),symbolic]}:{type:'string',pattern:'^(?:f[1-9][0-9]{0,3}|c[1-9][0-9]{0,3}\\.[a-z][a-z0-9_]{0,40})$'};
-  return [k,{anyOf:[v,{type:'object',properties:{ref},required:['ref'],additionalProperties:false}]}];
+  return [k,{anyOf:[...(cited.has(k)?[quotedSlot(v)]:[v]),{type:'object',properties:{ref},required:['ref'],additionalProperties:false}]}];
  }))};
 }
 function finishWithQuestion(raw:Obj,scope:AgentActionScope){
@@ -110,9 +112,19 @@ export function modelAction(raw:unknown,scope:AgentActionScope,catalog:Catalog,s
   const tool=entry.tool,desc=catalog.find(t=>t.id===tool);if(!desc)throw new WireIssue({code:'AGENT_TOOL_UNAVAILABLE',path:path+'.tool'});
   let args=entry.args;let bindings=Object.hasOwn(entry,'bindings')?entry.bindings:[];
   if(tool==='calculator.run'&&obj(args)){
-   const literals:Obj={},inline:{targetField:string;factRef:string}[]=[];
-   for(const [k,v] of Object.entries(args))if(operand(k)&&obj(v)&&keys(v,['ref'])&&typeof v.ref==='string')inline.push({targetField:k,factRef:v.ref});else literals[k]=v;
-   if(inline.length){if(Object.hasOwn(entry,'bindings'))issue('AGENT_BINDING_CONFLICT',path+'.bindings',tool);args=literals;bindings=inline;}
+   const literals:Obj={},inline:{targetField:string;factRef:string}[]=[],sources:{field:string;quote:string;conditional?:boolean}[]=[];
+   const native=schema(tool,typeof args.kind==='string'?args.kind:undefined) as {properties?:{sourceEvidence?:{items?:{properties?:{field?:{enum?:string[]}}}}}};
+   const offered=new Set(native?.properties?.sourceEvidence?.items?.properties?.field?.enum??[]);
+   for(const [k,v] of Object.entries(args)){
+    if(operand(k)&&obj(v)&&keys(v,['ref'])&&typeof v.ref==='string')inline.push({targetField:k,factRef:v.ref});
+    else if(offered.has(k)&&obj(v)&&Object.hasOwn(v,'quote')&&Object.hasOwn(v,'value')){
+     if(!keys(v,['value','quote','conditional'])||typeof v.quote!=='string'||!v.quote.trim()||v.quote.length>180||v.conditional!==undefined&&typeof v.conditional!=='boolean')issue('AGENT_CALC_SOURCE_SHAPE',path+'.args.'+k,tool);
+     literals[k]=v.value;sources.push({field:k,quote:v.quote as string,...(typeof v.conditional==='boolean'?{conditional:v.conditional}:{})});
+    }else literals[k]=v;
+   }
+   if(sources.length){if(Object.hasOwn(args,'sourceEvidence'))issue('AGENT_CALC_SOURCE_MODE_CONFLICT',path+'.args.sourceEvidence',tool);literals.sourceEvidence=sources;}
+   if(inline.length){if(Object.hasOwn(entry,'bindings'))issue('AGENT_BINDING_CONFLICT',path+'.bindings',tool);bindings=inline;}
+   args=literals;
   }
   if(!Array.isArray(bindings)||Object.hasOwn(entry,'bindings')&&tool!=='calculator.run')issue('AGENT_BINDING_CONFLICT',path+'.bindings',tool);
   const after=new Set<string>();for(const b of bindings as unknown[]){if(obj(b)&&typeof b.factRef==='string'){const edge=callFact(b.factRef);if(edge)after.add(edge[1]!);}}

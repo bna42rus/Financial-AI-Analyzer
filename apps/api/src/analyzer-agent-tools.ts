@@ -2,7 +2,7 @@ import type {PoolClient} from 'pg';
 import {createOperationSelector,type OperationRow} from '../../../packages/finance-core/src/operations.ts';
 import {metricMatches} from '../../../packages/finance-core/src/metrics.ts';
 import type {AmountPart} from '../../../packages/analyzer/src/agent/facts.ts';
-import {LedgerScopeBook,nativeReadAdapters} from '../../../packages/analyzer/src/agent/read-tools.ts';
+import {LedgerScopeBook,nativeReadAdapters,componentEligible} from '../../../packages/analyzer/src/agent/read-tools.ts';
 import type {AgentBasis} from '../../../packages/analyzer/src/agent/facts.ts';
 import type {BudgetTaskRequest} from '../../../packages/analyzer/src/budget-read.ts';
 import {calculateAnalyzerQuery} from './analyzer.ts';
@@ -54,7 +54,7 @@ export function assembleOwnedAgentReads(input:{basis:AgentBasis;book:LedgerScope
    }
    await keepLineage({transactionIds:dependencyIds,fileIds:files},db);input.rememberRead?.(query);
    // Preserve the native selector; do not aggregate connected lineage rows.
-   const f=query.filter,eligible=query.metric==='loan_payments'&&query.grouping==='none'&&query.comparison==='none'&&!query.options&&f.kind==='loan_payment'&&Object.keys(f).every(k=>k==='kind'||k==='from'||k==='through');
+   const f=query.filter,eligible=componentEligible(query);
    const parts=eligible&&answer.result?observedCreditParts(createOperationSelector(dataset.operations,dataset.state)(f),answer.result.totals.loan_payments??''):undefined;
    return {answer,...(parts?{parts}:{}),coverage:complete?'exact':'partial'};
   }),

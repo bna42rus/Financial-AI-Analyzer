@@ -3495,7 +3495,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   const execution=structuredClone(await execute({...(nativeEvidence?{nativeAgentEvidence:true as const}:{}),session,environment:structuredClone(environment),calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},journal,strong,within:nativeEvidence?(fn=>contextWithin(async db=>{await (await import('./analyzer-native-agent-grant.ts')).nativeToolCheck(provider,db);return fn(db);})):contextWithin,readCanonicalNames,readCacheBasis},primary));
   if(!('advice' in execution.result)){
    const current=conversationPolicy(environment.question),prev=beforeExplicit?.agentLast??beforeExplicit?.localUserTopic;
-   const denied=current.deny||!!prev?.privateReadsDeclined&&!current.reset;
+   const denied=current.deny||!!prev?.privateReadsDeclined&&!current.reset&&!(beforeExplicit?.agentLast?.privateReadTurnOnly&&execution.result.status==='completed'&&execution.result.outcome.kind==='read'&&!journal.receipt.calls.length);
    // Do not preserve an agent memo as the active calculator, report or binding.
    // Only the most recent user-authored topic may be offered on a later
    // unbound agent turn. The result and all numeric inputs stay private.

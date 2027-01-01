@@ -59,7 +59,7 @@ export function assembleRecall(state:State,e:Environment,opts:{userOnly?:boolean
  const shown=book.wire.shown&&entries.find(x=>x.id===book.wire.shown!.id)?.row.published?.fact;
 
  if(entries.length){
-  const readSchema={type:'object',properties:{scenario:idSchema,part:{type:'integer',minimum:1,maximum:5}},required:opts.oldInputs.length?[]:['scenario'],additionalProperties:false};
+  const selected={type:'object',properties:{scenario:idSchema,part:{type:'integer',minimum:1,maximum:5}},required:['scenario'],additionalProperties:false};const readSchema=opts.oldInputs.length?{anyOf:[selected,{type:'object',properties:{},required:[],additionalProperties:false}]}:selected;
   adapters.push({descriptor:desc('history.inputs','Прежние условия выбранного сценария; передай его id в scenario',readSchema),
    parse(c){if(c.bindings.length)throw Error('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,readSchema);if(c.args.scenario===undefined&&c.args.part!==undefined)throw Error('AGENT_SCENARIO_NOT_OFFERED');return c.args.scenario===undefined?null:{row:rec(c.args.scenario),part:Number(c.args.part??1)};},
    async execute(v){const item=v as {row:ReturnType<typeof rec>;part:number}|null;if(!item){return {status:'ok',facts:structuredClone([...opts.oldInputs]),warnings:[]};}
@@ -78,7 +78,7 @@ export function assembleRecall(state:State,e:Environment,opts:{userOnly?:boolean
    async execute(v){const a=v as {page:number;kind?:string;order?:string},matched=entries.filter(x=>!a.kind||(x.row.calculation?.kind??(x.row.published?'shown_result':'topic'))===a.kind);if(a.order!=='oldest')matched.reverse();const pg=a.page,items=matched.slice((pg-1)*memoryPageSize,pg*memoryPageSize);
     await opts.link(items.map(x=>x.row.id));for(const x of items)initialIds.add(x.id);
     // Navigation is not financial evidence and must not become a printable fact.
-    return {status:'ok',facts:[],warnings:[],memoryPage:items.map(x=>({...x.row.order,id:x.id,type:x.row.calculation?.kind??(x.row.published?'shown_result':'topic'),title:x.row.question.slice(0,48),...(x.row.calculation?{conditions:Object.fromEntries(Object.entries(x.row.calculation).slice(0,4))}:{})}))};}});
+    return {status:items.length?'ok':'partial',facts:[],warnings:items.length?[]:['AGENT_HISTORY_PAGE_EMPTY'],memoryPage:items.map(x=>({...x.row.order,id:x.id,type:x.row.calculation?.kind??(x.row.published?'shown_result':'topic'),title:x.row.question.slice(0,48),...(x.row.calculation?{conditions:Object.fromEntries(Object.entries(x.row.calculation).slice(0,4))}:{})}))};}});
  }
  const revised=new Map<string,PlainCalculation>(),origins=new Map<string,NonNullable<import('../../../packages/analyzer/src/agent/dialogue-memory.ts').MemoryTurn['order']>>(),conditionalNotes=new Set<string>();
  const visibleNotes=(calc:PlainCalculation,notes:InputNote[])=>notes.map(n=>(calculatorFieldLabel(calc.kind,n.field)??n.field)+': '+n.label.trim());

@@ -1,9 +1,11 @@
+import {citationFields,sourcesFor} from '../../../packages/analyzer/src/agent/operand-modes.ts';
+import {sourceOccurrences} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {sourceReadSchema,type SourceReadArgs,type SelectionResult} from './analyzer-agent-selection.ts';
 import {knownInput,type Known} from '../../../packages/analyzer/src/agent/context.ts';
 import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
 import {AgentFacts,type AgentBasis} from '../../../packages/analyzer/src/agent/facts.ts';
 import {LedgerScopeBook} from '../../../packages/analyzer/src/agent/read-tools.ts';
-import {AgentRegistry,calculatorAdapter,resultSummary,scalarSourceSchema,type ToolAdapter,type Guard} from '../../../packages/analyzer/src/agent/registry.ts';
+import {AgentRegistry,calculatorAdapter,resultSummary,type ToolAdapter,type Guard} from '../../../packages/analyzer/src/agent/registry.ts';
 import {assumptionAdapter} from '../../../packages/analyzer/src/agent/assumptions.ts';
 import {scenarioAdapters,portionAdapter} from '../../../packages/analyzer/src/agent/scenarios.ts';
 import {referenceAdapter,SourceBook} from '../../../packages/analyzer/src/agent/reference.ts';
@@ -24,7 +26,7 @@ import {prepareAssistantChange} from './assistant-changes.ts';
 import {createPublicWeb,type WebConfig} from './analyzer-agent-web.ts';
 import {readReference} from './reference-directory.ts';
 type Input=Omit<Parameters<typeof assembleOwnedAgentReads>[0],'book'> & {questionDate:string;state:State;environment?:Environment;guard:Guard['check'];
- issuedQueries:readonly {label:string;query:Query;exploratory?:boolean}[];ground:(args:Parameters<Parameters<typeof calculatorAdapter>[0]>[0],call:Parameters<Parameters<typeof calculatorAdapter>[0]>[1],cited?:ReadonlySet<string>)=>'exact'|'conditional';knownForCalculation?:Known[];comparable:Parameters<typeof scenarioAdapters>[0];
+ issuedQueries:readonly {label:string;query:Query;exploratory?:boolean}[];ground:(args:Parameters<Parameters<typeof calculatorAdapter>[0]>[0],call:Parameters<Parameters<typeof calculatorAdapter>[0]>[1],cited?:ReadonlySet<string>)=>'exact'|'conditional';knownForCalculation?:Known[];inputSources?:Map<string,Known>;comparable:Parameters<typeof scenarioAdapters>[0];
  recallAdapters?:ToolAdapter[];resolveSource?:(args:SourceReadArgs)=>Promise<SelectionResult>;priorCalculation?:readonly import('../../../packages/analyzer/src/agent/facts.ts').NewFact[];priorInputs?:readonly Known[];priorDisplayed?:readonly import('../../../packages/analyzer/src/agent/facts.ts').NewFact[];reference?:true;planOnly?:{question:string};allowHousehold?:boolean;allowHistory?:boolean;scenarios?:true;web?:{config:WebConfig;deadline:number;maxTransfers:number};explicitProposal?:{change:NextChange;sourceAnswerId:string|null}};
 /** Server-only assembly: no new public endpoint, independent budget or writes.
  * A writable preview adapter exists only with an explicit, server-compiled
@@ -38,30 +40,45 @@ export function assembleAgentTools(input:Input){
  const citedScenarios=new Map<string,NonNullable<ReturnType<typeof plainCalculation>>>();
  function keepExplicit(c:Parameters<ToolAdapter['parse']>[0],v:{parsed:unknown;notes:string[]}){
   const a=plainCalculation((v.parsed as {a?:unknown})?.a),ev=c.args.sourceEvidence;
-  if(!a||v.notes.length||c.bindings.length||!Array.isArray(ev))return;
+  if(!a||v.notes.length)return;const evidence=Array.isArray(ev)?ev:[];
+  const userBound=(field:string)=>{const edge=c.bindings.find(b=>b.targetField===field),k=edge&&input.inputSources?.get(edge.factRef);if(!edge||!k||k.conditional||k.estimate||!input.environment)return false;
+   const f=facts.get(basis,edge.factRef);return f.sourceKind==='user'&&f.coverage==='exact'&&f.value===k.value&&f.unit===k.unit&&f.bindFields?.includes(field)&&sourceOccurrences(k.quote,input.environment.question).length===1;
+  };
   // Only retain a new posted scenario when every native input, including a
   // boolean/enum switch, was proved from this question. No private operand,
   // unverified model interpretation, or implicit numerical default.
-  if(!Object.keys(a).filter(k=>k!=='kind').every(k=>ev.some(e=>typeof e==='object'&&e!==null&&'field'in e&&e.field===k)))return;
+  if(!Object.keys(a).filter(k=>k!=='kind').every(k=>userBound(k)||evidence.some(e=>typeof e==='object'&&e!==null&&'field'in e&&e.field===k)))return;
   citedScenarios.set(JSON.stringify(a),a);
  }
  const calc:ToolAdapter=!input.environment||!input.knownForCalculation?basic:{...basic,acceptsScalarSources:true,
   parse(c,ctx){
    const {sourceEvidence,...args}=c.args,clean={...c,args};
-   if(sourceEvidence===undefined)return {parsed:basic.parse(clean,ctx),clean,notes:[] as string[]};
-   assertClosedSchema(sourceEvidence,scalarSourceSchema);
-   const ev=sourceEvidence as {field:string;quote:string;conditional?:boolean}[],notes:string[]=[];
+   if(sourceEvidence===undefined)return {parsed:basic.parse(clean,ctx),clean,notes:[] as string[],original:c};
+   const cap=calculatorCapabilities.find(t=>t.kind===args.kind);if(!cap)throw Error('AGENT_CALCULATOR_UNKNOWN');
+   const fields=citationFields(cap.schema),ev=sourceEvidence as {field:string;quote:string;conditional?:boolean}[],notes:string[]=[];
+   if(Array.isArray(ev)){for(const [i,v] of ev.entries())if(!v||!fields.includes(v.field))throw new WireIssue({code:'AGENT_CALC_SOURCE_FIELD_UNKNOWN',path:'calls['+(+c.id.slice(1)-1)+'].args.sourceEvidence['+i+'].field',tool:'calculator.run',expected:fields});}
+   assertClosedSchema(sourceEvidence,sourcesFor(cap.schema));if(new Set(ev.map(v=>v.field)).size!==ev.length)throw Error('AGENT_CALC_SOURCE_MODE_CONFLICT');
    const verified=calculatorAdapter((actual,call)=>{
-    const a=plainCalculation(actual),cap=calculatorCapabilities.find(t=>t.kind===actual.kind);
-    if(!a||!cap)throw Error('AGENT_CITED_SCENARIO_UNSUPPORTED');
-    const edits=ev.map((v,i)=>{const field=v.field,spec=(cap.schema.properties as Record<string,{type?:string;enum?:unknown[]}>)[field],unit=spec&&scenarioUnitOf(field,spec);
-     if(!unit||!Object.hasOwn(args,field)||call.bindings.some(b=>b.targetField===field))throw new WireIssue({code:'AGENT_EDIT_FIELD_UNAVAILABLE',path:'calls['+(+c.id.slice(1)-1)+'].args.sourceEvidence['+i+'].field',tool:'calculator.run'});
+    const a=Object.fromEntries(Object.entries(actual).filter(([,v])=>['string','boolean','number'].includes(typeof v))) as NonNullable<ReturnType<typeof plainCalculation>>;
+    const bound=new Set<string>(),edits=ev.map((v,i)=>{const field=v.field,spec=(cap.schema.properties as Record<string,{type?:string;enum?:unknown[]}>)[field],unit=scenarioUnitOf(field,spec!),edge=call.bindings.find(b=>b.targetField===field);
+     const error=(code:string):never=>{throw new WireIssue({code,path:'calls['+(+c.id.slice(1)-1)+'].args.'+field,tool:'calculator.run',expected:edge?['ref_without_quote']:[field,'value_with_quote']});};
+     if(!unit||!Object.hasOwn(a,field)||!Object.hasOwn(args,field)&&!edge)return error('AGENT_CALC_SOURCE_LITERAL_REQUIRED');
+     if(edge){const f=ctx.facts.get(ctx.basis,edge.factRef),k=input.inputSources?.get(edge.factRef);
+      const question=input.environment!.question,ks=k&&sourceOccurrences(k.quote,question),vs=sourceOccurrences(v.quote,question);
+      // Compatibility only: no invented origin, stale/user-equivalent-but-
+      // unrelated fact, hypothesis, ledger value, duplicate occurrence or
+      // conflicting scalar may be normalised to an already-issued reference.
+      if(!k||k.conditional||k.estimate||v.conditional||f.sourceKind!=='user'||f.coverage!=='exact'||!f.bindFields?.includes(field)||k.unit!==f.unit||k.value!==f.value||ks?.length!==1||vs.length!==1)return error('AGENT_CALC_REF_ALREADY_SOURCED');
+      const x=ks[0]!,y=vs[0]!;if(!(x.start<=y.start&&x.end>=y.end||y.start<=x.start&&y.end>=x.end))return error('AGENT_CALC_REF_QUOTE_CONFLICT');
+      bound.add(field);
+     }
      return {...v,unit,value:a[field]};});
-    try{const proof=resolveScenarioEdits(a,input.environment!.question,edits,input.knownForCalculation!);
-     if(proof.notes.some(n=>(n.unit==='RUB'||n.unit==='percent')&&!ev.some(x=>x.field===n.field&&x.conditional===true)))throw new WireIssue({code:'AGENT_EDIT_CONFIRM_INTERPRETATION',path:'calls['+(+c.id.slice(1)-1)+'].args.sourceEvidence',tool:'calculator.run'});
+    try{const proof=resolveScenarioEdits(a,input.environment!.question,edits,input.knownForCalculation!,true);
+     if(proof.notes.some(n=>bound.has(n.field)))throw new WireIssue({code:'AGENT_CALC_REF_QUOTE_CONFLICT',path:'calls['+(+c.id.slice(1)-1)+'].args',tool:'calculator.run'});
+     if(proof.notes.some(n=>(n.unit==='RUB'||n.unit==='percent')&&!ev.some(x=>x.field===n.field&&x.conditional===true)))throw new WireIssue({code:'AGENT_CALC_CONFIRM_INTERPRETATION',path:'calls['+(+c.id.slice(1)-1)+'].args',tool:'calculator.run'});
      notes.push(...proof.notes.map(n=>(calculatorFieldLabel(a.kind,n.field)??n.field)+': '+n.label.trim()));
     }catch(err){if(!(err instanceof ScenarioEditIssue))throw err;
-     throw new WireIssue({code:err.message,tool:'calculator.run',path:'calls['+(+c.id.slice(1)-1)+'].args.sourceEvidence['+err.index+'].'+(err.key==='value'?'quote':err.key),expected:[err.field,...(err.unit?[err.unit]:[])]});}
+     throw new WireIssue({code:err.message.replace(/^AGENT_EDIT_/u,'AGENT_CALC_'),tool:'calculator.run',path:'calls['+(+c.id.slice(1)-1)+'].args.'+err.field+'.'+(err.key==='value'?'quote':err.key),expected:[err.field,...(err.unit?[err.unit]:[])]});}
     return input.ground(actual,call,new Set(edits.map(e=>e.field)));
    });
    return {parsed:verified.parse(clean,ctx),clean,notes,original:c};
@@ -106,7 +123,7 @@ export function assembleAgentTools(input:Input){
   preview=await input.within(db=>prepareAssistantChange(db,basis.ownerId,basis.requestId,offer.change,offer.sourceAnswerId,basis.chatId));
  }));
  return {basis,facts,sources,web,interpretedValues,citedScenarios,restoreCited(c:Parameters<ToolAdapter['parse']>[0],r:import('../../../packages/analyzer/src/agent/registry.ts').ToolResult){
-  if(c.tool==='calculator.run'&&calc.acceptsScalarSources&&r.status==='ok'&&Array.isArray(c.args.sourceEvidence)){
+  if(c.tool==='calculator.run'&&calc.acceptsScalarSources&&r.status==='ok'&&(Array.isArray(c.args.sourceEvidence)||c.bindings.length)){
    const info=calc.parse(c,{basis,facts}) as {parsed:unknown;notes:string[]};keepExplicit(c,info);if(r.warnings.includes('AGENT_INTERPRETED_SCENARIO_ONLY'))for(const n of info.notes)interpretedValues.add(n);}
  },scopes:book.handles(basis),registry:new AgentRegistry({basis,check:input.guard},facts,adapters),
   preview:():AssistantProposal|null=>preview&&structuredClone(preview)};

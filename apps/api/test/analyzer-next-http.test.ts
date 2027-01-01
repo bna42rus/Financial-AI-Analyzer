@@ -8341,7 +8341,7 @@ for(const ds of ['standard_ledger','credit_ledger'] as const)test('T14: typed ed
    }
    if(t.expect==='fresh186'){
     if(!w.schemas.some((s:any)=>s.tool==='calculator.run'&&s.kind==='deposit'))return {kind:'tools',calls:[{tool:'calculator.describe',args:{kind:'deposit'}}]};
-    const row=w.schemas.find((s:any)=>s.tool==='calculator.run'&&s.kind==='deposit');assert.ok(row?.schema?.properties?.sourceEvidence);
+    const row=w.schemas.find((s:any)=>s.tool==='calculator.run'&&s.kind==='deposit');assert.ok(row?.schema?.properties?.principalRubles?.anyOf.some((v:any)=>v.properties?.value&&v.properties.quote)&&!row?.schema?.properties?.sourceEvidence);
     return {kind:'tools',calls:[{tool:'calculator.run',args:{kind:'deposit',principalRubles:'18000',annualRatePercent:'5',months:8,capitalization:false,sourceEvidence:[{field:'principalRubles',quote:'я вложу 18000 рублей'},{field:'annualRatePercent',quote:'под 5% годовых'},{field:'months',quote:'на 8 месяцев'}]}}]};
    }
    if(t.expect==='source_terms'){
@@ -8450,7 +8450,7 @@ test('T14X: full ledger evidence clause is not the registry operand; loan compar
    return {kind:'tools',calls:[{tool:'calculator.run',args:{kind:'deposit',principalRubles:'27000',annualRatePercent:'5',months:8,capitalization:false,
     sourceEvidence:[{field:'principalRubles',quote:'я вложу 18000 рублей'},{field:'annualRatePercent',quote:'под 5% годовых'},{field:'months',quote:'на 8 месяцев'}]}}]};};
   const forged=await run({...await body(),text:'Отдельный пример, не тот старый вклад: допустим, я вложу 18000 рублей под 5% годовых на 8 месяцев без капитализации. Сколько получится в конце?'},app);
-  assert.equal(forged.statusCode,200,forged.body);assert.equal(badSource?.code,'AGENT_EDIT_VALUE_CONFLICT',JSON.stringify(wires.map(w=>w.wireCorrection)));
+  assert.equal(forged.statusCode,200,forged.body);assert.equal(badSource?.code,'AGENT_CALC_VALUE_CONFLICT',JSON.stringify(wires.map(w=>w.wireCorrection)));
   assert.ok(wires.every(w=>!w.evidenceState.privateReads.length&&!w.confirmed.some((f:any)=>f.sourceKind==='calculation'&&f.outputKey==='ending')));
   assert.doesNotMatch(forged.json().answer.text,/27[ \u00a0]*900|27[ \u00a0]*000/u);
  }finally{await app.close();}
@@ -8532,6 +8532,104 @@ test('S15: named payment with a real saved obligation',async()=>{
  const amount=w.confirmed.find((f:any)=>f.unit==='money'&&f.value==='17000.00'),date=w.confirmed.find((f:any)=>f.value==='2027-01-15');assert.ok(amount&&date,JSON.stringify(w.results));reached=true;return {kind:'finish',parts:[{type:'answer',text:'Вот платёж по вашей записи.'},{type:'fact',ref:amount.ref},{type:'fact',ref:date.ref}]};};
  const z=await run({...await body(),text:'Какие у меня записаны обязательные платежи? Покажи их суммы и даты, если они есть.'},app);assert.equal(z.statusCode,200,z.body);assert.ok(reached,z.body);assert.match(z.json().answer.text,/17[ \u00a0]000/);
  }finally{await app.close();}
+});
+
+for(const ds of ['goal_history','credit_ledger'] as const)test('P18: public '+(ds==='goal_history'?'goal':'credit')+' conversations via HTTP',async()=>{
+ const {readFileSync}=await import('node:fs'),{seedAnalyzerGoalHistory,seedAnalyzerCreditLedger}=await import('../src/analyzer-standard-ledger.ts');
+ if(ds==='goal_history')await within(async db=>{await db.query("DELETE FROM finance.transaction WHERE user_id='first'");await seedAnalyzerGoalHistory(db,'first',new Date(),account);});else await within(db=>seedAnalyzerCreditLedger(db,'first').then(()=>{}));
+ const cases=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/prism18.json',import.meta.url),'utf8')).datasets[ds],app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
+ try{for(const ca of cases){const ch=await body();for(const [ix,t] of ca.turns.entries()){
+  const wires:any[]=[],req={...ch,id:randomUUID(),text:t.text};const fin=(text:string,fs:any[]=[])=>({kind:'finish',parts:[{type:'answer',text},...fs.map(f=>({type:'fact',ref:f.ref}))]});const call=(tool:string,args:any)=>({kind:'tools',calls:[{tool,args}]});
+  agentResponder=w=>{wires.push(w);const e=t.expect;if(e==='loan'||e==='deposit'||e==='real'){
+    const kind=e==='real'?'real_return':e,k=e==='loan'?'payment':e==='deposit'?'interest':'total',result=w.confirmed.find((x:any)=>x.sourceKind==='calculation'&&x.outputKey===k);
+    if(result)return fin('Вот проверенный результат по заданным условиям.',[result]);
+    if(!w.schemas.some((s:any)=>s.tool==='calculator.run'&&s.kind===kind))return call('calculator.describe',{kind});
+    const Q=(value:any,quote:string)=>({value,quote});
+    if(e==='loan'){const m=w.locked.find((v:any)=>v.field==='months');assert.ok(m?.ref,JSON.stringify(w.locked));return call('calculator.run',{kind,months:{ref:m.ref},principalRubles:'72000',annualRatePercent:'0',payment:'annuity',sourceEvidence:[{field:'principalRubles',quote:'кредит 72000 рублей'},{field:'annualRatePercent',quote:'под 0% годовых'},{field:'months',quote:'на 8 месяцев'},{field:'payment',quote:'аннуитетного платежа'}]});}
+    return call('calculator.run',e==='deposit'?{kind,principalRubles:Q('18000','18000 рублей'),annualRatePercent:Q('8','под 8% годовых'),months:Q(5,'на 5 месяцев'),capitalization:Q(false,'без капитализации')}:{kind,netReturnPercent:Q('10','доходность 10%'),inflationPercent:Q('10','цены выросли на те же 10%')});
+   }
+   if(e==='parts_first'||e==='categories'){
+    const v=w.reportViews?.find((x:any)=>x.kind==='components'),total=w.confirmed.find((x:any)=>x.parts?.length),category=w.confirmed.find((x:any)=>x.outputKey?.startsWith('group'));
+    if(e==='parts_first'&&v){assert.ok(w.results.some((r:any)=>r.ledgerPresentation?.components==='available'));return {...fin('Возврат основного долга не является платой за пользование кредитом.'),report:v.id};}
+    if(e==='categories'&&category)return fin('Категории и состав платежа — разные основания группировки.',[total??w.confirmed.find((x:any)=>x.outputKey==='total'),category]);
+    const scope=w.ledgerScopes.find((x:any)=>x.metric==='loan_payments'&&x.grouping==='none')??w.ledgerScopes.find((x:any)=>x.exploratory&&x.grouping==='none');assert.ok(scope,JSON.stringify(w.evidenceState)+JSON.stringify(w.ledgerScopes));
+    return call('ledger.details',{scopeRef:scope.id,...(scope.metric!=='loan_payments'?{metric:'loan_payments'}:{}),...(e==='categories'?{view:'categories'}:{})}); // archived M17 shape
+   }
+   if(e==='parts_again'){assert.ok(w.dialogue?.shown?.parts,JSON.stringify(w.dialogue));return {...fin('Вот подтверждённый состав ранее показанного платежа.'),topicLink:'continue',report:w.dialogue.shown.id};}
+   if(e==='cashflow'){const fs=w.confirmed.filter((v:any)=>['monthly_net_flow','monthly_net_flow_minimum'].includes(v.outputKey));return fs.length?fin('Поток за период сам по себе не является сегодняшним остатком.',fs):call('analytics.cashflow',{window:'three_closed_months'});}
+   if(e==='reference'){if(!w.step)return call('sources.reference',{kind:'official_guidance',topic:'deposit_insurance'});return fin('Общая справка не подтверждает тариф или применимость условий к конкретному вкладу.');}
+   if(e==='schedule'){const f=w.confirmed.find((v:any)=>v.outputKey==='scheduled_occurrences');return f?fin('Это сохранённый график, а не остаток долга.',[f]):call('obligations.window',{view:'summary',window:'next_7_days'});}
+   if(e==='no_read')assert.ok(!w.evidenceState.canReadScopedLedger&&!w.schemas.some((d:any)=>['analytics.cashflow','ledger.select','obligations.window'].includes(d.tool)));
+   return fin('Уточняйте предмет сравнения: деньги, условия и обязательства не взаимозаменяемы.');};
+  const res=await run(req,app);assert.equal(res.statusCode,200,ca.id+' '+res.body+' '+JSON.stringify(wires.map(w=>({available:w.schemas.map((x:any)=>x.tool),sc:w.ledgerScopes,why:w.evidenceState,cr:w.wireCorrection}))));const answer=res.json().answer;assert.ok(answer.text&&!answer.proposal);
+  const trace=await pg.owner.query("SELECT receipt #> '{result,timings,agent}' AS tr FROM finance.assistant_run WHERE user_id='first' AND request_id=$1",[req.id]),tr=trace.rows[0]?.tr;
+  if(['loan','deposit','real'].includes(t.expect)){
+   const val={loan:'900000',deposit:'60000',real:'0'}[t.expect as 'loan'|'deposit'|'real'];assert.ok(answer.calculation||wires.at(-1)?.confirmed.some((f:any)=>f.sourceKind==='calculation'&&Number(f.value)===Number(val)/100),JSON.stringify(wires.map(w=>({cor:w.wireCorrection,locked:w.locked,fs:w.confirmed.map((v:any)=>[v.outputKey,v.value])})))+' '+res.body);
+   if(t.expect==='loan'&&wires.length){assert.equal(wires.length,2);assert.ok(wires.every(w=>!w.wireCorrection));}
+  }
+  if(t.expect==='parts_first'||t.expect==='parts_again'){assert.match(answer.text,/30[ \u00a0]000/);assert.match(answer.text,/10[ \u00a0]000/);assert.match(answer.text,/8[ \u00a0]000/);assert.match(answer.text,/2[ \u00a0]000/);if(t.expect==='parts_again')assert.equal(wires.length,1);}
+  if(t.expect==='categories')assert.match(answer.text,/Без категории/iu);
+  if(t.expect==='no_read')assert.ok(!tr?.inputBasis||tr.inputBasis.personalReadsDeclined);
+  const n=calls;assert.deepEqual((await run(req,app)).json().answer,answer);assert.equal(calls,n);console.log('AGENT_TARGETED_ROW '+JSON.stringify([ds,ca.id,ix+1,createHash('sha256').update(t.text).digest('hex')]));}}
+ }finally{await app.close();}
+});
+test('P18: operand contract across all registered calculators',async()=>{
+ const {calculatorCapabilities:cs}=await import('../../../packages/analyzer/src/calculators.ts'),{sourcesFor,citationFields,referenceSlot}=await import('../../../packages/analyzer/src/agent/operand-modes.ts'),{calculatorWireSchema,modelAction}=await import('../../../packages/analyzer/src/agent/model-wire.ts'),{assertClosedSchema}=await import('../../../packages/analyzer/src/closed-schema.ts');let fields=0,quoted=0,refs=0;
+ for(const c of cs){const native:any=c.schema,allowed=citationFields(native),s:any={...native,properties:{...native.properties,...(allowed.length?{sourceEvidence:sourcesFor(native)}:{})}},w:any=calculatorWireSchema(s);assert.ok(!w.properties.sourceEvidence);assert.deepEqual(w.required,native.required);
+  for(const [k,source] of Object.entries(native.properties) as [string,any][]){fields++;const prop=w.properties[k],m=prop.anyOf??[],samples=[prop,...m].filter((x:any)=>x.properties?.quote);assert.equal(!!samples.length,allowed.includes(k));assert.equal(m.some((x:any)=>x.properties?.ref),referenceSlot(k));if(!samples.length)continue;quoted++;
+   let v=source.enum?.[0]??(source.type==='boolean'?false:source.type==='integer'?Math.max(1,source.minimum??0):'1');assertClosedSchema({value:v,quote:'исходное условие'},prop);assert.throws(()=>assertClosedSchema({ref:'f1',quote:'условие'},prop));
+   const sub:any={...s,required:['kind',k]},callsSeen:any[]=[];const scope:any={maxCalls:1,admitted:()=>true,fact:()=>{},source:()=>{},missingField:()=>false,checkArgs:(x:any)=>callsSeen.push(x)};const raw=(value:any)=>({kind:'tools',calls:[{tool:'calculator.run',args:{kind:c.kind,[k]:value}}]});const decode=(x:any)=>modelAction(x,scope,[{id:'calculator.run',effect:'calculate',version:'1'}],()=>sub).action;
+   const a:any=decode(raw({value:v,quote:'исходное условие'}));assert.equal(a.calls[0].args[k],v);assert.deepEqual(a.calls[0].args.sourceEvidence,[{field:k,quote:'исходное условие'}]);if(referenceSlot(k)){refs++;const b:any=decode(raw({ref:'f1'}));assert.deepEqual(b.calls[0].bindings,[{targetField:k,factRef:'f1'}]);assert.ok(!Object.hasOwn(b.calls[0].args,k));}
+  }}
+ assert.equal(cs.length,59);assert.ok(fields>250&&quoted>150&&refs>100);console.log('PRISM_MODES '+JSON.stringify({calculators:cs.length,fields,quoted,refs}));
+});
+test('P18: ledger dimensions match their permitted scope',async()=>{
+ const {componentEligible,ledgerAxis,LedgerScopeBook,nativeReadAdapters}=await import('../../../packages/analyzer/src/agent/read-tools.ts'),{observedCreditParts}=await import('../src/analyzer-agent-tools.ts');
+ const q:any={name:'query_finances',metric:'loan_payments',grouping:'none',comparison:'none',filter:{from:'2026-10-01',through:'2026-10-31',kind:'loan_payment'}},basis:any={ownerId:'first',chatId:randomUUID(),chatEpoch:randomUUID(),generation:randomUUID(),requestId:randomUUID(),accessRevision:'1',dataRevision:'1',globalRevision:0};assert.ok(componentEligible(q)&&componentEligible({...q,grouping:'category'}));for(const other of [{...q,comparison:'previous_period'},{...q,metric:'expenses'},{...q,filter:{...q.filter,bankId:'bank'}},{...q,grouping:'time'}])assert.ok(!componentEligible(other));assert.equal(ledgerAxis({...q,grouping:'operation'}),'operation_statistics');assert.equal(observedCreditParts([],'0'),undefined);
+ let hits=0;const book=new LedgerScopeBook(basis),a=book.issue(basis,'Платежи по кредиту',q),b=book.issue(basis,'Расходы',{...q,metric:'expenses'});const d=nativeReadAdapters(basis,book,{ledger:async()=>{hits++;throw Error('UNEXPECTED_READ');}},()=>false).find(x=>x.descriptor.id==='ledger.details')!;const check=(args:any)=>(d.parse({args,bindings:[]} as any,{basis} as any) as any).query;
+ assert.equal(check({scopeRef:a,view:'components'}).grouping,'none');assert.equal(check({scopeRef:a,view:'categories'}).grouping,'category');assert.throws(()=>check({scopeRef:b,view:'components'}));assert.throws(()=>check({scopeRef:a,view:'unknown'}));assert.equal(hits,0);
+});
+test('P18X: non-cartesian source and answer shapes never advertise mismatched arguments',async()=>{
+ const {currentDerivation,provenRelation}=await import('../../../packages/analyzer/src/agent/scenarios.ts'),{assertClosedSchema}=await import('../../../packages/analyzer/src/closed-schema.ts'),{AgentFacts}=await import('../../../packages/analyzer/src/agent/facts.ts');
+ const basis:any={ownerId:'first',chatId:randomUUID(),chatEpoch:randomUUID(),generation:randomUUID(),requestId:randomUUID(),accessRevision:'1',dataRevision:'1',globalRevision:1},f=new AgentFacts(basis);
+ const rows:any[]=[];for(const month of ['10','11']){const common:any={period:{from:'2026-'+month+'-01',through:'2026-'+month+'-28'},unit:'money',direction:'expense',sourceKind:'ledger',coverage:'exact',meaning:'flow',dependencies:[],sourceRefs:[]};const whole=f.add(basis,{...common,value:'120',method:'sum',label:'Итог'});rows.push(f.get(basis,whole));for(const x of ['50','70'])rows.push(f.get(basis,f.add(basis,{...common,label:'Группа '+x,value:x,method:'group_sum',wholeRef:whole,dependencies:[whole]})));}
+ for(const tool of ['scenario.compose','scenario.compare']){const schema=currentDerivation(tool,rows);for(const l of rows)for(const r of rows)for(const op of ['sum','ratio','difference'] as const){const arg={op,left:l.ref,right:r.ref},ok=provenRelation(l,r,op)&&!(tool==='scenario.compare'&&op==='sum');if(ok)assertClosedSchema(arg,schema);else assert.throws(()=>assertClosedSchema(arg,schema));}}
+ assert.equal(currentDerivation('scenario.portion',rows),null);
+});
+test('P18X: all implemented tool effects and advertised call envelopes match the audit inventory',async()=>{
+ const {assembleAgentTools}=await import('../src/analyzer-agent-registry.ts'),{assembleRecall}=await import('../src/analyzer-agent-recall.ts'),{emptyState}=await import('../../../packages/analyzer/src/next/tasks.ts'),{assertClosedSchema}=await import('../../../packages/analyzer/src/closed-schema.ts');
+ const scope={ownerId:'first',chatId:randomUUID(),chatEpoch:randomUUID(),generation:randomUUID()},basis={...scope,requestId:randomUUID(),dataRevision:'4',accessRevision:'7',globalRevision:1},date='2027-01-01',env:any={scope,requestId:basis.requestId,accessRevision:'7',dataRevision:'4',global:{revision:1,filter:{}},date,question:'Хочу спланировать мой бюджет.'};
+ const state:any=emptyState(scope);state.history=[{kind:'calculation',handle:'h1'}];state.chatMemory=Array.from({length:8},(_,i)=>({id:randomUUID(),question:'Ранее показанный результат '+i,date,data:'4',global:1,access:'7',...(i===1?{calculation:{kind:'deposit',principalRubles:'100',annualRatePercent:'8',months:1,capitalization:false}}:{}),...(i===7?{published:{fact:{label:'Доходы',sourceKind:'ledger',unit:'money',value:'50000',coverage:'partial',period:{from:'2026-10-01',through:'2026-10-31'},dependencies:[],sourceRefs:[]}}}:{})}));
+ const recall=assembleRecall(state,env,{declinesLedger:false,allowPublished:true,known:[],oldInputs:[],link:async()=>{}})!;let reads=0;
+ const common:any={basis,state,environment:env,questionDate:date,calendar:{now:new Date(date),timezone:'Europe/Moscow'},issuedQueries:[{label:'Платежи',query:{name:'query_finances',metric:'loan_payments',grouping:'none',comparison:'none',filter:{kind:'loan_payment',from:'2026-10-01',through:'2026-10-31'}},exploratory:false}],requestId:basis.requestId,guard:async()=>basis,keepLineage:async()=>{},within:async()=>{reads++;throw Error('NO_READ_IN_DISCOVERY');},ground:()=>'conditional',comparable:()=>false,allowHistory:true,knownForCalculation:[],reference:true,scenarios:true,allowObligations:true,allowBudget:()=>true,resolveSource:async()=>({kind:'off'}),recallAdapters:recall.adapters,explicitProposal:{change:{},sourceAnswerId:null},web:{config:{searchEndpoint:'https://search.provider.org/search',officialHosts:['cbr.ru']},deadline:0,maxTransfers:0}};
+ const regs=[assembleAgentTools({...common,allowHousehold:true}).registry,assembleAgentTools({...common,planOnly:{question:env.question}}).registry];const found=new Map<string,string>();for(const reg of regs)for(const v of reg.catalog()){found.set(v.id,v.effect);const d=reg.describe(v.id,v.id==='calculator.run'?'loan':undefined);assert.ok(d.description.length>12&&d.inputSchema&&d.outputSchema);assert.throws(()=>reg.validate({id:'c1',tool:v.id,toolVersion:'1',args:{ownerId:'not-a-model-argument'},bindings:[],after:[]}));}
+ const expected={read:'analytics.cashflow analytics.planbasis analytics.read calculator.describe catalog.describe history.disclosed history.inputs history.list history.read ledger.details ledger.query ledger.select obligations.read obligations.window sources.reference',calculate:'calculator.run history.revise scenario.assume scenario.compare scenario.compose scenario.portion',public_read:'sources.read sources.search',propose:'proposal.prepare'};
+ for(const [effect,ids] of Object.entries(expected))assert.deepEqual([...found].filter(([,v])=>v===effect).map(([k])=>k).sort(),ids.split(' ').sort());assert.equal(found.size,24);assert.equal(reads,0);
+ const reg=regs[0]!;const catalog=reg.describe('catalog.describe').inputSchema;assertClosedSchema({id:'calculator.run',kind:'loan'},catalog);assert.throws(()=>assertClosedSchema({id:'ledger.query',kind:'loan'},catalog));assert.throws(()=>assertClosedSchema({id:'calculator.run'},catalog));
+ const old=reg.describe('history.inputs').inputSchema;assert.throws(()=>assertClosedSchema({part:1},old));
+ const assume=reg.describe('scenario.assume').inputSchema;for(const x of [{field:'months',value:'0'},{field:'months',value:'601'},{field:'annualRatePercent',value:'1000.01'}])assert.throws(()=>assertClosedSchema(x,assume));
+});
+test('P18X: duplicate provenance is harmless only for the same actual fact, technical failures are not old edits',async()=>{
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});try{for(const bad of ['ref-wrong-span','unavailable-field','conflicting-condition']){
+ const ch=await body(),req={...ch,id:randomUUID(),text:'Кредит 72000 рублей под 0% годовых на 8 месяцев. Сколько за месяц при аннуитетном платеже?'},wires:any[]=[];agentResponder=w=>{wires.push(w);const k=w.locked.find((v:any)=>v.field==='months');assert.ok(k);return {kind:'tools',calls:[{tool:'calculator.run',args:{kind:'loan',principalRubles:'72000',annualRatePercent:'0',months:{ref:k.ref},payment:'annuity',sourceEvidence:[{field:'principalRubles',quote:'Кредит 72000 рублей'},{field:'annualRatePercent',quote:'под 0% годовых'},{field:bad==='unavailable-field'?'invented_term':'months',quote:bad==='ref-wrong-span'?'Кредит 72000 рублей':bad==='conflicting-condition'?'на 6 месяцев':'на 8 месяцев'}]}}]};};
+ const r=await run(req,app);assert.equal(r.statusCode,200,r.body);assert.ok(wires.length<=2);assert.ok(wires[1]?.wireCorrection?.code.startsWith('AGENT_CALC_'),JSON.stringify(wires.map(w=>w.wireCorrection)));assert.doesNotMatch(r.json().answer.text,/изменённого условия|пересчитал выбранный вариант/);assert.ok(!r.json().answer.calculation);assert.ok(wires.every(w=>!w.results.some((v:any)=>v.tool==='calculator.run')));}
+ }finally{await app.close();}
+});
+test('P18X: a persistent or current no-read cannot be lifted by the exact new-report shortcut',async()=>{
+ await within(db=>seedAnalyzerStandardLedger(db,'first').then(()=>{}));const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});try{for(const barrier of ['/без-операций. Объясни разницу между доходом и оборотом.','Больше не читай мои операции. Что такое процент?']){
+  const ch=await body();agentResponder=()=>({kind:'finish',parts:[{type:'answer',text:'Это общее объяснение, без чтения операций.'}]});
+  assert.equal((await run({...ch,id:randomUUID(),text:barrier},app)).statusCode,200);
+  let seen=false;agentResponder=w=>{seen=true;assert.equal(w.evidenceState.reason,'user_declined_private_data');assert.ok(!w.evidenceState.canReadScopedLedger&&!w.ledgerScopes.length);return {kind:'finish',parts:[{type:'answer',text:'В действующем режиме операции не читаю.'}]};};
+  const r=await run({...ch,id:randomUUID(),text:'Сколько потрачено на продукты по Сберу за октябрь 2026 года? Дай итог одной суммой.'},app);
+  assert.equal(r.statusCode,200,r.body);assert.ok(seen&&!r.json().answer.query);assert.doesNotMatch(r.json().answer.text,/1[ \u00a0]?600/);
+ }}finally{await app.close();}
+});
+test('P18X: a diagnostic receipt cannot authorize other fixture, price, corpus or wider batch',async()=>{
+ const {readFileSync}=await import('node:fs'),{nativeHash}=await import('../../../packages/analyzer/src/agent/native-permit.ts'),{checkTargetedProof}=await import('../src/analyzer-targeted-proof.ts');
+ const read=(name:string)=>readFileSync(new URL('../../../tools/financial-agent-native/'+name,import.meta.url)),native=read('suites.json'),corpus=read('prism18.json'),now=Date.now(),s=JSON.parse(corpus.toString()).datasets;
+ const rows=['empty_workspace','standard_ledger','goal_history','credit_ledger'].flatMap(d=>s[d].flatMap((v:any)=>v.turns.map((t:any,i:number)=>[d,v.id,i+1,nativeHash(t.text)])));
+ const p={version:'cashneuro-prism-tool-proof/1',tests:4,rows,releaseSha:'a'.repeat(40),sourceSha256:'b'.repeat(64),manifestSha256:nativeHash(native),questionCorpusSha256:nativeHash(corpus),formalAcceptance:false,paidProviderCalls:0,method:'isolated-loopback-pg18-synthetic',completedAt:new Date(now).toISOString(),testLogSha256:'c'.repeat(64)},raw=Buffer.from(JSON.stringify(p)),a:any={releaseSha:p.releaseSha,sourceSha256:p.sourceSha256,manifestSha256:p.manifestSha256,targetedSha256:nativeHash(raw),dataset:'goal_history',campaignCapRub:'45.00',policy:{maxModelCalls:3},webPolicySha256:null,requests:[{questionSha256:rows[0][3],publicResearch:false}]};
+ checkTargetedProof(raw,native,a,now,corpus);for(const delta of [{dataset:'standard_ledger'},{dataset:'credit_ledger'},{campaignCapRub:'45.01'},{policy:{maxModelCalls:4}},{webPolicySha256:'a'.repeat(64)},{requests:rows.slice(0,4).map(r=>({questionSha256:r[3],publicResearch:false}))}])assert.throws(()=>checkTargetedProof(raw,native,{...a,...delta},now,corpus));assert.throws(()=>checkTargetedProof(raw,native,a,now,read('atlas17.json')));
 });
 
 test('A17: exact registered questions through ordinary HTTP',async()=>{

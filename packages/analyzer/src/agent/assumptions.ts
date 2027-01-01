@@ -6,7 +6,8 @@ const choices={initialRubles:['Сценарная начальная сумма'
  monthlyAdditionRubles:['Сценарный взнос в месяц','money'],monthlyIncomeRubles:['Сценарный доход в месяц','money'],
  monthlyExpensesRubles:['Сценарные расходы в месяц','money']} as const;
 export function assumptionAdapter():ToolAdapter{
- const schema={type:'object',properties:{field:{type:'string',enum:Object.keys(choices)},value:{type:'string',pattern:'^(?:0|[1-9][0-9]{0,10})(?:[.,][0-9]{1,2})?$'}},required:['field','value'],additionalProperties:false};
+ const fieldForm=(unit:string,pattern:string)=>({type:'object',properties:{field:{type:'string',enum:Object.keys(choices).filter(k=>choices[k as keyof typeof choices][1]===unit)},value:{type:'string',pattern}},required:['field','value'],additionalProperties:false});
+ const schema={anyOf:[fieldForm('months','^(?:[1-9]|[1-9][0-9]|[1-5][0-9]{2}|600)$'),fieldForm('percent','^(?:(?:0|[1-9][0-9]{0,2})(?:[.,][0-9]{1,2})?|1000(?:[.,]0{1,2})?)$'),fieldForm('money','^(?:0|[1-9][0-9]{0,10})(?:[.,][0-9]{1,2})?$')]};
  return {descriptor:{id:'scenario.assume',version:'1',title:'Условие для сравнения',description:'Только гипотетический вход: не реальная ставка банка, текущий доход или обещание доходности.',effect:'calculate',inputSchema:schema,outputSchema:resultSummary},
   parse(c){if(c.bindings.length)throw new TypeError('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,schema);
    const fld=c.args.field as keyof typeof choices,[label,unit]=choices[fld],v=c.args.value as string;

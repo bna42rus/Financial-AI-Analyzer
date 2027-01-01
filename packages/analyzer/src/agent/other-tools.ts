@@ -9,7 +9,7 @@ import type {ObligationBook} from '../obligations.ts';
 const emptySchema={type:'object',properties:{},required:[],additionalProperties:false};
 const reject=(s:string):never=>{throw new TypeError(s);};
 export function obligationAdapter(basis:AgentBasis,read:()=>Promise<ObligationBook>):ToolAdapter{
- return {descriptor:{id:'obligations.read',version:'1',title:'Записанные обязательства',description:'Полный перечень сохранённых правил с названиями, первыми датами и частотой. Для общей суммы или дат в конкретном окне используй obligations.window.',effect:'read',inputSchema:emptySchema,outputSchema:resultSummary},
+ return {descriptor:{id:'obligations.read',version:'1',title:'Записанные обязательства',description:'До 12 активных сохранённых правил с названиями, первыми датами и частотой. Для общей суммы или дат в конкретном окне используй obligations.window.',effect:'read',inputSchema:emptySchema,outputSchema:resultSummary},
   parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)reject('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,emptySchema);return null;},
   async execute(){const book=await read();if(book.generation!==basis.generation)reject('AGENT_BASIS_CHANGED');
    const active=book.entries.filter(e=>e.enabled&&e.entry.kind==='mandatory');
@@ -32,7 +32,7 @@ export function historyAdapter(basis:AgentBasis,state:State):ToolAdapter|null{
    const stale=old.dataRevision!==basis.dataRevision;
    const facts=sectionFacts(old.kind==='calculation'?{index:1,label:'Сохранённый расчёт',calculation:old.result}:
     {index:1,label:'По сохранённым операциям',answer:{mode:'deterministic',text:'',registryVersion:'',query:old.node.query,result:old.result}})
-    .slice(0,32).map((f):NewFact=>({label:f.label,value:f.value,unit:f.unit,coverage:old.kind==='calculation'?'conditional':'partial',sourceKind:old.kind==='calculation'?'calculation':'ledger',sourceRefs:[],dependencies:[]}));
+    .slice(0,32).map((f):NewFact=>({label:f.label,value:f.value,unit:f.unit,...(old.kind==='read'&&old.node.query.filter.from&&old.node.query.filter.through?{period:{from:old.node.query.filter.from,through:old.node.query.filter.through}}:{}),coverage:old.kind==='calculation'?'conditional':'partial',sourceKind:old.kind==='calculation'?'calculation':'ledger',sourceRefs:[],dependencies:[]}));
    return {status:'partial',facts,warnings:[stale?'AGENT_HISTORICAL_REVISION':'AGENT_SAVED_RESULT']};
   }};
 }

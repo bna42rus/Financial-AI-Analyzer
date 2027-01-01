@@ -22,6 +22,10 @@ const empty=(warning:string)=>({status:'unavailable' as const,facts:[],warnings:
 function fact(f:ReadFact,coverage:Coverage,period?:{from:string;through:string}):NewFact{
  return {outputKey:f.ref.slice('s1.'.length),label:({minimum:'Наименьшая сумма операции',maximum:'Наибольшая сумма операции',mean:'Средняя сумма операции',median:'Медианная сумма операции'} as Record<string,string>)[f.label]??f.label,value:f.value,unit:f.unit,coverage,sourceKind:'ledger',dependencies:[],sourceRefs:[],...(period?{period}:{})};
 }
+// Axis is a property of the registered native measure and authorised query,
+ // not a guess based on the word «разбивка». Operation rows are not a tool result.
+export const componentEligible=(q:Query)=>q.metric==='loan_payments'&&['none','category'].includes(q.grouping)&&q.comparison==='none'&&!q.options&&(q.filter.kind===undefined||q.filter.kind==='loan_payment')&&Object.keys(q.filter).every(k=>['from','through','kind'].includes(k));
+export const ledgerAxis=(q:Query)=>q.grouping==='none'?'total':q.grouping==='category'?'categories':q.grouping==='time'?'periods':q.grouping==='operation'?'operation_statistics':q.grouping;
 /** A named read scope holds server-resolved filters and versions. Neither a
  * prompt nor a tool result may supply replacement UUIDs, set another user's
  * ID, change the reporting interval, or turn a flow into available capital. */
@@ -32,7 +36,7 @@ export class LedgerScopeBook{
   assertSameAgentBasis(this.#basis,b);if(this.#scopes.size>=40||!label.trim()||label.length>160)throw new TypeError('AGENT_LEDGER_SCOPE_LIMIT');
   const id='r'+(this.#scopes.size+1);this.#scopes.set(id,{label,exploratory,query:structuredClone(readCapability.parse(q))});return id;
  }
- handles(b:AgentBasis){assertSameAgentBasis(this.#basis,b);return [...this.#scopes.entries()].map(([id,{label,exploratory,query}])=>({id,label,exploratory:exploratory&&!query.options&&query.comparison==='none',metric:query.metric,grouping:query.grouping}));}
+ handles(b:AgentBasis){assertSameAgentBasis(this.#basis,b);return [...this.#scopes.entries()].map(([id,{label,exploratory,query}])=>({id,label,exploratory:exploratory&&!query.options&&query.comparison==='none',metric:query.metric,grouping:query.grouping,axis:ledgerAxis(query),...(componentEligible(query)?{availableDetail:['components','categories']}:exploratory&&componentEligible({...query,metric:'loan_payments'})?{componentMetrics:['loan_payments']}:{} )}));}
  resolve(b:AgentBasis,ref:string){assertSameAgentBasis(this.#basis,b);const q=this.#scopes.get(ref);if(!q)throw new TypeError('AGENT_LEDGER_SCOPE_UNKNOWN');return structuredClone(q);}
 }
 const {overrunOnly:_legacyOverrun,...budgetArgs}=budgetScopedReadSchema.properties;
@@ -47,7 +51,7 @@ export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:P
    for(const s of scopes){const q=book.resolve(basis,s.id).query,metrics=s.exploratory?readCapability.metrics:[q.metric],groups=s.exploratory?readCapability.groupings:[...new Set([q.grouping,...(mayDetail(q)?['category']:[])])],key=JSON.stringify([metrics,groups]);const group=signatures.get(key)??{refs:[],metrics,groups};group.refs.push(s.id);signatures.set(key,group);}
    const forms=[...signatures.values()].map(s=>({type:'object',additionalProperties:false,required:['scopeRef'],properties:{scopeRef:{type:'string',enum:s.refs},metric:{type:'string',enum:s.metrics},grouping:{type:'string',enum:s.groups}}}));
    const schema=forms.length===1?forms[0]!:{anyOf:forms};
-   adapters.push({descriptor:{id:'ledger.query',version:'1',title:'Доходы и расходы',description:'Итог по выбранной области. Для категорий вместе с итогом достаточно одного ledger.details по той же области и показателю.',effect:'read',inputSchema:schema,outputSchema:resultSummary},
+   adapters.push({descriptor:{id:'ledger.query',version:'1',title:'Доходы и расходы',description:'Данные выбранной области: grouping=none — итог; category — категории; time — периоды; operation — статистика, не строки выписки. Когда доступны компоненты суммы, они в parts итога, не в категориях.',effect:'read',inputSchema:schema,outputSchema:resultSummary},
     parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)refuse('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,schema);const owned=book.resolve(x.basis,c.args.scopeRef as string);if(c.args.metric!==undefined||c.args.grouping!==undefined){
      // Closed per-scope schema above is authoritative. Locked scopes only accept the identical metric and the same safe category projection as ledger.details.
      const query=readCapability.parse({...owned.query,metric:c.args.metric??owned.query.metric,grouping:c.args.grouping??owned.query.grouping});return {label:[metricNames[query.metric],...owned.label.split(' · ').slice(1)].join(' · '),query};}return owned;},
@@ -57,7 +61,7 @@ export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:P
      if(!answer.query||canonicalQuery(answer.query)!==canonicalQuery(query)||!answer.result)throw new TypeError('AGENT_LEDGER_RESULT_MISMATCH');
      if(coverage!=='exact'&&coverage!=='partial')throw new TypeError('AGENT_COVERAGE_REQUIRED');
      const {from,through}=query.filter,period=from&&through?{from,through}:undefined;
-     if(!answer.result.operationCount&&coverage!=='exact')return {status:'partial',facts:[{label:'Подходящие учтённые операции',outputKey:'recorded_match_count',meaning:'observation',method:'count',scopeLabel:label,value:'0',unit:'count',sourceKind:'ledger',coverage:'partial',period,dependencies:[],sourceRefs:[]}],warnings:['AGENT_NO_MATCHING_RECORDED_ROWS','AGENT_LEDGER_COVERAGE_PARTIAL']};
+     if(!answer.result.operationCount&&coverage!=='exact')return {status:'partial',ledgerPresentation:{axis:ledgerAxis(query),components:componentEligible(query)?'not_established':'not_applicable'},facts:[{label:'Подходящие учтённые операции',outputKey:'recorded_match_count',meaning:'observation',method:'count',scopeLabel:label,value:'0',unit:'count',sourceKind:'ledger',coverage:'partial',period,dependencies:[],sourceRefs:[]}],warnings:['AGENT_NO_MATCHING_RECORDED_ROWS','AGENT_LEDGER_COVERAGE_PARTIAL']};
      const facts=evidenceSectionFacts({index:1,label,answer}).map(f=>fact(f,coverage,period));
      for(const f of facts)if(f.unit==='money')f.meaning=parts&&f.outputKey==='total'?'payment':['expenses','income','loan_costs','loan_payments','fees','loan_principal'].includes(query.metric)?'flow':'observation';
      // The selected amount and the denominator come from this same owned,
@@ -73,16 +77,20 @@ export function nativeReadAdapters(basis:AgentBasis,book:LedgerScopeBook,ports:P
      }
      const hash=async(t:string)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t))),n=>n.toString(16).padStart(2,'0')).join('');const queryKey=await hash(canonicalQuery(query));
      for(const f of facts)if(f.outputKey){f.queryKey=queryKey;const id=JSON.stringify([queryKey,f.outputKey,f.label,f.method,f.meaning,f.unit,f.value,f.coverage,f.period,f.sourceRefs]);f.observationKey=await hash(id);}
-     const total=facts.find(f=>f.outputKey==='total');if(total&&parts)total.parts=parts;
-     return {status:coverage==='exact'?'ok':'partial',facts,warnings:coverage==='exact'?[]:['AGENT_LEDGER_COVERAGE_PARTIAL']};
+     const total=facts.find(f=>f.outputKey==='total');if(total&&parts&&total.unit==='money'&&total.value===answer.result.totals[query.metric])total.parts=parts;
+     return {status:coverage==='exact'?'ok':'partial',ledgerPresentation:{axis:ledgerAxis(query),components:total?.parts?'available':componentEligible(query)?'not_established':'not_applicable'},facts,warnings:[...(coverage==='exact'?[]:['AGENT_LEDGER_COVERAGE_PARTIAL']),...(componentEligible(query)&&!total?.parts?['AGENT_COMPONENTS_NOT_ESTABLISHED']:[])]};
     }});
    const summary=adapters.at(-1)!;
    const eligible=scopes.filter(({id})=>{const {query:q}=book.resolve(basis,id);const o=q.options;
     return ['none','category','time'].includes(q.grouping)&&q.comparison==='none'&&(!o||Object.entries(o).every(([k,v])=>v===undefined||k==='purpose'&&v==='summary'||k==='statistic'&&v==='sum'||k==='chart'));});
    if(eligible.length){
-    const detail={type:'object',additionalProperties:false,properties:{scopeRef:{type:'string',enum:eligible.map(s=>s.id)}},required:['scopeRef']};
-    adapters.push({descriptor:{...summary.descriptor,id:'ledger.details',title:'Структура выбранных операций',description:'За одно чтение возвращает категории и их общий итог в выбранной области, без строк выписки. Для одного итога используй ledger.query.',inputSchema:detail},
-     parse(c,x){assertClosedSchema(c.args,detail);const {query,label}=summary.parse(c,x) as {query:Query;label:string};return {label,query:readCapability.parse({...query,grouping:'category'})};},
+    const categories=eligible.map(s=>({type:'object',additionalProperties:false,properties:{scopeRef:{type:'string',enum:[s.id]},view:{type:'string',enum:['categories']},metric:{type:'string',enum:s.exploratory?readCapability.metrics:[s.metric]}},required:['scopeRef']}));
+    const parts=eligible.flatMap(s=>{const q=book.resolve(basis,s.id).query;if(!componentEligible(q)&&!(s.exploratory&&componentEligible({...q,metric:'loan_payments'})))return [];return [{type:'object',additionalProperties:false,properties:{scopeRef:{type:'string',enum:[s.id]},view:{type:'string',enum:['components']},metric:{type:'string',enum:['loan_payments']}},required:componentEligible(q)?['scopeRef','view']:['scopeRef','view','metric']}];});
+    // Combine identical signatures; bound input size independently of the number of accessible scopes.
+    const grouped=new Map<string,typeof categories[number]|typeof parts[number]>();for(const form of [...categories,...parts]){const key=JSON.stringify([form.properties.view,form.properties.metric,form.required]);const old=grouped.get(key);if(old)old.properties.scopeRef.enum.push(form.properties.scopeRef.enum[0]!);else grouped.set(key,form);}
+    const forms=[...grouped.values()],detail=forms.length===1?forms[0]!:{anyOf:forms};
+    adapters.push({descriptor:{...summary.descriptor,id:'ledger.details',title:'Детализация суммы',description:'view=components — состав общей суммы по выбранному показателю; categories — категории операций. Укажи metric, если область допускает несколько показателей. Нет категории не значит, что нет состава платежа. Для общего итога — ledger.query.',inputSchema:detail},
+     parse(c,x){assertClosedSchema(c.args,detail);const {query,label}=summary.parse({...c,args:{scopeRef:c.args.scopeRef,...(c.args.metric?{metric:c.args.metric}:{})}},x) as {query:Query;label:string};return {label,query:readCapability.parse({...query,grouping:c.args.view==='components'?'none':'category'})};},
      execute:summary.execute});
    }
 

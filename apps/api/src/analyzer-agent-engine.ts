@@ -33,14 +33,24 @@ import {assistantWireBody} from './assistant-transport.ts';
 import {agentModelCall} from './analyzer-next-model-call.ts';
 import {assembleAgentTools} from './analyzer-agent-registry.ts';
 import {persistAgentLineage} from './analyzer-agent-lineage.ts';
-import {readEnvelope,explicitLedgerMeasure,blockedLiteralReason,mentionedLedgerScopeOptions,extraEntityNames,ledgerContextSignal} from './analyzer-ledger-entities.ts';
+import {planLedgerEntities,proveCompleteLedger,readEnvelope,explicitLedgerMeasure,blockedLiteralReason,mentionedLedgerScopeOptions,extraEntityNames,ledgerContextSignal} from './analyzer-ledger-entities.ts';
 import {canonicalFinancial} from '../../../packages/analyzer/src/next/financial-equality.ts';
 /** The choice is subordinate to the existing deterministic proof and pending
  * state, not the presence of a word such as “complex”. */
+// Previous one-turn no-read instructions do not prohibit a later, wholly
+// proved new native ledger read. This probe uses only already-bound catalogue
+// metadata, no SQL and no agent. The genuine route must independently match
+// the exact intent with the real directory before a single read takes place.
+export function freshReadAfterTurnVeto(ctx:NextStoreContext){
+ const e=ctx.environment,s=ctx.session.snapshot(),p=s.agentLast;if(!p?.privateReadsDeclined||!p.privateReadTurnOnly||s.pending||s.running||s.failure||e.ledgerPartialRoles?.length||conversationPolicy(e.question).deny||!e.ownedBankIds)return;
+ const q=planLedgerEntities(e,{banks:[...e.ownedBankIds],merchants:[],overflow:false});
+ if(q?.status!=='ready'||!q.complete||!q.ownMeasure||q.intent.binding.mode!=='new'||q.envelope?.mode==='continue')return;
+ if(proveCompleteLedger(q,e,emptyState(e.scope)))return q.intent;
+}
 export function handOffToAgent(local:Intent|undefined,ctx:NextStoreContext,whole:boolean){
  if(!ctx.journal.receipt.agent)return false;
  const cp=chatPolicy(ctx.environment.question),last=ctx.session.snapshot();
- if(privateReadVeto(ctx.environment.question,last.agentLast??last.localUserTopic))return true;
+ if(privateReadVeto(ctx.environment.question,last.agentLast??last.localUserTopic))return !(whole&&local?.action==='read'&&canonicalFinancial(local)===canonicalFinancial(freshReadAfterTurnVeto(ctx)??null));
  if(local&&local.binding.mode!=='new'&&(cp.forbid||ctx.session.snapshot().chatMemoryDeclined&&!cp.allow))return true;
  // Never publish a local history comparison whose years are still unbound.
  // This gate uses the candidate's typed action, not the user's choice of words.
@@ -198,7 +208,8 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
   const row=state.chatMemory.find(r=>r.id===previous.requestId)!;input.contextCandidate={kind:'previous_user_topic_not_bound',question:row.question};
  }
  const recall=!muteChat&&!registryOnly&&!priv.reset&&!hideWords?assembleRecall(state,e,{userOnly,allowPublished,periods:input.selectedPriorWindow?[]:input.periods,declinesLedger:declined||!!evidence.generic||!!evidence.unavailable,known:input.known,oldInputs:[...priorInputs.map(knownInput),...priorCalculation],readUserText:id=>ctx.within(async db=>{const r=(await db.query<{question:string}>('SELECT question FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2 AND id=$3 FOR KEY SHARE',[basis.ownerId,basis.chatId,id])).rows[0];if(!r)throw Error('DEPENDENCY_UNAVAILABLE');return r.question;}),link:ids=>ctx.within(db=>persistAgentLineage(db,basis,{transactionIds:[],fileIds:[],messageIds:ids}))}):undefined;
- const tools=assembleAgentTools({basis,state,knownForCalculation:input.known,recallAdapters:recall?.adapters,rememberRead,resolveSource:sourceResolver,priorCalculation,priorInputs,priorDisplayed,...(lateral?{planOnly:{question:e.question}}:{}),...(explicitProposal?{explicitProposal}:{}),environment:e,issuedQueries:input.issuedQueries,within:ctx.within,calendar:ctx.calendar,questionDate:e.date,allowHousehold:household,allowObligations:!input.privateReadsDeclined&&(household||registryOnly&&!Object.keys(e.global.filter).length)?true:undefined,allowHistory:!chatDeny&&!registryOnly&&!unresolvedScope&&!evidence.unavailable&&!evidence.generic&&(!!input.previous||/(?:предыдущ|прошл(?:ый|ого) расч[её]т)/iu.test(e.question)),
+ const inputSources=new Map<string,typeof input.known[number]>();
+ const tools=assembleAgentTools({basis,state,inputSources,knownForCalculation:input.known,recallAdapters:recall?.adapters,rememberRead,resolveSource:sourceResolver,priorCalculation,priorInputs,priorDisplayed,...(lateral?{planOnly:{question:e.question}}:{}),...(explicitProposal?{explicitProposal}:{}),environment:e,issuedQueries:input.issuedQueries,within:ctx.within,calendar:ctx.calendar,questionDate:e.date,allowHousehold:household,allowObligations:!input.privateReadsDeclined&&(household||registryOnly&&!Object.keys(e.global.filter).length)?true:undefined,allowHistory:!chatDeny&&!registryOnly&&!unresolvedScope&&!evidence.unavailable&&!evidence.generic&&(!!input.previous||/(?:предыдущ|прошл(?:ый|ого) расч[её]т)/iu.test(e.question)),
   allowBudget:household?()=>true:undefined,reference:true,...(web&&policy.maxExternalRequests?{web:{config:web,deadline,maxTransfers:policy.maxExternalRequests}}:{}),scenarios:true,guard:async()=>ctx.within(async()=>basis),
   keepLineage:async(l,db)=>{await persistAgentLineage(db,basis,l);for(const id of l.transactionIds)deps.add(id);},
   ground:(args,c,cited)=>{
@@ -232,7 +243,7 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  const scopeHash=createHash('sha256').update(canonicalFinancial([...new Set(input.issuedQueries.map(v=>canonicalFinancial(v.query.filter)))].sort())).digest('hex');
 
  const unassigned=input.unassigned.slice(0,4).map(k=>tools.facts.add(basis,knownInput(k)));
- const known=input.known.map(k=>({field:k.field,ref:tools.facts.add(basis,knownInput(k)),quote:k.quote.slice(0,200),source:'user_statement' as const,...(k.conditional?{conditional:true as const}:{}),...(k.estimate?{estimate:true as const}:{})}));
+ const known=input.known.map(k=>{const ref=tools.facts.add(basis,knownInput(k));inputSources.set(ref,k);return {field:k.field,ref,quote:k.quote.slice(0,200),source:'user_statement' as const,...(k.conditional?{conditional:true as const}:{}),...(k.estimate?{estimate:true as const}:{})};});
  // A literal percentage is not assumed to be a bank rate or a saving.
  // A model-elected operation chooses both this handle and one scoped base.
  for(const m of [...e.question.matchAll(/(?<![\p{L}\p{N}.,+-])(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:%|процент(?:а|ов)?)(?!\p{L})/giu)].slice(0,4)){
@@ -390,7 +401,7 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  if(interpreted.size&&['complete','partial'].includes(advice.status)){advice.blocks=advice.blocks.filter(b=>b.text!=='Расчёт по заданным условиям.');advice.blocks.push({kind:'explanation',text:'Расчёт условный. Принятые значения: '+[...interpreted].slice(0,6).join('; ')+'.'});}
  const text=adviceText(advice),recentFacts=tools.facts.list(basis).slice(0,32),
   citationIds=[...new Set(recentFacts.flatMap(f=>f.sourceRefs))],memo:AgentMemo={version:agentVersion,requestId:e.requestId,question:e.question,answer:text,date:e.date,
-  dataRevision:e.dataRevision,accessRevision:e.accessRevision,globalRevision:e.global.revision,status:advice.status,scopeHash,publishedParts:result.publishedParts,...(result.publishedFactRefs?.length?{publishedRefs:recentFacts.filter(f=>result.publishedFactRefs!.includes(f.ref)).map(f=>f.ref)}:{}),...(input.periods.length?{periods:input.periods}:{}),...(performed.size>1||replayedLedger?{scopeNotReusable:true as const}:savedSelection?{selection:savedSelection}:{}),...(input.privateReadsDeclined?{privateReadsDeclined:true,privateFactsDeclined:hideSaved,privateWordsDeclined:hideWords}:{}),...(result.topicLinked&&input.contextCandidate?{topicParent:input.contextCandidate.question}:input.previous&&prior?.topicParent?{topicParent:prior.topicParent}:{}),rootQuestion:input.previous?.question??e.question,facts:recentFacts,citations:citationIds.map(r=>tools.sources.get(basis,r)),known:[...input.known,...input.unassigned.slice(0,4)],...(result.field?{field:result.field}:{})};
+  dataRevision:e.dataRevision,accessRevision:e.accessRevision,globalRevision:e.global.revision,status:advice.status,scopeHash,publishedParts:result.publishedParts,...(result.publishedFactRefs?.length?{publishedRefs:recentFacts.filter(f=>result.publishedFactRefs!.includes(f.ref)).map(f=>f.ref)}:{}),...(input.periods.length?{periods:input.periods}:{}),...(performed.size>1||replayedLedger?{scopeNotReusable:true as const}:savedSelection?{selection:savedSelection}:{}),...(input.privateReadsDeclined?{privateReadsDeclined:true,...((priv.turnOnly||previous?.privateReadTurnOnly&&!priv.deny)&&!(previous?.privateReadsDeclined&&!previous.privateReadTurnOnly)?{privateReadTurnOnly:true as const}:{}),privateFactsDeclined:hideSaved,privateWordsDeclined:hideWords}:{}),...(result.topicLinked&&input.contextCandidate?{topicParent:input.contextCandidate.question}:input.previous&&prior?.topicParent?{topicParent:prior.topicParent}:{}),rootQuestion:input.previous?.question??e.question,facts:recentFacts,citations:citationIds.map(r=>tools.sources.get(basis,r)),known:[...input.known,...input.unassigned.slice(0,4)],...(result.field?{field:result.field}:{})};
  session.rememberAgentTurn(e,memo);
  const base={advice:true as const,replayed:false,historical:false,asOfRevision:e.dataRevision,understandingCalls:journal.receipt.calls.length};
  const turn:AgentTurnResult=advice.status==='complete'?{...base,status:'completed',outcome:{kind:'agent_answer',requestId:e.requestId}}:

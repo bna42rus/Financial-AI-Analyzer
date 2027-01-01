@@ -6,7 +6,7 @@ import {spokenInteger} from '../next/spoken-numbers.ts';
 import type {Known} from './context.ts';
 import {plainCalculation,type PlainCalculation} from './dialogue-memory.ts';
 
-type Unit='months'|'days'|'RUB'|'percent'|'count'|'boolean'|'enum';
+import {scalarUnit,type ScalarUnit as Unit} from './operand-modes.ts';
 export type TypedEdit={field:string;quote:string;value?:string|number|boolean;unit?:Unit;conditional?:boolean};
 export type InputNote={field:string;unit:Unit;value:string|number|boolean;quote:string;label:string};
 export class ScenarioEditIssue extends Error{
@@ -14,7 +14,7 @@ export class ScenarioEditIssue extends Error{
 }
 const hint=(c:string,i:number,f:string,k:ScenarioEditIssue['key'],u?:Unit):never=>{throw new ScenarioEditIssue(c,i,f,k,u);};
 const decimal=/^-?(?:0|[1-9]\d{0,13})(?:\.\d{1,2})?$/u;
-export const scenarioUnitOf=(field:string,s:{type?:string;enum?:unknown[]}):Unit|undefined=>field==='months'||field.endsWith('Months')?'months':field==='days'||field.endsWith('Days')?'days':field.endsWith('Rubles')?'RUB':field.endsWith('Percent')||field==='percent'?'percent':s.type==='boolean'?'boolean':s.enum?'enum':s.type==='integer'?'count':undefined;
+export const scenarioUnitOf=scalarUnit;
 export const editUnits:Unit[]=['months','days','RUB','percent','count','boolean','enum'];
 const months=/^(?:месяц|мес\.?)/u;
 const normNum=(s:string)=>s.replace(/\s+/gu,'').replace(',','.');
@@ -59,8 +59,8 @@ function normalize(v:unknown,u:Unit){
  return typeof v==='string'&&/^[a-z][a-z_]{0,40}$/u.test(v)?v:undefined;
 }
 const ru:Record<Unit,string>={months:'мес.',days:'дн.',RUB:'₽',percent:'%',count:'',boolean:'',enum:''};
-export function resolveScenarioEdits(a:PlainCalculation,question:string,edits:TypedEdit[],known:Known[]){
- if(!edits.length||edits.length>6||new Set(edits.map(x=>x.field)).size!==edits.length)throw Error('AGENT_CALCULATION_EDIT_REQUIRED');
+export function resolveScenarioEdits(a:PlainCalculation,question:string,edits:TypedEdit[],known:Known[],verifyCurrent=false){
+ if(!edits.length||edits.length>(verifyCurrent?16:6)||new Set(edits.map(x=>x.field)).size!==edits.length)throw Error('AGENT_CALCULATION_EDIT_REQUIRED');
  const legacyEnvelope=edits.every(e=>e.value===undefined&&e.unit===undefined);
  const out={...a},notes:InputNote[]=[],props=calculatorCapabilities.find(c=>c.kind===a.kind)?.schema.properties??{};
  for(const [i,edit] of edits.entries()){
@@ -113,6 +113,10 @@ export function resolveScenarioEdits(a:PlainCalculation,question:string,edits:Ty
  const rates=new Set(Object.entries(out).filter(([f])=>f.endsWith('Percent')).map(([,v])=>calculatorRublesMinor(String(v))));
  if(legacyEnvelope)for(const m of question.matchAll(/(?<![\p{L}\p{N}.,+-])(\d[\d \u00a0]*(?:[.,]\d{1,2})?)\s*(₽|рубл(?:ей|я|ь)|%)(?!\p{L})/giu)){
   const value=calculatorRublesMinor(normNum(m[1]!));if(!(m[2]==='%'?rates:cash).has(value))throw Error('AGENT_CALCULATION_INPUT_CONFLICT');}
+ // For an actual calculator invocation the native adapter has already parsed
+ // all structured (including nested) arguments. Prove scalar values only;
+ // never return an edited input or promote its containing scenario to history.
+ if(verifyCurrent){if(edits.some(e=>e.value===undefined||cmp(e.unit!,e.value)!==cmp(e.unit!,a[e.field])))throw Error('AGENT_CALC_SOURCE_CONFLICT');return {value:a,notes};}
  const value=plainCalculation(out);if(!value)throw new ScenarioEditIssue('AGENT_EDIT_OUTSIDE_CALCULATOR_RANGE',0,edits[0]!.field,'value');
  return {value,notes};
 }

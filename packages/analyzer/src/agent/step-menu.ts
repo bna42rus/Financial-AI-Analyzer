@@ -13,6 +13,12 @@ export function discoveryMenu(entries:readonly Entry[],methodOnly:boolean):Entry
  return entries.flatMap(e=>{
   if(methodOnly&&(e.tool==='calculator.run'||e.tool==='calculator.describe'))return [];
   if(e.tool!=='calculator.describe'&&e.tool!=='catalog.describe')return [e];
+  if(e.tool==='catalog.describe'&&Array.isArray((e.schema as {anyOf?:unknown[]}).anyOf)){
+   // All offered non-calculator schemas are already in this wire. Calculator
+   // discovery has its dedicated, capability-bound command; don't offer
+   // a second alias for the same operation. Legacy clients retain its registry.
+   return [];
+  }
   const s=e.schema as {properties?:Record<string,{enum?:string[]}>},key=e.tool==='calculator.describe'?'kind':'id',values=s.properties?.[key]?.enum;
   if(!Array.isArray(values))return [e]; // legacy narrow schemas
   const allowed=values.filter(v=>key==='kind'?!present('calculator.run',v):v!=='calculator.run'&&!present(v));

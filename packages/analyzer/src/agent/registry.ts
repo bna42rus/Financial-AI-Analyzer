@@ -7,6 +7,7 @@ import type {GeneralCalculatorKind} from '../next/calculation.ts';
 import type {AgentBasis,AgentFact,NewFact} from './facts.ts';
 import {AgentFacts,assertSameAgentBasis} from './facts.ts';
 import {parseAgentAction,agentVersion,type ToolCall} from './contracts.ts';
+import {sourcesFor,citationFields} from './operand-modes.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
 
 export type ToolEffect='read'|'calculate'|'public_read'|'propose';
@@ -14,11 +15,11 @@ export type ToolStatus='ok'|'partial'|'needs_input'|'unavailable'|'denied'|'fail
 export type Descriptor={id:string;version:'1';title:string;description:string;effect:ToolEffect;inputSchema:unknown;outputSchema:unknown};
 export type WebEvidence={transfers:number;candidates?:{ref:string;url:string;title:string;authority:'official'|'background'}[]};
 export type MemoryCard={variant?:number;originTurn?:number;revision?:number;id:string;type:string;title:string;conditions?:Partial<import('./dialogue-memory.ts').PlainCalculation>};
-export type ToolOutput={memoryPage?:MemoryCard[];web?:WebEvidence;status:ToolStatus;facts:AgentFact[];warnings:string[];descriptions?:{id:string;version:string;kind?:string;schema:unknown}[]};
+export type LedgerPresentation={axis:string;components:'available'|'not_established'|'not_applicable'};
+export type ToolOutput={ledgerPresentation?:LedgerPresentation;memoryPage?:MemoryCard[];web?:WebEvidence;status:ToolStatus;facts:AgentFact[];warnings:string[];descriptions?:{id:string;version:string;kind?:string;schema:unknown}[]};
 export type ToolResult=ToolOutput & {callId:string;toolId:string;toolVersion:string};
 type AdapterOutput=Omit<ToolOutput,'facts'> & {facts:NewFact[]};
 type Context={basis:AgentBasis;facts:Pick<AgentFacts,'get'>};
-export const scalarSourceSchema={type:'array',minItems:1,maxItems:6,items:{type:'object',properties:{field:{type:'string',minLength:1,maxLength:60},quote:{type:'string',minLength:1,maxLength:180},conditional:{type:'boolean'}},required:['field','quote'],additionalProperties:false}};
 export type ToolAdapter={acceptsScalarSources?:true;descriptor:Descriptor;parse:(call:ToolCall,ctx:Context)=>unknown;execute:(args:unknown,ctx:Context,call:ToolCall)=>Promise<AdapterOutput>};
 /** The production caller must supply a real fresh scope/capability check, not
  * a model verdict. The registry does not own a parallel budget or session. */
@@ -37,7 +38,7 @@ export class AgentRegistry{
     const ids=[...this.#entries.keys()],id=calculator?'calculator.describe':'catalog.describe';
     const kinds=calculatorCapabilities.map(c=>c.kind);
     const input=calculator?{type:'object',properties:{kind:{type:'string',enum:kinds}},required:['kind'],additionalProperties:false}:
-     {type:'object',properties:{id:{type:'string',enum:ids},kind:{type:'string',enum:kinds}},required:['id'],additionalProperties:false};
+     {anyOf:[{type:'object',properties:{id:{type:'string',enum:ids.filter(k=>k!=='calculator.run')}},required:['id'],additionalProperties:false},...(ids.includes('calculator.run')?[{type:'object',properties:{id:{type:'string',enum:['calculator.run']},kind:{type:'string',enum:kinds}},required:['id','kind'],additionalProperties:false}]:[])]};
     return {descriptor:{id,version:'1',title:calculator?'Схема калькулятора':'Схема инструмента',description:calculator?'Поля выбранного калькулятора для вызова или вопроса именно о его возможностях. Для общего объяснения схема не нужна.':'Показывает контракт одной доступной функции.',effect:'read',inputSchema:input,
      outputSchema:{...resultSummary,properties:{...resultSummary.properties,described:{type:'array',minItems:1,maxItems:1,items:{type:'string',maxLength:100}}},required:[...resultSummary.required,'described']}},
      parse:(c)=>{if(c.bindings.length)invalid('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,input);const target=calculator?'calculator.run':c.args.id as string;
@@ -55,7 +56,7 @@ export class AgentRegistry{
   if(id==='calculator.run'){
    const cap=calculatorCapabilities.find(c=>c.kind===kind);if(!cap)throw new TypeError('AGENT_CALCULATOR_KIND_REQUIRED');
    const published=cap.kind==='loan'?compositionLoanFacts:calculatorCompositionFacts(cap.kind as GeneralCalculatorKind);
-   return structuredClone({...e.descriptor,inputSchema:e.acceptsScalarSources?{...cap.schema,properties:{...cap.schema.properties,sourceEvidence:scalarSourceSchema}}:cap.schema,description:e.descriptor.description+(published?' Доступные ключи результата: '+Object.keys(published).join(', ')+'.':'')});
+   return structuredClone({...e.descriptor,inputSchema:e.acceptsScalarSources&&citationFields(cap.schema).length?{...cap.schema,properties:{...cap.schema.properties,sourceEvidence:sourcesFor(cap.schema)}}:cap.schema,description:e.descriptor.description+(published?' Доступные ключи результата: '+Object.keys(published).join(', ')+'.':'')});
   }
   if(kind!==undefined)throw new TypeError('AGENT_DESCRIPTOR_INVALID');
   return structuredClone(e.descriptor);
@@ -97,7 +98,8 @@ export class AgentRegistry{
   assertSameAgentBasis(this.#basis,await this.#guard(c.tool,entry.descriptor.effect));
   const args=entry.parse(c,this.#context()),output=await entry.execute(args,this.#context(),c);
   assertSameAgentBasis(this.#basis,await this.#guard(c.tool,entry.descriptor.effect));
-  const {status,warnings,descriptions,web,memoryPage}=output;
+  const {status,warnings,descriptions,web,memoryPage,ledgerPresentation}=output;
+  if(ledgerPresentation&&(!['ledger.query','ledger.details','ledger.select'].includes(c.tool)||!/^[a-z][a-z_]{0,35}$/u.test(ledgerPresentation.axis)||!['available','not_established','not_applicable'].includes(ledgerPresentation.components)||ledgerPresentation.components==='available'&&!output.facts.some(f=>f.parts?.length)))invalid('AGENT_LEDGER_PRESENTATION_INVALID');
   if(memoryPage&&(entry.descriptor.id!=='history.list'||memoryPage.length>4||new TextEncoder().encode(JSON.stringify(memoryPage)).length>1500||memoryPage.some(x=>!/^m[a-f0-9]{16}$/u.test(x.id)||!x.type||x.title.length>80)))invalid('AGENT_HISTORY_PAGE_INVALID');
   const before=output.facts.length;
   const projection={status,factCount:before,warnings,...(web?{webTransfers:web.transfers,webCandidates:web.candidates?.length??0}:{}),...(descriptions?{described:descriptions.map(d=>d.id)}:{})};
@@ -110,7 +112,7 @@ export class AgentRegistry{
    if(used)throw new TypeError('AGENT_RESULT_ALREADY_PUBLISHED');used=true;
    assertSameAgentBasis(this.#basis,await this.#guard(c.tool,entry.descriptor.effect));
    const facts=this.#facts.addBatch(this.#basis,output.facts);
-   return {callId:c.id,toolId:c.tool,toolVersion:c.toolVersion,status,facts,warnings:[...warnings],...(memoryPage?{memoryPage:structuredClone(memoryPage)}:{}),...(web?{web:structuredClone(web)}:{}),...(descriptions?{descriptions:structuredClone(descriptions)}:{})};
+   return {callId:c.id,toolId:c.tool,toolVersion:c.toolVersion,status,facts,warnings:[...warnings],...(ledgerPresentation?{ledgerPresentation:structuredClone(ledgerPresentation)}:{}),...(memoryPage?{memoryPage:structuredClone(memoryPage)}:{}),...(web?{web:structuredClone(web)}:{}),...(descriptions?{descriptions:structuredClone(descriptions)}:{})};
   };
  }
 }
