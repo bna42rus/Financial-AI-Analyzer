@@ -1,3 +1,4 @@
+import {orderedMemory} from '../agent/dialogue-memory.ts';
 /** Inactive, in-memory orchestration prototype. No network implementation,
  * API route, durable journal, mutations or billing. Dependencies are mandatory.
  */
@@ -104,7 +105,12 @@ export class PrototypeSession {
   if(forbid){this.state.chatMemoryDeclined=true;delete this.state.chatMemory;return;}
   if(allow)delete this.state.chatMemoryDeclined;
   if(this.state.chatMemoryDeclined)return;
-  const rows=this.state.chatMemory??=[];if(!rows.some(r=>r.id===row.id))rows.push(clone(row));
+  const rows=this.state.chatMemory=orderedMemory(this.state.chatMemory??[]);
+  if(!rows.some(r=>r.id===row.id)){
+   const versions=row.calculation&&row.order?rows.filter(r=>r.calculation?.kind===row.calculation?.kind&&r.order?.variant===row.order!.variant&&r.order.originTurn===row.order!.originTurn):[];
+   const effective=versions.length&&row.order?{...row,order:{...row.order,revision:1+Math.max(...versions.map(r=>r.order!.revision))}}:row;
+   rows.push(clone(orderedMemory([...rows,effective]).at(-1)!));
+  }
   // Matches the existing 100 stored-turn product quota; never truncate chat messages.
   if(rows.length>100)rows.splice(0,rows.length-100);
  }

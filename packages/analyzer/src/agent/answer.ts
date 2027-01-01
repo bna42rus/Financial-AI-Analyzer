@@ -23,6 +23,7 @@ export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentB
   'text'in s?[s]:[{text:facts.get(basis,s.factRef).label+': '},s])}))};
  const described=new Set<string>();
  const routine='Вывод относится к учтённым операциям. Полнота личных данных не подтверждена.';
+ const variants=new Set(a.blocks.flatMap(b=>b.segments.flatMap(s=>'factRef'in s?[facts.get(basis,s.factRef).variant]:[])).filter(n=>n!==undefined));
  const blocks=a.blocks.map(b=>({kind:b.kind,text:b.segments.map((seg,i,segments)=>{
   if('text'in seg){
    const prev=segments[i-1];if(!prev||!('factRef'in prev))return seg.text;
@@ -34,7 +35,8 @@ export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentB
   const rows=a.blocks[i]!.segments.flatMap(v=>'factRef'in v?[facts.get(basis,v.factRef)]:[]);
   const scope=rows.filter(f=>f.sourceKind==='ledger'&&f.scopeLabel&&f.period&&f.unit==='money').map(f=>'Выборка: '+f.scopeLabel+' ('+f.period!.from+' — '+f.period!.through+').');
   for(const name of new Set(scope))described.add(name);
-  return rows.length?{...block,prominent:true as const}:block;
+  const variant=rows[0]?.variant;
+  return rows.length?{...block,...(variants.size>1&&variant&&rows.every(f=>f.variant===variant)&&block.kind==='explanation'?{text:'Вариант '+variant+' · '+block.text}:{}),prominent:true as const}:block;
  });
  for(const f of used.values()){const line=describeParts(f);if(line)blocks.push({kind:'explanation',text:line,...(compact?{prominent:true as const}:{})});}
  if(blocks.some(b=>!b.text))throw new TypeError('AGENT_EMPTY_ANSWER');
@@ -48,7 +50,9 @@ export function renderAdvice(a:Extract<AgentAction,{kind:'finish'}>,basis:AgentB
  const sources=[...ids].map(ref=>{const {ref:_ref,...s}=book.get(basis,ref);return s;});
  const conditional=[...used.values()].some(f=>f.coverage==='conditional'&&(f.sourceKind!=='public'||usedAsInputs.has(f.ref))),partial=[...used.values()].some(f=>f.coverage==='partial'||f.coverage==='unknown');
  if(compact&&used.size&&blocks.some(b=>b.text===routine)){described.add(routine);for(let n=blocks.length-1;n>=0;n--)if(blocks[n]!.text===routine&&blocks.length>1)blocks.splice(n,1);}
- if(conditional&&!boundaries.includes('scenario_not_actual'))blocks.push({kind:'limitation',text:'Это сценарий при указанных условиях, а не гарантированный результат.'});
+ const generic='Расчёт по заданным условиям.';
+ let scenarioNotice=false;for(let i=0;i<blocks.length;i++)if(blocks[i]!.text===generic){if(assumptions.length||scenarioNotice){blocks.splice(i--,1);}else{scenarioNotice=true;blocks[i]!.kind='limitation';}}
+ if(conditional&&!assumptions.length&&!scenarioNotice)blocks.push({kind:'limitation',text:generic});
  if(partial&&!boundaries.includes('partial_not_complete')){
   if(compact&&[...used.values()].every(f=>f.sourceKind==='ledger'&&f.coverage!=='unknown'))described.add(routine);
   else blocks.push({kind:'limitation',text:'Расчёт опирается на доступные записи. Полнота данных не подтверждена.'});

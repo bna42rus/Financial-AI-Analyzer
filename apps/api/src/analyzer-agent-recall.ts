@@ -70,9 +70,9 @@ export function assembleRecall(state:State,e:Environment,opts:{declinesLedger:bo
    async execute(v){const a=v as {page:number;kind?:string;order?:string},matched=entries.filter(x=>!a.kind||(x.row.calculation?.kind??'topic')===a.kind);if(a.order!=='oldest')matched.reverse();const pg=a.page,items=matched.slice((pg-1)*memoryPageSize,pg*memoryPageSize);
     await opts.link(items.map(x=>x.row.id));for(const x of items)initialIds.add(x.id);
     // Navigation is not financial evidence and must not become a printable fact.
-    return {status:'ok',facts:[],warnings:[],memoryPage:items.map(x=>({id:x.id,type:x.row.calculation?.kind??'topic',title:x.row.question.slice(0,48),...(x.row.calculation?{conditions:Object.fromEntries(Object.entries(x.row.calculation).slice(0,4))}:{})}))};}});
+    return {status:'ok',facts:[],warnings:[],memoryPage:items.map(x=>({...x.row.order,id:x.id,type:x.row.calculation?.kind??'topic',title:x.row.question.slice(0,48),...(x.row.calculation?{conditions:Object.fromEntries(Object.entries(x.row.calculation).slice(0,4))}:{})}))};}});
  }
- const revised=new Map<string,PlainCalculation>(),conditionalNotes=new Set<string>();
+ const revised=new Map<string,PlainCalculation>(),origins=new Map<string,NonNullable<import('../../../packages/analyzer/src/agent/dialogue-memory.ts').MemoryTurn['order']>>(),conditionalNotes=new Set<string>();
  const visibleNotes=(calc:PlainCalculation,notes:InputNote[])=>notes.map(n=>(calculatorFieldLabel(calc.kind,n.field)??n.field)+': '+n.label.trim());
  const edits={type:'array',minItems:1,maxItems:6,items:{type:'object',properties:{field:{type:'string',minLength:1,maxLength:60},quote:{type:'string',minLength:1,maxLength:180},unit:{type:'string',enum:editUnits},value:{anyOf:[{type:'integer'},{type:'string',minLength:1,maxLength:48},{type:'boolean'}]},conditional:{type:'boolean'}},required:['field','quote','value','unit'],additionalProperties:false}};
  const shape={type:'object',properties:{scenario:idSchema,changes:edits},required:['scenario','changes'],additionalProperties:false};
@@ -92,12 +92,13 @@ export function assembleRecall(state:State,e:Environment,opts:{declinesLedger:bo
    await opts.link([row.id]);const a=calculatorAdapter(()=> 'conditional'),native={...c,tool:'calculator.run',args:calc};
    const out=await a.execute(a.parse(native,ctx),ctx,native);
    if(out.status==='ok'){if(notes.length){for(const n of visibleNotes(calc,notes))conditionalNotes.add(n);out.warnings.push('AGENT_INTERPRETED_SCENARIO_ONLY');}
-    else revised.set(JSON.stringify(calc),calc);}
+    else {const k=row.id+':'+JSON.stringify(calc);revised.set(k,calc);if(row.order)origins.set(k,{...row.order,revision:row.order.revision+1});}
+    if(row.order)for(const f of out.facts)f.variant=row.order.variant;}
    return out;}});
- return {book,adapters,revised,conditionalNotes,restore(call:{tool:string;args:Record<string,unknown>},r:import('../../../packages/analyzer/src/agent/registry.ts').ToolResult){
+ return {book,adapters,revised,origins,conditionalNotes,restore(call:{tool:string;args:Record<string,unknown>},r:import('../../../packages/analyzer/src/agent/registry.ts').ToolResult){
   if(r.status!=='ok')return;
   if(call.tool==='history.list'){for(const item of r.memoryPage??[]){if(!entries.some(x=>x.id===item.id))throw Error('AGENT_BASIS_CHANGED');initialIds.add(item.id);}}
-  else if(call.tool==='history.revise'){const {value,notes}=decode(call);if(notes.length){for(const n of visibleNotes(value,notes))conditionalNotes.add(n);}else revised.set(JSON.stringify(value),value);}
+  else if(call.tool==='history.revise'){const {value,notes,row}=decode(call);if(notes.length){for(const n of visibleNotes(value,notes))conditionalNotes.add(n);}else {const k=row.id+':'+JSON.stringify(value);revised.set(k,value);if(row.order)origins.set(k,{...row.order,revision:row.order.revision+1});}}
  },async linkVisible(){const ids=entries.filter(x=>initialIds.has(x.id)).map(x=>x.row.id);
   // Only for excerpts actually shown. The store guard rechecks current chat
   // erasure and membership before each invocation and final publication.

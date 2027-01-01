@@ -2,12 +2,11 @@ import type {AgentAdvice} from '../../../packages/analyzer/src/agent/answer';
 import s from './FinancialAgentAnswer.module.css';
 const safeUrl=(value:unknown)=>{if(typeof value!=='string'||value.length>1500)return null;try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password?u.href:null;}catch{return null;}};
 export function FinancialAgentAnswer({advice,disabled,onStep,options=[]}:{advice:AgentAdvice;disabled:boolean;onStep:(s:string)=>void;options?:{label:string;reply:string}[]}){
- const withoutHeading=(text:string)=>text.replace(/^следующий шаг\s*[:：]\s*/iu,'').trim();const next=[...new Set(advice.nextSteps.map(withoutHeading).filter(Boolean))].filter(s=>!advice.blocks.some(b=>withoutHeading(b.text)===s));const lead=advice.blocks.filter(b=>b.kind==='conclusion'),details=advice.basisNotes??[];
- const outcomes=advice.blocks.filter(b=>b.kind==='explanation');
+ const withoutHeading=(text:string)=>text.replace(/^следующий шаг\s*[:：]\s*/iu,'').trim();const next=[...new Set(advice.nextSteps.map(withoutHeading).filter(Boolean))].filter(s=>!advice.blocks.some(b=>withoutHeading(b.text)===s));const body=advice.blocks.filter(b=>b.kind==='conclusion'||b.kind==='explanation'),firstLead=body.findIndex(b=>b.kind==='conclusion'),details=advice.basisNotes??[];
+
  const recommendations=advice.blocks.filter(b=>b.kind==='recommendation'),limits=advice.blocks.filter(b=>b.kind==='limitation');
  return <section className={s.root} aria-label="Ответ финансового помощника">
-  {lead.map((b,i)=><p key={'c'+i} className={i===0?s.lead:undefined}>{b.text}</p>)}
-  {outcomes.map((b,i)=><p key={'f'+i}>{b.text}</p>)}
+  {body.map((b,i)=><p key={'b'+i} className={i===firstLead?s.lead:undefined}>{b.text}</p>)}
   {recommendations.map((b,i)=><p key={'r'+i}>{withoutHeading(b.text)}</p>)}
   {limits.map((b,i)=><p className={s.note} key={'l'+i}>{b.text}</p>)}
   {advice.unresolved.map((u,i)=><p className={s.note} key={'u'+i}>{u}</p>)}

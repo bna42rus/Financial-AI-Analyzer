@@ -25,13 +25,13 @@ export function permittedFrames(f:AgentFact,dated:(s:string)=>boolean=()=>false,
 }
 const fold=(s:string)=>s.toLocaleLowerCase('ru').replace(/ё/gu,'е').replace(/[\s\u202f]+/gu,' ').replace(/[«»"]/gu,'').replace(/[.!]$/u,'').trim();
 function frameText(f:AgentFact,frame:Frame){
- const prefix=f.statisticInLabel&&frame===f.method?f.label+': ':frame==='mean'?'Среднее ('+f.label+'): ':frame==='minimum'?'Наблюдаемый минимум ('+f.label+'): ':frame==='maximum'?'Наблюдаемый максимум ('+f.label+'): ':frame==='spending'?(f.scopeLabel?.includes(' · ')?'В выбранных операциях сумма по группе «'+f.label+'»: ':'По учтённым операциям на «'+f.label+'» ушло '):frame==='available'?'Подтверждённый остаток ('+f.label+'): ':frame==='target'?'Целевой ориентир ('+f.label+'): ':frame==='scenario'?'При указанных условиях, '+f.label+': ':frame==='share'?f.label+': ':frame==='source'?'По проверенному источнику, '+f.label+': ':f.label+': ';
+ const prefix=f.statisticInLabel&&frame===f.method?f.label+': ':frame==='mean'?'Среднее ('+f.label+'): ':frame==='minimum'?'Наблюдаемый минимум ('+f.label+'): ':frame==='maximum'?'Наблюдаемый максимум ('+f.label+'): ':frame==='spending'?(f.scopeLabel?.includes(' · ')?'В выбранных операциях сумма по группе «'+f.label+'»: ':'По учтённым операциям на «'+f.label+'» ушло '):frame==='available'?'Подтверждённый остаток ('+f.label+'): ':frame==='target'?'Целевой ориентир ('+f.label+'): ':frame==='scenario'?f.label+': ':frame==='share'?f.label+': ':frame==='source'?'По проверенному источнику, '+f.label+': ':f.label+': ';
  return {prefix,token:'{'+f.ref+'}',suffix:'.'};
 }
 const boundaries={
  period_not_position:'Движение денег за период само по себе не показывает остаток на дату. Для этого нужен исходный остаток и все движения или сверенный баланс.',
  partial_not_complete:'Вывод относится к учтённым операциям. Полнота личных данных не подтверждена.',
- scenario_not_actual:'Это условный сценарий, а не наблюдаемый или гарантированный результат.'
+ scenario_not_actual:'Расчёт по заданным условиям.'
 } as const;
 export type Boundary=keyof typeof boundaries;
 export function claimBoundaries(facts:readonly AgentFact[],concept:boolean){
@@ -191,7 +191,8 @@ const usedBoundaries:Boundary[]=[],parts=raw.parts as unknown[],issues:ClaimIssu
      const f=c.getFact((e as O).ref as string);scope.fact(f.ref);
      // A source note, not a licence to reinterpret it. The model never supplies
      // the predicate beside a naked amount, category label, currency or sign.
-     segments.push({text:' По данным: «'+f.label+'» — '},{factRef:f.ref},{text:'.'});
+     if(segments.length)segments.push({text:'\n'});
+     segments.push({text:f.label+': '},{factRef:f.ref},{text:'.'});
     }
     check(segments.length<=32,'AGENT_CLAIM_SHAPE');
     rawText=t;b={kind:role,segments};

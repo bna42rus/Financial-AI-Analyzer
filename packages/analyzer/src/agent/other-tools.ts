@@ -9,11 +9,11 @@ import type {ObligationBook} from '../obligations.ts';
 const emptySchema={type:'object',properties:{},required:[],additionalProperties:false};
 const reject=(s:string):never=>{throw new TypeError(s);};
 export function obligationAdapter(basis:AgentBasis,read:()=>Promise<ObligationBook>):ToolAdapter{
- return {descriptor:{id:'obligations.read',version:'1',title:'Записанные обязательства',description:'Сохранённые пользователем будущие платежи, не подтверждение фактического долга или его погашения.',effect:'read',inputSchema:emptySchema,outputSchema:resultSummary},
+ return {descriptor:{id:'obligations.read',version:'1',title:'Записанные обязательства',description:'Детали записанных предстоящих обязательств: даты и суммы. Для плана сначала сводка. Пустой список означает, что записей нет, а не отсутствие долгов.',effect:'read',inputSchema:emptySchema,outputSchema:resultSummary},
   parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)reject('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,emptySchema);return null;},
   async execute(){const book=await read();if(book.generation!==basis.generation)reject('AGENT_BASIS_CHANGED');
    const active=book.entries.filter(e=>e.enabled&&e.entry.kind==='mandatory');
-   if(!active.length)return {status:'ok',facts:[{label:'Записанные активные обязательные платежи',outputKey:'recorded_obligation_count',meaning:'observation',unit:'count',value:'0',sourceKind:'ledger',coverage:'exact',dependencies:[],sourceRefs:[]}],warnings:['AGENT_NO_RECORDED_OBLIGATIONS']};
+   if(!active.length)return {status:'ok',facts:[{label:'Число записанных обязательных платежей',outputKey:'recorded_obligation_count',meaning:'observation',unit:'count',value:'0',sourceKind:'ledger',coverage:'exact',dependencies:[],sourceRefs:[]}],warnings:['AGENT_NO_RECORDED_OBLIGATIONS']};
    const facts:NewFact[]=active.slice(0,12).flatMap(({entry:e})=>[
     {meaning:'liability',label:'Сумма по записи: '+e.label,value:calculatorRublesMinor(e.amountRubles),unit:'money',coverage:'conditional',sourceKind:'ledger',dependencies:[],sourceRefs:[]},
     {label:'Первая дата: '+e.label,value:e.firstDate,unit:'date',coverage:'exact',sourceKind:'ledger',dependencies:[],sourceRefs:[]},

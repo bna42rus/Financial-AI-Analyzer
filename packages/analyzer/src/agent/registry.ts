@@ -13,7 +13,7 @@ export type ToolEffect='read'|'calculate'|'public_read'|'propose';
 export type ToolStatus='ok'|'partial'|'needs_input'|'unavailable'|'denied'|'failed';
 export type Descriptor={id:string;version:'1';title:string;description:string;effect:ToolEffect;inputSchema:unknown;outputSchema:unknown};
 export type WebEvidence={transfers:number;candidates?:{ref:string;url:string;title:string;authority:'official'|'background'}[]};
-export type MemoryCard={id:string;type:string;title:string;conditions?:Partial<import('./dialogue-memory.ts').PlainCalculation>};
+export type MemoryCard={variant?:number;originTurn?:number;revision?:number;id:string;type:string;title:string;conditions?:Partial<import('./dialogue-memory.ts').PlainCalculation>};
 export type ToolOutput={memoryPage?:MemoryCard[];web?:WebEvidence;status:ToolStatus;facts:AgentFact[];warnings:string[];descriptions?:{id:string;version:string;kind?:string;schema:unknown}[]};
 export type ToolResult=ToolOutput & {callId:string;toolId:string;toolVersion:string};
 type AdapterOutput=Omit<ToolOutput,'facts'> & {facts:NewFact[]};
@@ -38,7 +38,7 @@ export class AgentRegistry{
     const kinds=calculatorCapabilities.map(c=>c.kind);
     const input=calculator?{type:'object',properties:{kind:{type:'string',enum:kinds}},required:['kind'],additionalProperties:false}:
      {type:'object',properties:{id:{type:'string',enum:ids},kind:{type:'string',enum:kinds}},required:['id'],additionalProperties:false};
-    return {descriptor:{id,version:'1',title:calculator?'Схема калькулятора':'Схема инструмента',description:'Показывает контракт одной доступной функции.',effect:'read',inputSchema:input,
+    return {descriptor:{id,version:'1',title:calculator?'Схема калькулятора':'Схема инструмента',description:calculator?'Поля выбранного калькулятора для вызова или вопроса именно о его возможностях. Для общего объяснения схема не нужна.':'Показывает контракт одной доступной функции.',effect:'read',inputSchema:input,
      outputSchema:{...resultSummary,properties:{...resultSummary.properties,described:{type:'array',minItems:1,maxItems:1,items:{type:'string',maxLength:100}}},required:[...resultSummary.required,'described']}},
      parse:(c)=>{if(c.bindings.length)invalid('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,input);const target=calculator?'calculator.run':c.args.id as string;
       const desc=this.describe(target,c.args.kind as string|undefined);return {id:desc.id,version:desc.version,...(c.args.kind?{kind:c.args.kind as string}:{}),schema:desc.inputSchema};},

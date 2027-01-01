@@ -8,8 +8,9 @@ import {knownInput,type Known} from './context.ts';
 import type {NewFact} from './facts.ts';
 import type {State,Environment,StoredTask} from '../next/tasks.ts';
 export type PlainCalculation={kind:string;[k:string]:string|number|boolean};
-export type MemoryTurn={id:string;access:string;date:string;question:string;reply?:string;calculation?:PlainCalculation;statement?:Known[];data:string;global:number};
-export type PublicMemory={recent:{user:string;assistant?:string;asOf:string}[];earlier:{id:string;title:string;date:string}[];scenarios:{id:string;type:string;title:string;conditions?:Partial<PlainCalculation>}[];olderPages:number};
+export type VariantOrder={variant:number;originTurn:number;revision:number};
+export type MemoryTurn={order?:VariantOrder;id:string;access:string;date:string;question:string;reply?:string;calculation?:PlainCalculation;statement?:Known[];data:string;global:number};
+export type PublicMemory={recent:{user:string;assistant?:string;asOf:string}[];earlier:{id:string;title:string;date:string}[];scenarios:{id:string;type:string;title:string;variant?:number;originTurn?:number;revision?:number;conditions?:Partial<PlainCalculation>}[];olderPages:number};
 export type PageRecord={id:string;row:MemoryTurn};
 export const memoryWireBytes=2000; // conservative upper bound: a UTF-8 byte is at most one byte-fallback token
 export function memoryWireSizes(w?:PublicMemory,page?:unknown[]){
@@ -45,6 +46,14 @@ export function memoryTurn(e:Environment,reply:string,calc?:PlainCalculation,kno
  ...(reply?{reply:topicExcerpt(reply).slice(0,140)}:{}),...(calc?{calculation:calc}:{}),
  ...(known.length?{statement:known.filter(k=>k.field!=='unassignedMoney'&&k.quote&&e.question.toLowerCase().includes(k.quote.toLowerCase())).slice(0,8).map(k=>({...k,quote:k.quote.slice(0,100)}))}:{})};
 }
+// Chronology comes from posted turns, not the display order of candidate cards.
+export function orderedMemory(rows:readonly MemoryTurn[]):MemoryTurn[]{
+ const next=new Map<string,number>();
+ return rows.map((r,index)=>{if(!r.calculation)return r;const k=r.calculation.kind;
+  const order=r.order??{variant:(next.get(k)??0)+1,originTurn:index+1,revision:1};
+  next.set(k,Math.max(next.get(k)??0,order.variant));return {...r,order};
+ });
+}
 export function scenarioFacts(a:PlainCalculation):NewFact[]{
  const facts:NewFact[]=[];
  for(const [field,v] of Object.entries(a)){
@@ -60,7 +69,7 @@ export function scenarioFacts(a:PlainCalculation):NewFact[]{
 export function recallRows(s:State,e:Environment,declinesLedger:boolean,id:(r:string)=>string):{rows:PageRecord[];wire:PublicMemory}|null{
  const policy=chatPolicy(e.question);
  if(policy.forbid||s.chatMemoryDeclined&&!policy.allow||s.scope.ownerId!==e.scope.ownerId||s.scope.chatId!==e.scope.chatId||s.scope.chatEpoch!==e.scope.chatEpoch||s.scope.generation!==e.scope.generation)return null;
- const existing=(s.chatMemory??[]).filter(r=>r.access===e.accessRevision);
+ const existing=orderedMemory(s.chatMemory??[]).filter(r=>r.access===e.accessRevision);
  const rows=existing.flatMap(r=>{
   if(declinesLedger&&!r.calculation)return [];
   const same=r.date===e.date&&r.data===e.dataRevision&&r.global===e.global.revision;
@@ -70,8 +79,12 @@ export function recallRows(s:State,e:Environment,declinesLedger:boolean,id:(r:st
  const wire:PublicMemory={recent:[],earlier:[],scenarios:[],olderPages:Math.max(0,Math.ceil(rows.length/memoryPageSize)-1)};
  const size=()=>new TextEncoder().encode(JSON.stringify(wire)).length;
  const put=<T>(a:T[],v:T)=>{a.push(v);if(size()>memoryWireBytes){a.pop();return false;}return true;};
- for(const item of [...rows].reverse().filter(x=>x.row.calculation||x.row.statement?.length).slice(0,memoryPageSize)){
-  const r=item.row,card={id:item.id,type:r.calculation?.kind??'user_statement',title:r.question.slice(0,52)};
+ const shown=new Set<string>();
+ for(const item of [...rows].reverse().filter(x=>{
+  if(x.row.calculation&&x.row.order){const key=x.row.calculation.kind+':'+x.row.order.variant;if(shown.has(key))return false;shown.add(key);return true;}
+  return !!x.row.statement?.length;
+ }).slice(0,memoryPageSize).sort((a,b)=>(a.row.order?.originTurn??Number.MAX_SAFE_INTEGER)-(b.row.order?.originTurn??Number.MAX_SAFE_INTEGER)||(a.row.order?.revision??0)-(b.row.order?.revision??0))){
+  const r=item.row,card={...r.order,id:item.id,type:r.calculation?.kind??'user_statement',title:r.question.slice(0,52)};
   if(!put(wire.scenarios,{...card,...(r.calculation?{conditions:Object.fromEntries(Object.entries(r.calculation).slice(0,6))}:{})}))put(wire.scenarios,card);
  }
  if(!declinesLedger){for(const r of existing.slice(-4).reverse()){if(!put(wire.recent,{user:r.question.slice(0,96),asOf:r.date,...(r.reply&&r.date===e.date&&r.data===e.dataRevision&&r.global===e.global.revision?{assistant:r.reply.slice(0,60)}:{})}))break;}wire.recent.reverse();

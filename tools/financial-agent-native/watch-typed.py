@@ -7,9 +7,10 @@ def inspect(run,unit):
  r=run(['/usr/bin/systemctl','show','--no-pager','-p','ActiveState','-p','InvocationID',unit])
  props=dict(l.split('=',1) for l in r.stdout.splitlines() if '=' in l)
  return props.get('ActiveState','inactive'),props.get('InvocationID') or ''
-def watch(sha,started,run,nap,now,report,out,deadline=86400):
+def watch(sha,started,run,nap,now,report,out,deadline=86400,lane='typed'):
  if not re.fullmatch('[a-f0-9]{40}',sha):raise ValueError('TYPED_INVALID_RELEASE')
- unit='cashneuro-advice-typed-'+sha[:12]+'.service';origin=now();cursor=None;seen=set();turns=set();total=21;final=None;failed=None;inactive=0;inv=''
+ if lane not in ('scope','typed'):raise ValueError('WATCH_LANE')
+ unit='cashneuro-advice-'+lane+'-'+sha[:12]+'.service';origin=now();cursor=None;seen=set();turns=set();total=15 if lane=='scope' else 21;final=None;failed=None;inactive=0;inv=''
  out('Испытания выполняются на сервере. Окно можно закрыть: это не остановит прогон.')
  while now()-origin<=deadline:
   state,latest=inspect(run,unit)
@@ -37,7 +38,7 @@ def watch(sha,started,run,nap,now,report,out,deadline=86400):
     turns.add((str(d['case']),d['turn']));out('  '+str(len(turns))+'/'+str(total)+' · '+str(d['case'])+' · '+str(d['turn'])+' · '+str(d.get('status'))+' · '+str(d.get('calls',0))+' выз. · '+str(d.get('spentRub','0'))+' ₽')
    elif d.get('phase')=='RUNNING_ISOLATED_TARGETED_TESTS':out('Проверка без провайдера: '+str(d.get('registeredTurns','?'))+' реплик.')
    elif d.get('phase')=='CHAT_ROOM':out('Чаты '+str(d.get('dataset'))+': свободно '+str(d.get('free'))+', нужно '+str(d.get('required'))+'.')
-   elif d.get('phase')=='TYPED_READY':total=d.get('turns',21);out('Готово к живому прогону: '+str(d.get('scenarios','?'))+' диалогов, '+str(d.get('turns','?'))+' реплик; предел '+str(d.get('capRub','?'))+' ₽.')
+   elif d.get('phase') in ('SCOPE_READY','TYPED_READY'):total=d.get('turns',21);out('Готово к живому прогону: '+str(d.get('scenarios','?'))+' диалогов, '+str(d.get('turns','?'))+' реплик; предел '+str(d.get('capRub','?'))+' ₽.')
    elif d.get('status') in ('FINISHED','EXISTING_TRIAL_REPORT_ONLY_NO_RESEND','OWNER_CAP_REACHED_NO_NEW_DISPATCH','ACCOUNT_CAPACITY_BLOCKED_NO_SEND'):
     final=d;out(json.dumps(d,ensure_ascii=False,separators=(',',':')))
    elif d.get('status')=='STOP_NO_BLIND_RETRY' or d.get('campaignStatus')=='STOP_NO_BLIND_RETRY':failed=d;out(json.dumps(d,ensure_ascii=False,separators=(',',':')))
@@ -52,15 +53,16 @@ def watch(sha,started,run,nap,now,report,out,deadline=86400):
   nap(1.5)
  out('Наблюдение завершено по времени; серверная служба не остановлена.');return 2
 def main():
- if len(sys.argv)!=3 or not re.fullmatch('[0-9]{1,13}',sys.argv[2]) or not re.fullmatch('[a-f0-9]{40}',sys.argv[1]):return 2
+ lane=sys.argv[3] if len(sys.argv)==4 else 'typed'
+ if len(sys.argv) not in (3,4) or lane not in ('typed','scope') or not re.fullmatch('[0-9]{1,13}',sys.argv[2]) or not re.fullmatch('[a-f0-9]{40}',sys.argv[1]):return 2
  sha=sys.argv[1];repo=RELEASES/sha;folder=repo/'tools/financial-agent-native'
  if Path(__file__).resolve()!=folder/'watch-typed.py' or os.geteuid()!=0:return 2
  print_now=lambda x:print(x,flush=True)
  def report(s):
   print_now('Подробные ответы и фактические расходы (чтение без повторной отправки):')
-  return subprocess.run(['/usr/bin/python3','-IB',str(folder/'quality-report.py'),s,SUITE,TRIAL],check=False).returncode
+  return subprocess.run(['/usr/bin/python3','-IB',str(folder/'quality-report.py'),s,'scope-v1' if lane=='scope' else SUITE,'diag-scope-15' if lane=='scope' else TRIAL],check=False).returncode
  def run(cmd):return subprocess.run(cmd,capture_output=True,text=True,timeout=20,check=False)
- try:return watch(sha,int(sys.argv[2]),run,time.sleep,time.monotonic,report,print_now)
+ try:return watch(sha,int(sys.argv[2]),run,time.sleep,time.monotonic,report,print_now,lane=lane)
  except (BrokenPipeError,KeyboardInterrupt):return 0
  except (subprocess.TimeoutExpired,OSError,ValueError):print_now('Ошибка наблюдения; серверная служба не изменялась.');return 2
 if __name__=='__main__':sys.exit(main())

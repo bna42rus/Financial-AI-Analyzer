@@ -21,7 +21,7 @@ export function cashflowAdapter({env,basis,calendar,within,keepLineage}:Input,pl
  if(planOnly&&(env.question!==planOnly.question||!wholePlanCandidate(env.question)||conversationPolicy(env.question).deny))return null;
  const plain={type:'object',properties:{window:{type:'string',enum:['three_closed_months','twelve_closed_months']}},required:['window'],additionalProperties:false};
  const schema=planOnly?{type:'object',properties:{purpose:{type:'string',enum:['compare_own_monthly_capacity']},quote:{type:'string',minLength:3,maxLength:320}},required:['purpose','quote'],additionalProperties:false}:plain;
- return {descriptor:{id:planOnly?'analytics.planbasis':'analytics.cashflow',version:'1',title:'Средние доходы, расходы и запас',description:planOnly?'Для индивидуального плана: по необходимости запроси ТОЛЬКО средний и наименьший наблюдавшийся поток за 3 закрытых месяца. quote — точная фраза о задаче из текущего вопроса; местоимение внутри цитаты не требуется. Не нужен для общего примера, справки, другого лица или узкого фильтра.': 'По закрытым месяцам. Для трёх месяцев также обязательные оттоки, категории для анализа и стресс; годовой оборот не выдаётся за доступный капитал.',effect:'read',inputSchema:schema,outputSchema:resultSummary},
+ return {descriptor:{id:planOnly?'analytics.planbasis':'analytics.cashflow',version:'1',title:'Средние доходы, расходы и запас',description:planOnly?'Для индивидуального плана: по необходимости запроси ТОЛЬКО средний и наименьший наблюдавшийся поток за 3 закрытых месяца. quote — точная фраза о задаче из текущего вопроса; местоимение внутри цитаты не требуется. Не нужен для общего примера, справки, другого лица или узкого фильтра.': 'По закрытым месяцам. За три месяца включает обязательные оттоки по операциям, но не расписание будущих платежей; неполная история не подтверждает отсутствие дохода. Категории и стресс; годовой оборот не выдаётся за доступный капитал.',effect:'read',inputSchema:schema,outputSchema:resultSummary},
   parse(c){if(c.bindings.length)throw Error('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,schema);
    if(planOnly){const q=c.args.quote;if(typeof q!=='string'||sourceOccurrences(q,env.question).length!==1)throw Error('AGENT_PERSONAL_BASIS_NOT_GROUNDED');return 'three_closed_months';}
    return c.args.window;},
@@ -61,7 +61,11 @@ export function cashflowAdapter({env,basis,calendar,within,keepLineage}:Input,pl
    if(h.months.every(m=>m.operationCount==='0')&&h.coverageAssessment?.status!=='reconciled')return unavailable('AGENT_NO_CONFIRMED_LEDGER_DATA');
    const exact=h.eligible&&h.coverageAssessment?.status==='reconciled',coverage=exact?'exact':'partial',period={from,through};
    const add=(label:string,value:string,bindFields:string[]=[],meaning:NewFact['meaning']='flow',method:NewFact['method']='mean')=>facts.push({meaning,method,...(['mean','minimum','maximum'].includes(method)?{statisticInLabel:true as const}:{}),scopeLabel:'По записям выбранного периода с учётом обязательных платежей',...(meaning==='reserve_target'?{reserveBasis:{purpose:'emergency',asOf:env.date}}:{}),label,value,unit:'money',sourceKind:'ledger',coverage,period,dependencies:[],sourceRefs:[],bindFields:exact?bindFields:[]});
-   add('Средний доход в месяц за три месяца',h.averageIncomeMinor,['monthlyIncomeRubles']);add('Средний обязательный и наблюдаемый отток в месяц',h.averageOutflowMinor,['monthlyExpensesRubles']);
+   // A zero observed aggregate on incomplete statements is not the user's
+   // actual zero income. Offset/zero entries are not evidence of no entries.
+   const observedIncomeUnknown=!exact&&h.averageIncomeMinor==='0'&&h.months.every(m=>m.incomeMinor==='0');
+   if(observedIncomeUnknown)facts.push({outputKey:'income_not_established',label:'Доход за выбранные месяцы',value:'Фактический доход неизвестен: по неполным записям положительный доход не подтверждён.',unit:'text',sourceKind:'ledger',coverage:'partial',period,dependencies:[],sourceRefs:[]});
+   else add('Средний доход в месяц за три месяца',h.averageIncomeMinor,['monthlyIncomeRubles']);add('Средний обязательный и наблюдаемый отток в месяц',h.averageOutflowMinor,['monthlyExpensesRubles']);
    add('В среднем за месяц после расходов оставалось',h.averageRemainingMinor);facts[facts.length-1]!.outputKey='monthly_net_flow';add('Меньше всего за месяц после расходов оставалось',h.minimumRemainingMinor,[],'flow','minimum');facts[facts.length-1]!.outputKey='monthly_net_flow_minimum';
    if(h.stress)for(const v of h.stress.reserveScenarios)if(v.months===1||v.months===3){add('Сценарный запас на '+v.months+' мес. наблюдаемого пикового оттока',v.targetMinor,[],'reserve_target','target');facts[facts.length-1]!.scenarioMonths=v.months;}
    for(const [i,c] of (h.optimization?.recurring.slice(0,6)??[]).entries()){
@@ -70,6 +74,6 @@ export function cashflowAdapter({env,basis,calendar,within,keepLineage}:Input,pl
     if(c.monthlyMinor.length){const vs=c.monthlyMinor.map(BigInt),n=BigInt(vs.length);add('Средний расход за месяц: '+c.label,String((vs.reduce((a,b)=>a+b,0n)+n/2n)/n),[],'flow','mean');if(!h.optimization?.loanProtectionIncomplete)facts[facts.length-1]!.outputKey='adjustable_mean_'+i;}
    }
    // No automatic binding of all remaining money as a monthly pledge.
-   return {status:exact?'ok':'partial',facts:planOnly?facts.filter(f=>f.outputKey==='monthly_net_flow'||f.outputKey==='monthly_net_flow_minimum'):facts,warnings:['AGENT_RESERVE_AND_OTHER_GOALS_NOT_DEDUCTED',...(!exact?['AGENT_LEDGER_COVERAGE_PARTIAL']:[])]};
+   return {status:exact?'ok':'partial',facts:planOnly?facts.filter(f=>f.outputKey==='monthly_net_flow'||f.outputKey==='monthly_net_flow_minimum'):facts,warnings:['AGENT_OBSERVED_OBLIGATORY_OUTFLOW_INCLUDED','AGENT_RESERVE_AND_OTHER_GOALS_NOT_DEDUCTED',...(observedIncomeUnknown?['AGENT_ACTUAL_INCOME_UNKNOWN']:[]),...(!exact?['AGENT_LEDGER_COVERAGE_PARTIAL']:[])]};
   });}};
 }

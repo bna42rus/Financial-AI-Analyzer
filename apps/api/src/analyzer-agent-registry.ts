@@ -34,6 +34,16 @@ export function assembleAgentTools(input:Input){
  let preview:AssistantProposal|null=null;
  for(const {label,query,exploratory} of input.issuedQueries)book.issue(basis,label,query,exploratory);
  const basic=calculatorAdapter(input.ground),interpretedValues=new Set<string>();
+ const citedScenarios=new Map<string,NonNullable<ReturnType<typeof plainCalculation>>>();
+ function keepExplicit(c:Parameters<ToolAdapter['parse']>[0],v:{parsed:unknown;notes:string[]}){
+  const a=plainCalculation((v.parsed as {a?:unknown})?.a),ev=c.args.sourceEvidence;
+  if(!a||v.notes.length||c.bindings.length||!Array.isArray(ev))return;
+  // Only retain a new posted scenario when every native input, including a
+  // boolean/enum switch, was proved from this question. No private operand,
+  // unverified model interpretation, or implicit numerical default.
+  if(!Object.keys(a).filter(k=>k!=='kind').every(k=>ev.some(e=>typeof e==='object'&&e!==null&&'field'in e&&e.field===k)))return;
+  citedScenarios.set(JSON.stringify(a),a);
+ }
  const calc:ToolAdapter=!input.environment||!input.knownForCalculation?basic:{...basic,acceptsScalarSources:true,
   parse(c,ctx){
    const {sourceEvidence,...args}=c.args,clean={...c,args};
@@ -53,8 +63,9 @@ export function assembleAgentTools(input:Input){
      throw new WireIssue({code:err.message,tool:'calculator.run',path:'calls['+(+c.id.slice(1)-1)+'].args.sourceEvidence['+err.index+'].'+(err.key==='value'?'quote':err.key),expected:[err.field,...(err.unit?[err.unit]:[])]});}
     return input.ground(actual,call,new Set(edits.map(e=>e.field)));
    });
-   return {parsed:verified.parse(clean,ctx),clean,notes};
+   return {parsed:verified.parse(clean,ctx),clean,notes,original:c};
   },async execute(v,x){const {parsed,clean,notes}=v as {parsed:unknown;clean:Parameters<ToolAdapter['parse']>[0];notes:string[]},out=await basic.execute(parsed,x,clean);
+   if(out.status==='ok'&&'original'in (v as object))keepExplicit((v as {original:Parameters<ToolAdapter['parse']>[0]}).original,{parsed,notes});
    if(out.status==='ok'&&notes.length){out.warnings.push('AGENT_INTERPRETED_SCENARIO_ONLY');for(const n of notes)interpretedValues.add(n);}return out;
   }};
  const adapters:ToolAdapter[]=[calc,...scenarioAdapters(input.comparable),portionAdapter(),...assembleOwnedAgentReads({...input,basis,book})];
@@ -93,9 +104,9 @@ export function assembleAgentTools(input:Input){
  if(offer)adapters.push(proposalAdapter(basis,async()=>{if(preview)return;
   preview=await input.within(db=>prepareAssistantChange(db,basis.ownerId,basis.requestId,offer.change,offer.sourceAnswerId,basis.chatId));
  }));
- return {basis,facts,sources,web,interpretedValues,restoreCited(c:Parameters<ToolAdapter['parse']>[0],r:import('../../../packages/analyzer/src/agent/registry.ts').ToolResult){
-  if(c.tool==='calculator.run'&&calc.acceptsScalarSources&&r.warnings.includes('AGENT_INTERPRETED_SCENARIO_ONLY')){
-   const info=calc.parse(c,{basis,facts}) as {notes:string[]};for(const n of info.notes)interpretedValues.add(n);}
+ return {basis,facts,sources,web,interpretedValues,citedScenarios,restoreCited(c:Parameters<ToolAdapter['parse']>[0],r:import('../../../packages/analyzer/src/agent/registry.ts').ToolResult){
+  if(c.tool==='calculator.run'&&calc.acceptsScalarSources&&r.status==='ok'&&Array.isArray(c.args.sourceEvidence)){
+   const info=calc.parse(c,{basis,facts}) as {parsed:unknown;notes:string[]};keepExplicit(c,info);if(r.warnings.includes('AGENT_INTERPRETED_SCENARIO_ONLY'))for(const n of info.notes)interpretedValues.add(n);}
  },scopes:book.handles(basis),registry:new AgentRegistry({basis,check:input.guard},facts,adapters),
   preview:():AssistantProposal|null=>preview&&structuredClone(preview)};
 }
