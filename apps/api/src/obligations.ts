@@ -19,6 +19,11 @@ export async function obligationBook(db:PoolClient,userId:string,generation:stri
  return {generation,entries};
 }
 function assertGeneration(value:unknown,actual:string){if(uuid(value)!==actual)throw new HttpError(409,'GENERATION_CHANGED');}
+// Read only the term records that can affect a mandatory-payment calendar.
+export async function mandatoryObligationBook(db:PoolClient,userId:string,generation:string):Promise<ObligationBook>{
+ const entries=(await db.query<Obligation>(`SELECT id,revision,enabled,entry FROM finance.obligation WHERE user_id=$1 AND enabled AND entry->>'kind'='mandatory' ORDER BY label_key,id LIMIT 121`,[userId])).rows;
+ return {generation,entries};
+}
 export async function obligationRead(db:PoolClient,userId:string,raw:unknown){
  const w=await prepareFinance(db,userId);
  const r=object(raw,['kind','generation','selection','initialRubles','reserveRubles','asOf','through','planCoverage','useSettlements','dueDate']);

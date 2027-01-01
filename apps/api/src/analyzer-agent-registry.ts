@@ -8,6 +8,7 @@ import {assumptionAdapter} from '../../../packages/analyzer/src/agent/assumption
 import {scenarioAdapters,portionAdapter} from '../../../packages/analyzer/src/agent/scenarios.ts';
 import {referenceAdapter,SourceBook} from '../../../packages/analyzer/src/agent/reference.ts';
 import {historyAdapter,proposalAdapter} from '../../../packages/analyzer/src/agent/other-tools.ts';
+import {conversationPolicy,wholePlanCandidate} from '../../../packages/analyzer/src/agent/conversation-policy.ts';
 import {cashflowAdapter} from './analyzer-agent-cashflow.ts';
 import type {State,Environment} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {Query} from '../../../packages/analyzer/src/registry.ts';
@@ -68,7 +69,7 @@ export function assembleAgentTools(input:Input){
    if(out.status==='ok'&&'original'in (v as object))keepExplicit((v as {original:Parameters<ToolAdapter['parse']>[0]}).original,{parsed,notes});
    if(out.status==='ok'&&notes.length){out.warnings.push('AGENT_INTERPRETED_SCENARIO_ONLY');for(const n of notes)interpretedValues.add(n);}return out;
   }};
- const adapters:ToolAdapter[]=[calc,...scenarioAdapters(input.comparable),portionAdapter(),...assembleOwnedAgentReads({...input,basis,book})];
+ const adapters:ToolAdapter[]=[calc,...scenarioAdapters(input.comparable),portionAdapter(),...assembleOwnedAgentReads({...input,obligationPlanOnly:input.planOnly&&input.environment?.question===input.planOnly.question&&wholePlanCandidate(input.planOnly.question)&&!conversationPolicy(input.planOnly.question).deny?input.planOnly:undefined,obligationScope:input.environment?.global.filter,basis,book})];
  if(input.resolveSource){
   const resolve=input.resolveSource;
   adapters.push({descriptor:{id:'ledger.select',version:'1',title:'Расчёт по условиям из вопроса',description:'Если готовой ledgerScopes нет, выбери показатель и передай точные названия и период как literal, а полную исходную фразу как quote; допускается и одна дословная строка. Для границы сохрани оператор и единицу. Только явно запрошенная выборка своих операций. Не для общих вопросов.',effect:'read',inputSchema:sourceReadSchema,outputSchema:resultSummary},

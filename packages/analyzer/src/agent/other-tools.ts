@@ -9,7 +9,7 @@ import type {ObligationBook} from '../obligations.ts';
 const emptySchema={type:'object',properties:{},required:[],additionalProperties:false};
 const reject=(s:string):never=>{throw new TypeError(s);};
 export function obligationAdapter(basis:AgentBasis,read:()=>Promise<ObligationBook>):ToolAdapter{
- return {descriptor:{id:'obligations.read',version:'1',title:'Записанные обязательства',description:'Детали записанных предстоящих обязательств: даты и суммы. Для плана сначала сводка. Пустой список означает, что записей нет, а не отсутствие долгов.',effect:'read',inputSchema:emptySchema,outputSchema:resultSummary},
+ return {descriptor:{id:'obligations.read',version:'1',title:'Записанные обязательства',description:'Полный перечень сохранённых правил с названиями, первыми датами и частотой. Для общей суммы или дат в конкретном окне используй obligations.window.',effect:'read',inputSchema:emptySchema,outputSchema:resultSummary},
   parse(c,x){assertSameAgentBasis(basis,x.basis);if(c.bindings.length)reject('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,emptySchema);return null;},
   async execute(){const book=await read();if(book.generation!==basis.generation)reject('AGENT_BASIS_CHANGED');
    const active=book.entries.filter(e=>e.enabled&&e.entry.kind==='mandatory');

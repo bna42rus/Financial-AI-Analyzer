@@ -9,8 +9,9 @@ import {calculateAnalyzerQuery} from './analyzer.ts';
 import {operationsDataset} from './operations.ts';
 import {readAnalyzerBudgets} from './analyzer-budget-read.ts';
 import {readStatementCoverageWithLineage} from './import-statement-coverage.ts';
-import {obligationBook} from './obligations.ts';
+import {obligationBook,mandatoryObligationBook} from './obligations.ts';
 import {prepareFinance} from './finance.ts';
+import {obligationWindowAdapter} from '../../../packages/analyzer/src/agent/obligation-window.ts';
 import {obligationAdapter} from '../../../packages/analyzer/src/agent/other-tools.ts';
 import {calendarDay} from '../../../packages/finance-core/src/budgets.ts';
 type Within=<T>(fn:(db:PoolClient)=>Promise<T>)=>Promise<T>;
@@ -32,7 +33,7 @@ export function observedCreditParts(ops:readonly OperationRow[],total:string):Am
  * Data never comes from model-supplied identities. The caller must retain
  * lineage (privately) for final publication and source erasure. */
 export function assembleOwnedAgentReads(input:{basis:AgentBasis;book:LedgerScopeBook;calendar:{now:Date;timezone:string};within:Within;
- rememberRead?:(query:import('../../../packages/analyzer/src/registry.ts').Query)=>void;keepLineage:(l:Lineage,db:PoolClient)=>void|Promise<void>;allowObligations?:true;allowBudget?:(r:BudgetTaskRequest)=>boolean}){
+ rememberRead?:(query:import('../../../packages/analyzer/src/registry.ts').Query)=>void;keepLineage:(l:Lineage,db:PoolClient)=>void|Promise<void>;obligationPlanOnly?:{question:string};obligationScope?:{from?:string;through?:string};allowObligations?:true;allowBudget?:(r:BudgetTaskRequest)=>boolean}){
  const {basis,book,calendar,within,keepLineage}=input;
  const adapters=nativeReadAdapters(basis,book,{
   ledger:query=>within(async db=>{
@@ -63,9 +64,9 @@ export function assembleOwnedAgentReads(input:{basis:AgentBasis;book:LedgerScope
    await keepLineage({transactionIds:result.dependencyIds,fileIds:[],budgetIds:result.value.items.map(x=>x.id)},db);return result.value;
   })}:{})
  },input.allowBudget??(()=>false));
- if(input.allowObligations)adapters.push(obligationAdapter(basis,()=>within(async db=>{
+ if(input.allowObligations||input.obligationPlanOnly){const readBook=(all:boolean)=>within(async db=>{
   const w=await prepareFinance(db,basis.ownerId);if(w.generation!==basis.generation||w.revision!==basis.dataRevision)throw new TypeError('AGENT_BASIS_CHANGED');
-  const out=await obligationBook(db,basis.ownerId,w.generation,true);await keepLineage({transactionIds:[],fileIds:[],obligationIds:out.entries.filter(e=>e.enabled&&e.entry.kind==='mandatory').slice(0,12).map(e=>e.id)},db);return out;
- })));
+  const out=all?await mandatoryObligationBook(db,basis.ownerId,w.generation):await obligationBook(db,basis.ownerId,w.generation,true);await keepLineage({transactionIds:[],fileIds:[],obligationIds:out.entries.filter(e=>e.enabled&&e.entry.kind==='mandatory').slice(0,all?120:12).map(e=>e.id)},db);return out;
+ });adapters.push(obligationWindowAdapter(basis,()=>readBook(true),calendarDay(calendar.now,calendar.timezone),input.obligationScope,input.allowObligations?undefined:input.obligationPlanOnly?.question));if(input.allowObligations)adapters.push(obligationAdapter(basis,()=>readBook(false)));}
  return adapters;
 }
