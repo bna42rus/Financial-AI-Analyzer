@@ -546,15 +546,18 @@ test('A9 UI: selected figures and ordinary explanations are visible; basis stays
 });
 
 
-test('independent UI: both server-only E10 amounts actually render from captured API responses',async({page})=>{
- const file=process.env.CASHNEURO_E10_UI_REPLAY;
+for(const [title,variable,ids] of [
+ ['independent UI: both server-only E10 amounts actually render from captured API responses','CASHNEURO_E10_UI_REPLAY',['one-sum','other-scalar']],
+ ['M13 UI: the original F7 public response renders the scoped transport result','CASHNEURO_M13_UI_REPLAY',['transport-only']]
+] as const)test(title,async({page})=>{
+ const file=process.env[variable];
  test.skip(!file,'local PG18 public synthetic replay required');
  const cap=JSON.parse((await import('node:fs')).readFileSync(file!,'utf8'));
- expect(cap.map((v:any)=>v.case)).toEqual(['one-sum','other-scalar']);
+ expect(cap.map((v:any)=>v.case)).toEqual(ids);
  const h=await setup(page),now=new Date().toISOString();
  for(const item of cap){
   const a=item.answer,r=a.query.filter;expect(a.mode).toBe('deterministic');expect(a.analysis.value).toBe('60000');
-  expect(a.text).toBe('Расчёт по вашим сохранённым операциям.');expect(r.categoryIds).toHaveLength(1);
+  expect(a.text).toBe('Расчёт по вашим сохранённым операциям.');expect(r.categoryIds).toHaveLength(1);expect(r.from).toBe('2026-10-01');expect(r.through).toBe('2026-10-31');expect(a.query.metric).toBe('expenses');
   // Bind the list to the captured server generation and exact synthetic category.
   // Do not change the response or its amount before handing it to ServerAnalyzer.
   Object.assign(h.state,{generation:a.generation,revision:a.revision,categories:[{id:r.categoryIds[0],name:'Транспорт',parentId:null,role:'expense',hidden:false}]});

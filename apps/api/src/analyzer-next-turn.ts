@@ -482,7 +482,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   }
   // Never run an unverified local read that might have ignored explicitly identified names.
   const preferComplete=scoped?.complete&&!hasRoute&&(!priorLocal||priorLocal.action==='read')&&
-    (!!scoped.envelope||affirmed.length||priorLocal?.action==='read'||!freshCheckpoint.active&&!freshCheckpoint.history.length||!freshCheckpoint.pending&&/^(?:покажи|посчитай|выведи|расходы|доходы|траты)\s/iu.test(localText));
+    (scoped.ownMeasure||!!scoped.envelope||affirmed.length||priorLocal?.action==='read'||!freshCheckpoint.active&&!freshCheckpoint.history.length||!freshCheckpoint.pending&&/^(?:покажи|посчитай|выведи|расходы|доходы|траты)\s/iu.test(localText));
   const complete=preferComplete&&scoped?proveCompleteLedger(scoped,env,session.snapshot()):null;
   if(preferComplete&&!complete){await authorize();if(scoped?.envelope&&localOnly===null&&additional?.wantsAgent?.(undefined,false))throw new FinancialAgentHandoff(undefined,undefined,true,'prior_scope_not_bound');return ask('TASK_READ_SCOPE_CONFLICT','Не удалось подтвердить все условия запроса одновременно. Проверьте период, область и границы суммы; более широкую выборку не считал.');}
   const specialized=scoped&&!scoped.complete&&!hasRoute?proveSpecializedLedger(scoped,env,session.snapshot()):null;

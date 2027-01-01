@@ -13,10 +13,10 @@ export function conversationPolicy(question:string){
 // Never send a previous answer, ledger values, query handles, URLs or IDs as
 // an unbound topic. This is a bounded excerpt of a USER message, not a basis
 // for a figure. Redact quantities, including inflected/spelled numerals.
-export function topicExcerpt(question:string){
+export function topicExcerpt(question:string,maxLength=480){
  return question.replace(/(?:https?:\/\/|www\.)\S+|\S+@\S+|[\p{L}\p{N}_.-]*\p{N}[\p{L}\p{N}_.-]*/gu,'…')
  .replace(/(?<!\p{L})(?:нол[ьяюем]*|нул[ьюяеем]*|од(?:ин|на|но|ного|ной|ну|ним)|дв(?:а|е|ух|умя)|тр(?:и|ех|ёх|емя)|четыр[а-яё]*|пят[а-яё]*|шест[а-яё]*|семь(?:ю)?|семи(?:десят[а-яё]*)?|восем[а-яё]*|девят[а-яё]*|десят[а-яё]*|[а-яё]+(?:надцат|дцат|десят|сот)[а-яё]*|сто|двести|триста|полтор[аы]|тысяч[а-яё]*|миллион[а-яё]*|миллиард[а-яё]*|млн|млрд)(?!\p{L})/giu,'…')
- .replace(/[\x00-\x1f\x7f]+/g,' ').replace(/(?:…\s*){2,}/gu,'… ').trim().slice(0,480);
+ .replace(/[\x00-\x1f\x7f]+/g,' ').replace(/(?:…\s*){2,}/gu,'… ').trim().slice(0,Math.max(1,Math.min(2000,maxLength)));
 }
 export type TopicCandidate={kind:'previous_user_topic_not_bound';question:string;lastQuestion?:string};
 /** A grammatical owner anchor is NOT a classifier for goals or budgets. It

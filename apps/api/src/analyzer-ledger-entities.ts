@@ -262,7 +262,7 @@ function partialLiterals(q:string,date:string):Clause[]{
  }
  return facts;
 }
-export type ScopePlan={envelope?:{body:string;mode:'continue'|'reset'};status:'ready';complete:boolean;intent:Read;entries:Entry[];directory:Directory;locked:LedgerFact[];hints:Record<string,unknown>;bindings:NonNullable<Environment['readEntityBindings']>};
+export type ScopePlan={ownMeasure?:true;envelope?:{body:string;mode:'continue'|'reset'};status:'ready';complete:boolean;intent:Read;entries:Entry[];directory:Directory;locked:LedgerFact[];hints:Record<string,unknown>;bindings:NonNullable<Environment['readEntityBindings']>};
 export type LookupReason='prior_scope_not_bound'|'no_exact_visible_match'|'multiple_visible_matches'|'incomplete_catalog'|'unclear_combination'|'metric_missing'|'period_year_unresolved';
 export type ScopeQuestion={status:'ask';reason:LookupReason;text:string;options:EntityOffer[]};
 // An operation owns the grammatical space outside its typed operands. Do not invent
@@ -346,7 +346,7 @@ export function planLedgerEntities(env:Environment,x:ExtraEntities,selected:Enti
  const metricQuote=(full?.bare?entries[0]?.clause.expression:head.exec(env.question)?.[0]?.trim())??'';
  if(metricQuote&&(complete||/^(?:(?:покажи|посчитай|выведи|найди) )?(?:расходы|траты|доходы)$/iu.test(metricQuote))&&
    (complete||!/(?:количеств|сколько раз|число|средн|максим|миним|возврат|поступлен|доход.*расход|расход.*доход)/iu.test(env.question)))locked.push({field:'metric',quote:metricQuote,value:verifiedMetric});
- return {status:'ready',complete,locked,intent:{version:intentVersion,action:'read',binding:{mode:'new'},presentation:{format:'auto',detail:full?.display?'short':'normal'},parameters:{metric:verifiedMetric,grouping:'none',comparison:'none',conditions,options:{}}},
+ return {status:'ready',...(complete&&full&&!full.bare?{ownMeasure:true as const}:{}),complete,locked,intent:{version:intentVersion,action:'read',binding:{mode:'new'},presentation:{format:'auto',detail:full?.display?'short':'normal'},parameters:{metric:verifiedMetric,grouping:'none',comparison:'none',conditions,options:{}}},
   entries,directory:d,hints,bindings};
 }
 /** No inference, no financial read. Compare the entire locally prepared plan with every

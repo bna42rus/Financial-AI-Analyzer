@@ -24,6 +24,9 @@ export function nativeAgentQuote(n:number,max:number,b:DispatchBound,p:TokenPric
  if(!Number.isSafeInteger(n)||n<1||n>25||!Number.isSafeInteger(max)||max<1||max>8||!keys(b,'modelVersion inputTokens outputTokens')||!['openai/gpt-oss-120b',flashModel].includes(b.modelVersion)||b.modelVersion===flashModel&&(!isFlashPrice(p)||b.inputTokens!==131072||![2400,flashOutputBound].includes(b.outputTokens))||![b.inputTokens,b.outputTokens].every(v=>Number.isSafeInteger(v)&&v>0&&v<=1048576))return denyNative();
  return BigInt(n)*BigInt(max)*tokenCost(tokenPrice(p),b.inputTokens,b.outputTokens);
 }
+// An exception to the four-request diagnostic cap applies only to the exact
+// ordered, seven-turn, one-chat M13 fixture; all other grants keep the old cap.
+function exactLongMemory(a:AgentSpendScope){return a.requests.length===7&&a.dataset==='standard_ledger'&&a.campaignCapRub==='90.00'&&a.policy.maxModelCalls===3&&a.requests.every(r=>!r.publicResearch&&r.chatId===a.requests[0]!.chatId&&r.chatEpoch===a.requests[0]!.chatEpoch)&&createHash('sha256').update(a.requests.map(r=>r.questionSha256).join('|')).digest('hex')==='03944bab47cf95a0ae920812f8ef526f4b015bdd764db2fa07a0cac51020fd7f';}
 function parseScope(v:unknown,diagnostic:boolean):AgentSpendScope{
  const evidence=diagnostic?'targetedSha256':'offlineSha256';
  if(!keys(v,'version runId campaignId campaignStartsAt campaignExpiresAt campaignCapRub userId dataset releaseSha sourceSha256 manifestSha256 '+evidence+' parentScope budgetCohort webPolicySha256 generation dataRevision globalRevision sealSha256 policy bound price quoteAtoms capRub startsAt expiresAt requests'))return denyNative();
@@ -38,7 +41,7 @@ function parseScope(v:unknown,diagnostic:boolean):AgentSpendScope{
  const policy=parseAgentLimits(a.policy);if(a.webPolicySha256===null?policy.maxExternalRequests!==0||a.requests.some(r=>r.publicResearch):!is(hash,a.webPolicySha256)||policy.maxExternalRequests!==2||!a.requests.some(r=>r.publicResearch))return denyNative();
  if(!is(/^(?:0|[1-9]\d{0,3})(?:\.\d{1,2})?$/u,a.capRub)||rubAmount(a.capRub)>1000_000_000_000n||!is(/^[1-9]\d{0,12}$/u,a.quoteAtoms))return denyNative();
  const q=nativeAgentQuote(a.requests.length,policy.maxModelCalls,a.bound,a.price);
- if(Date.parse(a.campaignStartsAt)>Date.parse(a.startsAt)||Date.parse(a.expiresAt)>Date.parse(a.campaignExpiresAt)||Date.parse(a.campaignExpiresAt)-Date.parse(a.campaignStartsAt)>86400000||rubAmount(a.capRub)>rubAmount(a.campaignCapRub)||q.toString()!==a.quoteAtoms||q>rubAmount(a.capRub))return denyNative();if(diagnostic&&(policy.maxModelCalls>3||rubAmount(a.campaignCapRub)>100_000_000_000n||a.webPolicySha256!==null||a.requests.length>4||a.manifestSha256!=='5c61b470cdce4f265d860953cda768397e40637720c586fe97c32cbcf131976e'))return denyNative();return structuredClone(a);
+ if(Date.parse(a.campaignStartsAt)>Date.parse(a.startsAt)||Date.parse(a.expiresAt)>Date.parse(a.campaignExpiresAt)||Date.parse(a.campaignExpiresAt)-Date.parse(a.campaignStartsAt)>86400000||rubAmount(a.capRub)>rubAmount(a.campaignCapRub)||q.toString()!==a.quoteAtoms||q>rubAmount(a.capRub))return denyNative();if(diagnostic&&(policy.maxModelCalls>3||rubAmount(a.campaignCapRub)>100_000_000_000n||a.webPolicySha256!==null||a.requests.length>4&&!exactLongMemory(a)||a.manifestSha256!=='5c61b470cdce4f265d860953cda768397e40637720c586fe97c32cbcf131976e'))return denyNative();return structuredClone(a);
 }
 export const parseNativeAgentPermit=(v:unknown):NativeAgentPermit=>parseScope(v,false) as NativeAgentPermit;
 export const parseTargetedPermit=(v:unknown):TargetedPermit=>parseScope(v,true) as TargetedPermit;

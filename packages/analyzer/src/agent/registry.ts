@@ -13,7 +13,8 @@ export type ToolEffect='read'|'calculate'|'public_read'|'propose';
 export type ToolStatus='ok'|'partial'|'needs_input'|'unavailable'|'denied'|'failed';
 export type Descriptor={id:string;version:'1';title:string;description:string;effect:ToolEffect;inputSchema:unknown;outputSchema:unknown};
 export type WebEvidence={transfers:number;candidates?:{ref:string;url:string;title:string;authority:'official'|'background'}[]};
-export type ToolOutput={web?:WebEvidence;status:ToolStatus;facts:AgentFact[];warnings:string[];descriptions?:{id:string;version:string;kind?:string;schema:unknown}[]};
+export type MemoryCard={id:string;type:string;title:string;conditions?:Partial<import('./dialogue-memory.ts').PlainCalculation>};
+export type ToolOutput={memoryPage?:MemoryCard[];web?:WebEvidence;status:ToolStatus;facts:AgentFact[];warnings:string[];descriptions?:{id:string;version:string;kind?:string;schema:unknown}[]};
 export type ToolResult=ToolOutput & {callId:string;toolId:string;toolVersion:string};
 type AdapterOutput=Omit<ToolOutput,'facts'> & {facts:NewFact[]};
 type Context={basis:AgentBasis;facts:Pick<AgentFacts,'get'>};
@@ -88,7 +89,8 @@ export class AgentRegistry{
   assertSameAgentBasis(this.#basis,await this.#guard(c.tool,entry.descriptor.effect));
   const args=entry.parse(c,this.#context()),output=await entry.execute(args,this.#context(),c);
   assertSameAgentBasis(this.#basis,await this.#guard(c.tool,entry.descriptor.effect));
-  const {status,warnings,descriptions,web}=output;
+  const {status,warnings,descriptions,web,memoryPage}=output;
+  if(memoryPage&&(entry.descriptor.id!=='history.list'||memoryPage.length>4||new TextEncoder().encode(JSON.stringify(memoryPage)).length>1500||memoryPage.some(x=>!/^m[a-f0-9]{16}$/u.test(x.id)||!x.type||x.title.length>80)))invalid('AGENT_HISTORY_PAGE_INVALID');
   const before=output.facts.length;
   const projection={status,factCount:before,warnings,...(web?{webTransfers:web.transfers,webCandidates:web.candidates?.length??0}:{}),...(descriptions?{described:descriptions.map(d=>d.id)}:{})};
   if(descriptions)for(const d of descriptions){const target=this.describe(d.id,d.kind);
@@ -100,7 +102,7 @@ export class AgentRegistry{
    if(used)throw new TypeError('AGENT_RESULT_ALREADY_PUBLISHED');used=true;
    assertSameAgentBasis(this.#basis,await this.#guard(c.tool,entry.descriptor.effect));
    const facts=this.#facts.addBatch(this.#basis,output.facts);
-   return {callId:c.id,toolId:c.tool,toolVersion:c.toolVersion,status,facts,warnings:[...warnings],...(web?{web:structuredClone(web)}:{}),...(descriptions?{descriptions:structuredClone(descriptions)}:{})};
+   return {callId:c.id,toolId:c.tool,toolVersion:c.toolVersion,status,facts,warnings:[...warnings],...(memoryPage?{memoryPage:structuredClone(memoryPage)}:{}),...(web?{web:structuredClone(web)}:{}),...(descriptions?{descriptions:structuredClone(descriptions)}:{})};
   };
  }
 }

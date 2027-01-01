@@ -7721,7 +7721,11 @@ for(const ds of ['standard_ledger','goal_history','credit_ledger'] as const)test
    if(sc.id==='short-deposit-control'){assert.equal(calls-start,0);assert.equal(y.answer.calculation.endingMinor,'2060000');}
    if(sc.id==='consumer-repayment-rule'){assert.ok(y.answer.advice?.sources.some((s:any)=>s.url===rule.url&&s.publishedDate===date),r.body);assert.equal(calls-start,2);}
    if(sc.id==='two-deadlines'&&idx===0){assert.match(y.answer.text,/174\s?500/);assert.match(y.answer.text,/169\s?500/);}
-   if(sc.id==='transport-only')assert.match(y.answer.text,/600(?:[,.]00)?\s?₽/u,r.body);
+   if(sc.id==='transport-only'){
+    if(process.env.CASHNEURO_CAPTURE_M13_UI==='1')console.log('SYNTHETIC_M13_UI '+JSON.stringify({case:sc.id,question:q.text,answer:y.answer}));
+    if(y.answer.analysis&&y.answer.query){assert.equal(y.answer.analysis.value,'60000');assert.equal(y.answer.query.metric,'expenses');assert.equal(y.answer.query.filter.from,'2026-10-01');assert.equal(y.answer.query.filter.through,'2026-10-31');assert.equal(y.answer.query.filter.categoryIds?.length,1);const cat=await pg.owner.query('SELECT name FROM finance.category WHERE user_id=$1 AND id=$2',['first',y.answer.query.filter.categoryIds[0]]);assert.equal(cat.rows[0]?.name,'Транспорт');assert.equal(calls-start,0);}
+    else assert.match(y.answer.text,/600(?:[,.]00)?\s?₽/u,r.body);
+   }
    const count=calls-start;assert.ok(count<=2,sc.id+': '+count);
    const slots=(await pg.owner.query('SELECT state,settled_atoms::text,quoted_model_version,reported_input_tokens,reported_output_tokens FROM commerce.ai_cost_reservation WHERE request_id=$1',[q.id])).rows;assert.equal(slots.length,count);
    const {tokenCost}=await import('../../../packages/analyzer/src/cost.ts'),{flashPrice,flashModel}=await import('../../../packages/analyzer/src/cloud-model-prices.ts');
@@ -8191,4 +8195,107 @@ test('C12N: continued bank scope survives category-only revision, local scalar l
   const aux=await run({...b2,id:randomUUID(),text:'Возьми те же условия предыдущего расчёта, но срок 24 месяца. Какие показатели изменятся?'},app);
   assert.equal(aux.statusCode,200,aux.body);assert.ok(observed,aux.body);
  }finally{await app.close();}
+});
+
+for(const ds of ['standard_ledger','credit_ledger'] as const)test('M13: previous errors and independent dialogue memory via HTTP: '+ds,async()=>{
+ const {readFileSync}=await import('node:fs'),suite=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/memory13.json',import.meta.url),'utf8')).datasets;
+ const fixture=await import('../src/analyzer-standard-ledger.ts');
+ await within(db=>ds==='standard_ledger'?fixture.seedAnalyzerStandardLedger(db,'first').then(()=>{}):fixture.seedAnalyzerCreditLedger(db,'first').then(()=>{}));
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
+ const goals:Record<string,[string,string,string,string]>={year132:['deposit','12000','год','1320000'],half126:['deposit','12000','6 месяцев','1260000'],nine159:['deposit','15000','9 месяцев','1590000'],loan24:['loan','120000','24 месяца','500000'],year212:['deposit','20000','12 месяцев','2120000']};
+ try{for(const scenario of suite[ds]){const chat=await body();
+ for(const [idx,t] of scenario.turns.entries()){
+  const b={...chat,id:randomUUID(),text:t.text},start=calls,trace:any[]=[];
+  agentResponder=w=>{
+   trace.push(w);const fin=(text:string,ref?:string)=>({kind:'finish',parts:[{type:'answer',text},...(ref?[{type:'fact',ref}]:[])]});
+   if(t.expect==='nochat'){assert.ok(!w.dialogue&&!w.previous&&!w.contextCandidate,JSON.stringify(w.dialogue));assert.ok(!w.schemas.some((x:any)=>x.tool.startsWith('history.')));return fin('Для нового примера нужны сумма, ставка, срок и способ начисления процентов.');}
+   const g=goals[t.expect];
+   if(g){const f=w.confirmed.find((x:any)=>x.sourceKind==='calculation'&&x.outputKey===(g[0]==='loan'?'payment':'ending'));
+    if(f)return fin('Вот результат при изменённом сроке.',f.ref);
+    const item=w.dialogue?.scenarios.find((x:any)=>x.type===g[0]&&Number(x.conditions?.principalRubles)===Number(g[1]));
+    assert.ok(item,JSON.stringify({question:t.text,dialogue:w.dialogue}));
+    assert.ok(w.schemas.some((x:any)=>x.tool==='history.revise'));if(t.expect==='year212')assert.deepEqual(w.ledgerScopes,[]);
+    return {kind:'tools',calls:[{tool:'history.revise',args:{scenario:item.id,changes:[{field:'months',quote:g[2]}]}}]};
+   }
+   if(t.expect==='choose'){assert.equal(w.dialogue?.scenarios.filter((c:any)=>c.type==='deposit').length,2);return fin('Какой из двух вкладов пересчитать: первый или второй?');}
+   if(t.expect==='general'){assert.deepEqual(w.ledgerScopes,[]);return fin('Общие условия отличаются; уточните их в договоре.');}
+   return fin('Для нового вопроса нужны его собственные условия.');
+  };
+  const r=await run(b,app),v=r.json();assert.equal(r.statusCode,200,t.text+' '+r.body);const a=v.answer,used=calls-start;
+  assert.ok(!a.proposal);const expected:Record<string,string>={base123:'1230000',base153:'1530000',base206:'2060000'};
+  if(expected[t.expect]){assert.equal(used,0,t.text);assert.equal(a.calculation?.endingMinor,expected[t.expect],r.body);}
+  if(t.expect==='loanBase'){assert.equal(used,0,t.text);assert.equal(a.calculation?.regularPaymentMinor,'1000000',r.body);}
+  if(t.expect==='transit'||t.expect==='sber'){assert.equal(used,0);assert.equal(a.analysis?.value,t.expect==='transit'?'60000':'160000');}
+  const goal=goals[t.expect];if(goal){
+   if(!used)assert.equal(a.calculation?.[goal[0]==='loan'?'regularPaymentMinor':'endingMinor'],goal[3],r.body);
+   else{assert.ok(used<=2,'wasted calls '+used+': '+t.text);const f=trace.at(-1)?.confirmed.find((v:any)=>v.sourceKind==='calculation'&&v.outputKey===(goal[0]==='loan'?'payment':'ending'));assert.equal(f?.value,(Number(goal[3])/100).toFixed(2),r.body);assert.ok(a.text);}
+  }
+  for(const w of trace){const {memoryWireSizes}=await import('../../../packages/analyzer/src/agent/dialogue-memory.ts');const sizes=memoryWireSizes(w.dialogue,w.results?.find((r:any)=>r.memoryPage)?.memoryPage);assert.ok(sizes.total<=2000);if(w.dialogue)console.log('MEMORY_WIRE_BYTES '+JSON.stringify(sizes));}
+  const n=calls;assert.deepEqual((await run(b,app)).json().answer,a);assert.equal(calls,n);
+  console.log('AGENT_TARGETED_ROW '+JSON.stringify([ds,scenario.id,idx+1,createHash('sha256').update(t.text).digest('hex')]));
+ }
+ }}finally{await app.close();}
+});
+test('M13: context scope, freshness, revisions and bounded wire',async()=>{
+ const {recallRows,plainCalculation,memoryTurn,revisedCalculation,chatPolicy}=await import('../../../packages/analyzer/src/agent/dialogue-memory.ts');
+ const {assembleRecall}=await import('../src/analyzer-agent-recall.ts');
+ const {emptyState}=await import('../../../packages/analyzer/src/next/tasks.ts');
+ const scope={ownerId:'first',chatId:randomUUID(),chatEpoch:randomUUID(),generation:randomUUID()},s=emptyState(scope);
+ const e:any={scope,accessRevision:'1',dataRevision:'old',date:'2027-01-01',global:{revision:1,filter:{}},requestId:randomUUID(),question:'Цель 70000 рублей. Посчитать?'};const a=plainCalculation({kind:'deposit',months:3,principalRubles:'12000',annualRatePercent:'10',capitalization:false})!;
+ s.chatMemory=Array.from({length:26},(_,i)=>memoryTurn({...e,requestId:randomUUID()},'Предыдущий ответ, не источник чисел.',i%2===0?a:undefined,i%2===1?[{field:'targetRubles',unit:'money',value:'7000000',quote:'Цель 70000 рублей'}]:[]));
+ const tested=new Set<string>(),id=(v:string)=>v;const normal=recallRows(s,e,false,id)!;assert.ok(normal.wire.olderPages>0);assert.ok(Buffer.byteLength(JSON.stringify(normal.wire))<=2000);
+ const moved={...e,date:'2027-01-03',dataRevision:'new',global:{revision:2,filter:{}}};
+ const revised=recallRows(s,moved,false,id)!;assert.equal(revised.rows.length,26);assert.ok(revised.rows.every(x=>!!x.row.calculation||x.row.statement?.every(k=>k.field==='targetRubles')));
+ assert.equal(recallRows(s,{...e,accessRevision:'changed'},false,id),null);for(const field of ['ownerId','chatId','chatEpoch','generation'])assert.equal(recallRows(s,{...e,scope:{...scope,[field]:randomUUID()}},false,id),null);
+ assert.ok(chatPolicy('Не используй историю чата').forbid);assert.ok(!chatPolicy('Операции не читай').forbid);assert.equal(recallRows(s,{...e,question:'Не используй историю чата'},false,id),null);assert.equal(recallRows({...s,chatMemoryDeclined:true},e,false,id),null);
+ assert.deepEqual(recallRows(s,e,true,id)?.wire.recent,[]);assert.ok(recallRows(s,e,true,id)?.rows.every(x=>!!x.row.calculation));assert.throws(()=>revisedCalculation(a,'на 12 рублей',[{field:'months',quote:'12 рублей'}],[]));
+ assert.equal(revisedCalculation(a,'на год',[{field:'months',quote:'год'}],[]).months,12);
+ const changed=revisedCalculation(a,'Годовая ставка 8%, срок 6 месяцев',[{field:'annualRatePercent',quote:'8%'},{field:'months',quote:'6 месяцев'}],[{field:'annualRatePercent',unit:'percent',value:'800',quote:'8%',conditional:true}]);
+ assert.equal(changed.annualRatePercent,'8.00');assert.equal(changed.months,6);assert.equal(Number(changed.principalRubles),12000);assert.equal(a.months,3);
+ assert.throws(()=>revisedCalculation(a,'8% годовых',[{field:'months',quote:'год'}],[]));
+ assert.throws(()=>revisedCalculation(a,'Теперь ставка 9% и срок 6 месяцев',[{field:'months',quote:'6 месяцев'}],[]));
+ assert.throws(()=>revisedCalculation(a,'Теперь 15000 рублей на 6 месяцев',[{field:'months',quote:'6 месяцев'}],[]));
+ assert.throws(()=>revisedCalculation(a,'Не 6 месяцев, а квартал',[{field:'months',quote:'6 месяцев'}],[]));
+ const opts={declinesLedger:false,known:[],oldInputs:[],readUserText:async()=>('Только общий план. '.repeat(27)+'Не тратить резерв на поездку. Ещё нужны 70000 рублей.'),link:async(ids:string[])=>{for(const v of ids)tested.add(v);}};
+ const book=assembleRecall(s,e,opts)!;const look=book.adapters.find(x=>x.descriptor.id==='history.inputs')!,c:any={bindings:[],args:{scenario:'m0000000000000000'}};assert.throws(()=>look.parse(c,{} as any));const chosen=book.book.rows.at(-1)!;c.args.scenario=chosen.id;const out=await look.execute(look.parse(c,{} as any),{} as any,c);assert.ok(out.facts.length);assert.ok(tested.has(chosen.row.id));
+ c.args.part=2;const later=await look.execute(look.parse(c,{} as any),{} as any,c);assert.ok(later.facts.some(f=>f.value.includes('Не тратить резерв')));assert.ok(!later.facts.some(f=>f.unit==='text'&&f.value.includes('70000')));delete c.args.part;
+ const different=assembleRecall(s,{...e,requestId:randomUUID()},opts)!;assert.throws(()=>different.adapters.find(x=>x.descriptor.id==='history.inputs')!.parse(c,{} as any));const blocked=assembleRecall(s,e,{...opts,link:async()=>{throw Error('DEPENDENCY_UNAVAILABLE');}})!;const op=blocked.adapters.find(x=>x.descriptor.id==='history.inputs')!;await assert.rejects(op.execute(op.parse(c,{} as any),{} as any,c),/DEPENDENCY_UNAVAILABLE/);
+});
+
+test('M13X: old scenarios through a paged catalog and an unrelated filter revision',async()=>{
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
+ try{const b=await body();let first='';
+  for(let i=1;i<=6;i++){const q={...b,id:randomUUID(),text:'Вклад '+(i*1000)+' рублей под 10% годовых на 3 месяца без капитализации'};const r=await run(q,app);assert.equal(r.statusCode,200,r.body);assert.equal(r.json().answer.calculation?.kind,'deposit');if(i===1)first=q.id;}
+  const changed=await request('/finance/analyzer-context',{generation,change:{id:randomUUID(),revision:b.globalRevision,filter:{from:'2026-10-01',through:'2026-10-31'},touched:['period']}});assert.equal(changed.statusCode,200,changed.body);
+  const scope={...b,globalRevision:changed.json().revision},trace:any[]=[];
+  agentResponder=w=>{trace.push(w);const ending=w.confirmed.find((x:any)=>x.sourceKind==='calculation'&&x.outputKey==='ending');if(ending)return {kind:'finish',parts:[{type:'answer',text:'Итог по первому варианту.'},{type:'fact',ref:ending.ref}]};
+   const row=w.results.flatMap((r:any)=>r.memoryPage??[]).find((x:any)=>Number(x.conditions?.principalRubles)===1000);
+   if(!row){assert.equal(w.dialogue.scenarios.length,4);assert.ok(w.dialogue.olderPages);return {kind:'tools',calls:[{tool:'history.list',args:{page:1,kind:'deposit',order:'oldest'}}]};}
+   return {kind:'tools',calls:[{tool:'history.revise',args:{scenario:row.id,changes:[{field:'months',quote:'год'}]}}]};
+  };
+  const q={...scope,id:randomUUID(),text:'Вернись к самому первому примеру со вкладом. На год сколько выйдет при остальных прежних условиях?'},r=await run(q,app);assert.equal(r.statusCode,200,r.body);
+  assert.equal(trace.length,3,JSON.stringify(trace.map(w=>({r:w.results,issue:w.wireCorrection}))));// Monthly interest: 100000 minor × 10% / 12 rounds to 833 minor; 12 × 833 + 100000 = 109996.
+  assert.equal(trace.at(-1).confirmed.find((f:any)=>f.outputKey==='ending'&&f.sourceKind==='calculation')?.value,'1099.96',r.body);
+  const before=await saved(q);assert.ok(before.chatMemory?.find((x:any)=>x.id===q.id)?.calculation?.months===12);
+  // A new chat may not look up any saved handle: model receives neither the
+  // old record nor a wider tool even when it asks about "my first deposit".
+  const other=await body();agentResponder=w=>{assert.ok(!w.dialogue&&!w.schemas.some((x:any)=>x.tool==='history.revise'));return {kind:'finish',parts:[{type:'answer',text:'В этом чате условий вклада пока нет.'}]};};
+  const separate=await run({...other,text:'Вернись к первому примеру и измени срок на год.'},app);assert.equal(separate.statusCode,200);
+  const {visibleMemory}=await import('../src/analyzer-agent-recall.ts'),env:any={scope:before.scope,accessRevision:before.chatMemory![0]!.access};
+  const initial=await within(db=>visibleMemory(db,before,env));assert.ok(initial.some(r=>r.id===first));const otherEnv={...env,scope:{...env.scope,chatId:other.chatId,chatEpoch:other.chatEpoch}};
+  assert.deepEqual(await within(db=>visibleMemory(db,before,otherEnv)),[]);
+  await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',['first',first]);assert.ok(!(await within(db=>visibleMemory(db,before,env))).some(r=>r.id===first));
+ }finally{await app.close();}
+});
+test('M13X: a long diagnostic permit cannot be repurposed for another text, account, chat or order',async()=>{
+ const {readFileSync}=await import('node:fs');const c=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/memory13.json',import.meta.url),'utf8'));
+ const {parseTargetedPermit,targetedVersion,nativeAgentQuote,nativeHash}=await import('../../../packages/analyzer/src/agent/native-permit.ts');
+ const {flashPrice,flashModel,flashOutputBound}=await import('../../../packages/analyzer/src/cloud-model-prices.ts');
+ const {tokenPrice}=await import('../../../packages/analyzer/src/cost.ts');
+ const price=tokenPrice(flashPrice),bound={modelVersion:flashModel,inputTokens:131072,outputTokens:flashOutputBound};
+ const chatId=randomUUID(),chatEpoch=randomUUID(),now=Date.now(),stamp=(n:number)=>new Date(now+n).toISOString();
+ const req=c.datasets.standard_ledger[0].turns.map((v:any)=>({id:randomUUID(),chatId,chatEpoch,questionSha256:nativeHash(v.text),publicResearch:false}));
+ const p:any={version:targetedVersion,targetedSha256:'2'.repeat(64),runId:randomUUID(),campaignId:randomUUID(),campaignStartsAt:stamp(-1000),campaignExpiresAt:stamp(60000),startsAt:stamp(0),expiresAt:stamp(55000),campaignCapRub:'90.00',capRub:'90.00',userId:'synthetic-fixture',dataset:'standard_ledger',releaseSha:'a'.repeat(40),sourceSha256:'b'.repeat(64),manifestSha256:'5c61b470cdce4f265d860953cda768397e40637720c586fe97c32cbcf131976e',parentScope:'1'.repeat(64),budgetCohort:'3'.repeat(64),webPolicySha256:null,generation:randomUUID(),dataRevision:'0',globalRevision:0,sealSha256:'6'.repeat(64),policy:{version:'cashneuro-agent/1',maxModelCalls:3,maxToolActions:12,maxConcurrentTools:2,maxExternalRequests:0,turnDeadlineMs:110000,maxContextBytes:98304,maxReceiptBytes:2097152},bound,price,quoteAtoms:String(nativeAgentQuote(req.length,3,bound,price)),requests:req};
+ assert.equal(parseTargetedPermit(p).requests.length,7);
+ for(const a of [{dataset:'credit_ledger'},{requests:req.toReversed()},{requests:req.map((r:any,i:number)=>i===1?{...r,chatId:randomUUID()}:r)},{requests:req.map((r:any,i:number)=>i===1?{...r,questionSha256:nativeHash('not a registered question')}:r)}])assert.throws(()=>parseTargetedPermit({...p,...a}));
 });

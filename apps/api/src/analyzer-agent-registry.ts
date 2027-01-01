@@ -19,7 +19,7 @@ import {createPublicWeb,type WebConfig} from './analyzer-agent-web.ts';
 import {readReference} from './reference-directory.ts';
 type Input=Omit<Parameters<typeof assembleOwnedAgentReads>[0],'book'> & {questionDate:string;state:State;environment?:Environment;guard:Guard['check'];
  issuedQueries:readonly {label:string;query:Query;exploratory?:boolean}[];ground:Parameters<typeof calculatorAdapter>[0];comparable:Parameters<typeof scenarioAdapters>[0];
- resolveSource?:(args:SourceReadArgs)=>Promise<SelectionResult>;priorCalculation?:readonly import('../../../packages/analyzer/src/agent/facts.ts').NewFact[];priorInputs?:readonly Known[];priorDisplayed?:readonly import('../../../packages/analyzer/src/agent/facts.ts').NewFact[];reference?:true;planOnly?:{question:string};allowHousehold?:boolean;allowHistory?:boolean;scenarios?:true;web?:{config:WebConfig;deadline:number;maxTransfers:number};explicitProposal?:{change:NextChange;sourceAnswerId:string|null}};
+ recallAdapters?:ToolAdapter[];resolveSource?:(args:SourceReadArgs)=>Promise<SelectionResult>;priorCalculation?:readonly import('../../../packages/analyzer/src/agent/facts.ts').NewFact[];priorInputs?:readonly Known[];priorDisplayed?:readonly import('../../../packages/analyzer/src/agent/facts.ts').NewFact[];reference?:true;planOnly?:{question:string};allowHousehold?:boolean;allowHistory?:boolean;scenarios?:true;web?:{config:WebConfig;deadline:number;maxTransfers:number};explicitProposal?:{change:NextChange;sourceAnswerId:string|null}};
 /** Server-only assembly: no new public endpoint, independent budget or writes.
  * A writable preview adapter exists only with an explicit, server-compiled
  * proposal. Keep the actual preview out of model context and use ordinary UI. */
@@ -48,7 +48,8 @@ export function assembleAgentTools(input:Input){
    parse(c){if(c.bindings.length)throw Error('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,schema);return null;},
    async execute(){return {status:values.some(v=>v.coverage==='partial')?'partial':'ok',facts:structuredClone([...values]),warnings:['AGENT_PREVIOUS_PUBLISHED_OBSERVATION']};}});
  }
- if(input.priorInputs?.length||input.priorCalculation?.length){
+ if(input.recallAdapters?.length)adapters.push(...input.recallAdapters);
+ if(!adapters.some(a=>a.descriptor.id==='history.inputs')&&(input.priorInputs?.length||input.priorCalculation?.length)){
   const values=[...(input.priorInputs??[]).map(knownInput),...input.priorCalculation??[]],schema={type:'object',properties:{},additionalProperties:false,required:[]};
   adapters.push({descriptor:{id:'history.inputs',version:'1',title:'Прежние условия задачи',description:'Получить ранее установленные условия пользователя в том же актуальном диалоге. Только вместе с topicLink:continue. Это не чтение операций, баланса или прошлого ответа.',effect:'read',inputSchema:schema,outputSchema:resultSummary},
    parse(c){if(c.bindings.length)throw Error('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,schema);return null;},

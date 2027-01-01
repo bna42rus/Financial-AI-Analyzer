@@ -100,6 +100,14 @@ export class PrototypeSession {
   session.state=clone(state);return session;
  }
  snapshot():State{return clone(this.state);}
+ rememberChatContext(row:import('../agent/dialogue-memory.ts').MemoryTurn,forbid:boolean,allow:boolean){
+  if(forbid){this.state.chatMemoryDeclined=true;delete this.state.chatMemory;return;}
+  if(allow)delete this.state.chatMemoryDeclined;
+  if(this.state.chatMemoryDeclined)return;
+  const rows=this.state.chatMemory??=[];if(!rows.some(r=>r.id===row.id))rows.push(clone(row));
+  // Matches the existing 100 stored-turn product quota; never truncate chat messages.
+  if(rows.length>100)rows.splice(0,rows.length-100);
+ }
  /** Commit only after the actual guarded financial read. The prior ordinary
   * task stays in history but is no longer the implicit continuation target. */
  clearAgentTurn(topic?:State['localUserTopic']){
