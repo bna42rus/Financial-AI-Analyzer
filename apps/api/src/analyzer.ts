@@ -50,16 +50,17 @@ export async function analyzerQuota(db:PoolClient,userId:string,journal=false):P
 }
 export async function analyzerState(db:PoolClient,userId:string,value:unknown,providerAvailable=false,journal=false){
  const r=object(value??{},['chatId','search']);const search=r.search===undefined?'':safeText(r.search,200);const selectedId=r.chatId===undefined?null:uuid(r.chatId);
- const chats=(await db.query(`SELECT c.id,c.epoch AS "chatEpoch",c.title,c.pinned,c.created_at AS "createdAt",c.modified_at AS "modifiedAt",($2='' OR strpos(lower(c.title),lower($2))>0 OR EXISTS(SELECT 1 FROM finance.analyzer_message m WHERE (m.user_id,m.chat_id)=(c.user_id,c.id) AND strpos(lower(m.question),lower($2))>0)) AS matches FROM finance.analyzer_chat c WHERE c.user_id=$1 ORDER BY c.pinned DESC,c.modified_at DESC,c.id`,[userId,search])).rows;
+ const chats=(await db.query(`SELECT c.id,c.epoch AS "chatEpoch",c.title,c.pinned,c.created_at AS "createdAt",c.modified_at AS "modifiedAt",($2='' OR strpos(lower(c.title),lower($2))>0 OR EXISTS(SELECT 1 FROM finance.analyzer_message m WHERE (m.user_id,m.chat_id)=(c.user_id,c.id) AND strpos(lower(m.question),lower($2))>0)) AS matches FROM finance.active_analyzer_chat c WHERE c.user_id=$1 ORDER BY c.pinned DESC,c.modified_at DESC,c.id`,[userId,search])).rows;
+ if(selectedId&&!chats.some(c=>c.id===selectedId))throw new HttpError(404,'NOT_FOUND');
  const messages=(await db.query(`SELECT m.id,m.chat_id,m.question,m.answer,m.created_at AS "createdAt",m.action_id AS "actionId",CASE WHEN a.id IS NULL THEN NULL ELSE jsonb_build_object('status',a.status,'undone',a.undone,'tool',a.intent->'analyzer'->'tool','confirmation',a.intent->'analyzer'->'confirmation','result',CASE WHEN a.status='committed' THEN jsonb_build_object('status',a.result->>'status','actionId',a.id) ELSE NULL END) END AS outcome
  FROM finance.analyzer_message m LEFT JOIN finance.action a ON (a.user_id,a.id)=(m.user_id,m.action_id) WHERE m.user_id=$1 AND m.chat_id=$2 ORDER BY m.created_at,m.id`,[userId,selectedId??chats[0]?.id??null])).rows;
- if(selectedId&&!chats.some(c=>c.id===selectedId))throw new HttpError(404,'NOT_FOUND');
  return {chats:chats.map(c=>({...c,messages:messages.filter(m=>m.chat_id===c.id).map(({chat_id,...m})=>m)})),quota:await analyzerQuota(db,userId,journal),providerAvailable,registryVersion};
 }
 export async function analyzerChat(db:PoolClient,userId:string,value:unknown){
  const r=object(value,['id','create','title','pinned','delete']),id=uuid(r.id);
+ if((await db.query('SELECT 1 FROM finance.diagnostic_chat_archive WHERE user_id=$1 AND chat_id=$2',[userId,id])).rowCount)throw new HttpError(404,'NOT_FOUND');
  if(r.delete===true){object(value,['id','delete']);await db.query('DELETE FROM finance.analyzer_chat WHERE user_id=$1 AND id=$2',[userId,id]);return {id,deleted:true};}
- if(r.create===true){object(value,['id','create']);const old=(await db.query('SELECT epoch FROM finance.analyzer_chat WHERE user_id=$1 AND id=$2',[userId,id])).rows[0];if(old)return {id,chatEpoch:old.epoch};if(Number((await db.query('SELECT count(*) AS n FROM finance.analyzer_chat WHERE user_id=$1',[userId])).rows[0].n)>=100)throw new HttpError(409,'CHAT_LIMIT');const created=(await db.query('INSERT INTO finance.analyzer_chat(user_id,id) VALUES($1,$2) RETURNING epoch',[userId,id])).rows[0];return {id,chatEpoch:created.epoch};}
+ if(r.create===true){object(value,['id','create']);const old=(await db.query('SELECT epoch FROM finance.analyzer_chat WHERE user_id=$1 AND id=$2',[userId,id])).rows[0];if(old)return {id,chatEpoch:old.epoch};if(Number((await db.query('SELECT count(*) AS n FROM finance.active_analyzer_chat WHERE user_id=$1',[userId])).rows[0].n)>=100)throw new HttpError(409,'CHAT_LIMIT');const created=(await db.query('INSERT INTO finance.analyzer_chat(user_id,id) VALUES($1,$2) RETURNING epoch',[userId,id])).rows[0];return {id,chatEpoch:created.epoch};}
  object(value,['id','title','pinned']);if(r.title===undefined&&r.pinned===undefined||r.pinned!==undefined&&typeof r.pinned!=='boolean')throw new TypeError('INVALID_CHAT');
  const title=r.title===undefined?null:safeText(r.title,100);if(title==='')throw new TypeError('EMPTY_TITLE');
  if(!(await db.query('UPDATE finance.analyzer_chat SET title=COALESCE($3,title),pinned=COALESCE($4,pinned),modified_at=clock_timestamp() WHERE user_id=$1 AND id=$2 RETURNING id',[userId,id,title,r.pinned??null])).rowCount)throw new HttpError(404,'NOT_FOUND');return {id};
@@ -75,7 +76,7 @@ export async function analyzerQuery(db:PoolClient,userId:string,value:unknown,ad
  const ownedAttempt=(await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 LIMIT 1',[userId,id])).rowCount;
  if(!ownedAttempt)await requireNewAnalyzerAllowance(db,userId);
  const chat=(await db.query(`SELECT c.id,COALESCE(${retiredRecognitionHeadSql('a')},false) AS retired
-  FROM finance.analyzer_chat c LEFT JOIN finance.assistant_conversation a
+  FROM finance.active_analyzer_chat c LEFT JOIN finance.assistant_conversation a
     ON (a.user_id,a.chat_id,a.chat_epoch)=(c.user_id,c.id,c.epoch)
   WHERE c.user_id=$1 AND c.id=$2`,[userId,chatId])).rows[0];
  if(!chat)throw new HttpError(404,'NOT_FOUND');

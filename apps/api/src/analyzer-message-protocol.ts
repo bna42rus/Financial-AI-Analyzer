@@ -23,7 +23,7 @@ export const retiredRecognitionHeadSql=(alias:'a'|'ma')=>`(
  * verify its result. An ordinary Legacy query's request has no task lifetime.
  * SQL fragments have fixed aliases and no caller-derived interpolation. */
 export const analyzerMessageProtocolJoins=`
- JOIN finance.analyzer_chat mc ON (mc.user_id,mc.id)=(m.user_id,m.chat_id)
+ JOIN finance.active_analyzer_chat mc ON (mc.user_id,mc.id)=(m.user_id,m.chat_id)
  LEFT JOIN finance.analyzer_task_request mr ON (mr.user_id,mr.id)=(m.user_id,m.id)
  LEFT JOIN finance.assistant_conversation ma ON (ma.user_id,ma.chat_id,ma.chat_epoch)=(m.user_id,m.chat_id,mc.epoch)`;
 export const isRecognitionMessageSql=`(

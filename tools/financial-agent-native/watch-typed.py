@@ -39,7 +39,10 @@ def watch(sha,started,run,nap,now,report,out,deadline=86400,lane='typed'):
    if not isinstance(d,dict):continue
    if d.get('case') and d.get('turn'):
     turns.add((str(d['case']),d['turn']));out('  '+str(len(turns))+'/'+str(total)+' · '+str(d['case'])+' · '+str(d['turn'])+' · '+str(d.get('status'))+' · '+str(d.get('calls',0))+' выз. · '+str(d.get('spentRub','0'))+' ₽')
+   elif d.get('phase')=='VERIFYING_PRIOR_MATRIX_HISTORY':out('Сверяем завершённые тесты и списания. Новых платных запросов пока нет.')
    elif d.get('phase')=='RUNNING_ISOLATED_TARGETED_TESTS':out('Проверка без провайдера: '+str(d.get('registeredTurns','?'))+' реплик.')
+   elif d.get('phase')=='SYNTHETIC_CHATS_ARCHIVED':out('Архив '+str(d.get('dataset'))+': перенесено '+str(d.get('archivedNow'))+', удалено 0, свободно '+str(d.get('free'))+'.')
+   elif d.get('phase')=='MATRIX_WAITING_FOR_HTTP_WINDOW':out('Пауза по частоте запросов: '+str(d.get('seconds'))+' с. Ничего не отправляем повторно.')
    elif d.get('phase')=='CHAT_ROOM':out('Чаты '+str(d.get('dataset'))+': свободно '+str(d.get('free'))+', нужно '+str(d.get('required'))+'.')
    elif d.get('phase')==LANES[lane][3]:total=d.get('turns',21);out('Готово к живому прогону: '+str(d.get('scenarios','?'))+' диалогов, '+str(d.get('turns','?'))+' реплик; предел '+str(d.get('capRub','?'))+' ₽.')
    elif d.get('status') in ('FINISHED','EXISTING_TRIAL_REPORT_ONLY_NO_RESEND','OWNER_CAP_REACHED_NO_NEW_DISPATCH','ACCOUNT_CAPACITY_BLOCKED_NO_SEND'):

@@ -10,6 +10,7 @@ root=/srv/cashneuro/staging/backend-releases
 current=$(systemctl show --no-pager -p WorkingDirectory --value cashneuro-staging-api@finance.service)
 case "$current" in
  "$root/$last/apps/api"|"$root/$sha/apps/api") from=$last;;
+ "$root/7458e02afd1c956ae089d4496856d969634573bf/apps/api") from=7458e02afd1c956ae089d4496856d969634573bf;;
  *) echo 'Неизвестный активный релиз. Ничего не устанавливали и не запускали.' >&2;exit 2;;
 esac
 git -C "$repo" show "$sha:tools/financial-agent-native/staging.sh" | bash -s -- update-and-targeted-matrix "$repo" "$sha" "$tree" --update-from "$from" --package matrix-v1 --trial diag-matrix-23 --slots 3 --max-rub 50.00 --confirm targeted-matrix-v1

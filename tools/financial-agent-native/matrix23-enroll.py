@@ -91,7 +91,7 @@ def enroll(m,sha,io,*,ask_account=ask,get_owner=eligible_owner,login=sign_in,see
   m.show({'dataset':ds,'newFixture':'VERIFIED_TEST_PROFILE','oldProfilesChanged':False,'paidCallsAdded':0})
 def main():
  need(len(sys.argv)==2 and re.fullmatch('[a-f0-9]{40}',sys.argv[1]) and os.geteuid()==0,'MATRIX_INSTALLED_OWNER_ONLY')
- sha=sys.argv[1];home=Path('/srv/cashneuro/staging/backend-releases')/sha/'tools/financial-agent-native';need(Path(__file__).resolve()==home/'matrix23-enroll.py','MATRIX_INSTALLED_OWNER_ONLY')
+ sha=sys.argv[1];need(sha=='7458e02afd1c956ae089d4496856d969634573bf','MATRIX_ENROLLMENT_SUPERSEDED');home=Path('/srv/cashneuro/staging/backend-releases')/sha/'tools/financial-agent-native';need(Path(__file__).resolve()==home/'matrix23-enroll.py','MATRIX_INSTALLED_OWNER_ONLY')
  import importlib.util
  spec=importlib.util.spec_from_file_location('matrix_owner',home/'staging_owner.py');m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=m;spec.loader.exec_module(m)
  m.safe(Path(__file__));a=SimpleNamespace(sha=sha,mode='run',dataset='all',slots=3,max_rub='50.00',package='matrix-v1',trial='diag-matrix-23',reviewed_free_public_search=False);io=m.Native(a)

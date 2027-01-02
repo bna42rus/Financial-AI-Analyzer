@@ -6689,7 +6689,7 @@ test('F: legacy unlimited staging project is not monetary authorization for an a
 });
 
 async function localNativeAgent(targeted=false,releaseSha='a'.repeat(40),historical=false,testArchive?:{
-  verified:(a:any)=>'prism-december-2026'|undefined;
+  allTestOwners?:boolean;verified:(a:any)=>'prism-december-2026'|undefined;
   enrolled:(db:PoolClient,u:string,a:any,archive?:'prism-december-2026')=>Promise<boolean>;
 }){
  const {createNativeAgentLocalHarness,syntheticStrongWorkspace}=await import('../src/analyzer-assistant-provider.ts');
@@ -6702,7 +6702,7 @@ async function localNativeAgent(targeted=false,releaseSha='a'.repeat(40),histori
  const base=historical?createTestAssistantProvider(pg.finance,fetcher,{projectId:'test/analyzer-next-http',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'},undefined,undefined,'ready',false,true,true):provider(targeted),stable={releaseSha,sourceSha256:'b'.repeat(64),manifestSha256:targeted?'5c61b470cdce4f265d860953cda768397e40637720c586fe97c32cbcf131976e':'c'.repeat(64)},permits=new Map<string,any>();
  let now=new Date(),stop=false,webHash:string|null=null;
  const port={...stable,now:()=>now,freeWeb:async()=>({digest:webHash??'',config:{searchEndpoint:'https://search.provider.org/search',officialHosts:['cbr.ru']}}),read:async(id:string)=>{const a=permits.get(id);return a&&!stop?{permit:a,binding:nativeHash(JSON.stringify(a)),...(testArchive?{archive:testArchive.verified(a)}:{})}:undefined;},synthetic:testArchive?.enrolled??(async(db:PoolClient,u:string,a:{dataset:string})=>a.dataset==='empty_workspace'&&await syntheticStrongWorkspace(db,u))};
- const harness=createNativeAgentLocalHarness(base,port,targeted?port:undefined);const app=await createServer({...config,assistantProvider:harness});
+ const harness=createNativeAgentLocalHarness(base,port,targeted?port:undefined);const app=await createServer({...config,assistantProvider:harness,...(testArchive?.allTestOwners?{analyzerNextAll:true}:{})});
  const send=async(b:Awaited<ReturnType<typeof body>>,run:string)=>await app.fastify.inject({method:'POST',url:'/finance/analyzer-task',payload:b,headers:{origin:config.origin,cookie,'content-type':'application/json','x-cashneuro-acceptance-run':run}});
  const near=new Date(now.getTime()-2000).toISOString(),far=new Date(now.getTime()+3600000).toISOString();
  const make=async(b:Awaited<ReturnType<typeof body>>,slots=8,shared?:{campaignId:string;cap:string})=>{
@@ -9188,7 +9188,90 @@ m=runpy.run_path(sys.argv[1]);m['eligible_owner'](N(diag=N(run=run,database=lamb
 test('M23X: intact two-turn scope cannot be spliced, reordered or transferred',async()=>{
  const {readFileSync}=await import('node:fs'),{checkTargetedProof}=await import('../src/analyzer-targeted-proof.ts'),{nativeHash}=await import('../../../packages/analyzer/src/agent/native-permit.ts'),get=(name:string)=>readFileSync(new URL('../../../tools/financial-agent-native/'+name,import.meta.url));
  const corpus=get('matrix23.json'),base=get('suites.json'),sets=JSON.parse(corpus.toString()).datasets,rows=Object.entries(sets).flatMap(([ds,cs])=>(cs as any[]).flatMap(c=>c.turns.map((t:any,i:number)=>[ds,c.id,i+1,nativeHash(t.text)])));
- const proof={version:'cashneuro-behaviour-matrix-proof/1',questionCorpusSha256:nativeHash(corpus),completedAt:new Date().toISOString(),formalAcceptance:false,manifestSha256:nativeHash(base),method:'isolated-loopback-pg18-synthetic',paidProviderCalls:0,releaseSha:'2'.repeat(40),sourceSha256:'3'.repeat(64),testLogSha256:'4'.repeat(64),tests:4,rows},raw=Buffer.from(JSON.stringify(proof)),mk=(ds:string,one:any,two:any)=>({dataset:ds,targetedSha256:nativeHash(raw),manifestSha256:proof.manifestSha256,sourceSha256:proof.sourceSha256,releaseSha:proof.releaseSha,policy:{maxModelCalls:3},campaignCapRub:'50.00',webPolicySha256:null,requests:[one,two]}) as any;
+ const proof={version:'cashneuro-behaviour-matrix-proof/2',questionCorpusSha256:nativeHash(corpus),completedAt:new Date().toISOString(),formalAcceptance:false,manifestSha256:nativeHash(base),method:'isolated-loopback-pg18-synthetic',paidProviderCalls:0,releaseSha:'2'.repeat(40),sourceSha256:'3'.repeat(64),testLogSha256:'4'.repeat(64),tests:5,rows},raw=Buffer.from(JSON.stringify(proof)),mk=(ds:string,one:any,two:any)=>({dataset:ds,targetedSha256:nativeHash(raw),manifestSha256:proof.manifestSha256,sourceSha256:proof.sourceSha256,releaseSha:proof.releaseSha,policy:{maxModelCalls:3},campaignCapRub:'50.00',webPolicySha256:null,requests:[one,two]}) as any;
  const sel=rows.filter(r=>r[0]==='standard_ledger'),ch=randomUUID(),epoch=randomUUID(),turn=(i:number)=>({id:randomUUID(),chatId:ch,chatEpoch:epoch,publicResearch:false,questionSha256:sel[i][3]});const p=mk('standard_ledger',turn(0),turn(1));assert.doesNotThrow(()=>checkTargetedProof(raw,base,p,Date.now(),corpus));
  for(const bad of [mk('credit_ledger',turn(0),turn(1)),mk('standard_ledger',turn(1),turn(0)),mk('standard_ledger',turn(0),turn(3)),mk('standard_ledger',turn(0),{...turn(1),chatId:randomUUID()}),{...p,policy:{maxModelCalls:4}},{...p,campaignCapRub:'50.01'},{...p,requests:[turn(0)]}])assert.throws(()=>checkTargetedProof(raw,base,bad,Date.now(),corpus));
+});
+test('M23b: true archived settled trial remains reconcilable, no slot reuse or new payment on retired lifetime',async()=>{
+ const {readFileSync}=await import('node:fs'),{reconcileAgentJob}=await import('../src/analyzer-native-agent-reconcile.ts');
+ const x=await localNativeAgent(true,'a'.repeat(40),false,{verified:()=>undefined,enrolled:async(db,u,a)=>u==='first'&&a.dataset==='standard_ledger'});
+ try{
+  // The simulated provider still charges/settles through the real staging-bound
+  // HTTP task and PG ledgers. No mocked deletion, hand-written final receipt
+  // or network access. Mark only its closed synthetic lifetime.
+  const {targetedVersion,parseTargetedPermit}=await import('../../../packages/analyzer/src/agent/native-permit.ts');
+  const b={...await body(),text:'Помоги выбрать стратегию накопления, цель 6000000 рублей.'},p=await x.make(b,3,{campaignId:randomUUID(),cap:'50.00'}),{offlineSha256:_,...rest}=p;
+  const diag=parseTargetedPermit({...rest,version:targetedVersion,dataset:'standard_ledger',sealSha256:'4'.repeat(64),targetedSha256:'1'.repeat(64)});x.permits.set(diag.runId,diag);
+  const post=()=>x.app.fastify.inject({method:'POST',url:'/finance/analyzer-targeted-smoke',remoteAddress:'127.0.0.1',payload:b,headers:{origin:config.origin,cookie,host:'127.0.0.1:3000','x-cashneuro-agent-targeted-run':diag.runId}});
+  agentResponder=q=>agentFinish('Сравните ликвидность и срок.');const r=await post();assert.equal(r.statusCode,200,r.body);assert.equal(calls,1);
+  const financial=async()=>x.ro(db=>reconcileAgentJob(db,diag));const orig=await financial();assert.equal(orig.results[0]?.state,'reconciled');assert.equal(orig.modelCalls,1);
+  const fingerprint=async()=>(await pg.owner.query(`SELECT (SELECT to_jsonb(c) FROM finance.analyzer_chat c WHERE c.id=$1) chat,
+   (SELECT to_jsonb(m) FROM finance.analyzer_message m WHERE id=$2) message,
+   (SELECT to_jsonb(a) FROM finance.assistant_run a WHERE request_id=$2) receipt,
+   (SELECT jsonb_agg(to_jsonb(c) ORDER BY step) FROM commerce.ai_cost_reservation c WHERE request_id=$2) money,
+   (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM finance.transaction t) tx`,[b.chatId,b.id])).rows[0];const raw=await fingerprint();
+  await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES('third','Synthetic','third@example.test',true,now(),now())");
+  await pg.owner.query("INSERT INTO identity.security_state(user_id,indefinite) VALUES('third',true)");
+  for(const id of ['second','third'])await within(async()=>{},id);
+  await pg.owner.query("INSERT INTO finance.analyzer_chat(user_id,id) SELECT 'first',gen_random_uuid() FROM generate_series(1,91)");
+  const owners={standard_ledger:'first',goal_history:'second',credit_ledger:'third'};const seals:any={};for(const [ds,u] of Object.entries(owners))seals[ds]=(await pg.owner.query('SELECT generation,revision::text FROM finance.workspace WHERE user_id=$1',[u])).rows[0];
+  const old={ds:'standard_ledger',owner:'first',chat:b.chatId,epoch:b.chatEpoch,run:diag.runId,campaign:diag.campaignId,rel:diag.releaseSha,ids:[b.id]},payload={version:'matrix23b/1',seals,owners,chats:[old]};
+  const sql=readFileSync(new URL('../../../tools/financial-agent-native/matrix23b-archive.sql',import.meta.url),'utf8');
+  const execute=async(v:any)=>{const db=await pg.owner.connect();try{return await db.query(sql.replace('__PAYLOAD_HEX__',Buffer.from(JSON.stringify(v)).toString('hex')));}catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}};
+  await assert.rejects(execute({...payload,chats:[{...old,run:randomUUID()}]}),/INSUFFICIENT_COMPLETED/);
+  await pg.owner.query("INSERT INTO finance.analyzer_chat(user_id,id) SELECT 'third',gen_random_uuid() FROM generate_series(1,94)");
+  await assert.rejects(execute(payload),/INSUFFICIENT_COMPLETED/);assert.equal((await pg.owner.query('SELECT 1 FROM finance.diagnostic_chat_archive')).rowCount,0,'both accounts roll back together');
+  await pg.owner.query("DELETE FROM finance.analyzer_chat WHERE user_id='third'"); // isolated empty setup only
+  await assert.rejects(within(db=>db.query("INSERT INTO finance.diagnostic_chat_archive(user_id,chat_id,chat_epoch,run_id,campaign_id,release_sha,archive_lane) VALUES('first',$1,$2,$3,$4,$5,'matrix23b')",[b.chatId,b.chatEpoch,diag.runId,diag.campaignId,diag.releaseSha])),/permission denied/);
+  await execute(payload);await execute(payload);assert.equal((await pg.owner.query('SELECT 1 FROM finance.diagnostic_chat_archive')).rowCount,1);
+  assert.deepEqual(await financial(),orig);assert.deepEqual(await fingerprint(),raw);assert.equal((await request('/finance/analyzer-state',{chatId:b.chatId})).statusCode,404);
+  assert.equal((await request('/finance/analyzer-chat',{id:b.chatId,create:true})).statusCode,404);
+  assert.equal((await request('/finance/analyzer-chat',{id:b.chatId,delete:true})).statusCode,404);
+  const oldWrite=await run({...b,id:randomUUID(),text:'Придумай другой вариант.'});assert.notEqual(oldWrite.statusCode,200,oldWrite.body);assert.equal(calls,1);
+  for(let i=0;i<9;i++)assert.equal((await request('/finance/analyzer-chat',{id:randomUUID(),create:true})).statusCode,200);
+  const extra=await request('/finance/analyzer-chat',{id:randomUUID(),create:true});assert.equal(extra.statusCode,409,extra.body);
+  assert.equal((await pg.owner.query("SELECT count(*) FROM finance.analyzer_chat WHERE user_id='first'")).rows[0].count,'101');assert.equal((await pg.owner.query("SELECT count(*) FROM finance.active_analyzer_chat WHERE user_id='first'")).rows[0].count,'100');
+  assert.deepEqual(await financial(),orig);
+ }finally{await x.app.close();}
+});
+test('M23b: full 9 plus 7 minimum on two distinct synthetic owners, third profile and ordinary 100 cap unchanged',async()=>{
+ const {readFileSync}=await import('node:fs'),{targetedVersion,parseTargetedPermit}=await import('../../../packages/analyzer/src/agent/native-permit.ts');
+ const x=await localNativeAgent(true,'a'.repeat(40),false,{allTestOwners:true,verified:()=>undefined,enrolled:async(db,u,a)=>({first:'standard_ledger',second:'credit_ledger'} as any)[u]===a.dataset});
+ try{
+  await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES('third','Synthetic','third@example.test',true,now(),now())");
+  await pg.owner.query("INSERT INTO identity.security_state(user_id,indefinite) VALUES('third',true)");
+  await pg.owner.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) VALUES('second-account','second','second','credential',$1,now(),now())",[await hashPassword(password)]);
+  await pg.owner.query("INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy) SELECT 'second',anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy FROM commerce.access_cycle WHERE user_id='first'");
+  await pg.owner.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT 'second',starts_at,ends_at,kind,quota,allowance_anchor FROM commerce.access_paid_window WHERE user_id='first'");
+  await pg.owner.query("INSERT INTO commerce.manual_grant(id,email,term,access_type,quota_policy,reason,creator,state,user_id,activated_at) VALUES('test-archive-owner','second@example.test','{}','Test','{\u0022source\u0022:\u0022override\u0022,\u0022limit\u0022:10000}','synthetic test','qa','active','second',now())");
+  for(const u of ['second','third'])await within(async()=>{},u);
+  const login=await x.app.fastify.inject({method:'POST',url:'/auth/sign-in/email',payload:{email:'second@example.test',password},headers:{origin:config.origin,'content-type':'application/json'}});assert.equal(login.statusCode,200,login.body);const secondCookie=login.cookies.map(c=>c.name+'='+c.value).join('; ');
+  const req=(url:string,user:string,payload:any,run?:string)=>x.app.fastify.inject({method:'POST',url,remoteAddress:'127.0.0.1',payload,headers:{origin:config.origin,'content-type':'application/json',cookie:user==='first'?cookie:secondCookie,...(run?{host:'127.0.0.1:3000','x-cashneuro-agent-targeted-run':run}:{})}});
+  assert.equal((await req('/finance/assistant-profile','second',{timezone:'Europe/Moscow'})).statusCode,200);
+  const owners={standard_ledger:'first',credit_ledger:'second',goal_history:'third'},seals:any={},chats:any[]=[];agentResponder=()=>agentFinish('Доступность денег зависит от условий.');
+  for(const [ds,u] of Object.entries(owners)){
+   const w=(await pg.owner.query('SELECT generation,revision::text FROM finance.workspace WHERE user_id=$1',[u])).rows[0];seals[ds]=w;
+   if(u==='third')continue;
+   const global=(await req('/finance/analyzer-context',u,{generation:w.generation})).json().revision;
+   if(u==='second')await delayLoad(61000); // real per-route window, no bypass or failed POST replay
+   for(let i=0;i<(u==='first'?9:7);i++){
+    const c=await req('/finance/analyzer-chat',u,{create:true,id:randomUUID()});assert.equal(c.statusCode,200,c.body);
+    const b={id:randomUUID(),chatId:c.json().id,chatEpoch:c.json().chatEpoch,generation:w.generation,globalRevision:global,text:'Помоги выбрать способ накопления, если важно быстро получить деньги.'};
+    const formal=await x.make(b,3,{campaignId:randomUUID(),cap:'50.00'}),{offlineSha256:_,...rest}=formal;
+    const p=parseTargetedPermit({...rest,userId:u,dataRevision:w.revision,version:targetedVersion,dataset:ds,sealSha256:'4'.repeat(64),targetedSha256:'1'.repeat(64)});x.permits.set(p.runId,p);
+    const res=await req('/finance/analyzer-targeted-smoke',u,b,p.runId);assert.equal(res.statusCode,200,u+': '+res.body);assert.equal(res.json().result.status,'completed',res.body);
+    chats.push({ds,owner:u,chat:b.chatId,epoch:b.chatEpoch,run:p.runId,campaign:p.campaignId,rel:p.releaseSha,ids:[b.id]});
+   }
+  }
+  assert.equal(calls,16);for(const [u,k] of [['first',91],['second',93],['third',98]])await pg.owner.query('INSERT INTO finance.analyzer_chat(user_id,id) SELECT $1,gen_random_uuid() FROM generate_series(1,$2::integer)',[u,k]);
+  for(const u of ['first','second']){const r=await req('/finance/analyzer-chat',u,{create:true,id:randomUUID()});assert.equal(r.statusCode,409,r.body);}
+  const stable=async()=>{const out=[];for(const [s,t] of [['finance','analyzer_chat'],['finance','analyzer_task_request'],['finance','analyzer_message'],['finance','assistant_run'],['commerce','analyzer_request'],['commerce','ai_cost_reservation'],['commerce','ai_project_budget'],['finance','transaction'],['finance','workspace']])out.push((await pg.owner.query('SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY to_jsonb(x)),\'[]\') a FROM '+s+'.'+t+' x')).rows[0].a);return out;};
+  const original=await stable();const raw=readFileSync(new URL('../../../tools/financial-agent-native/matrix23b-archive.sql',import.meta.url),'utf8');
+  const sql=raw.replace('__PAYLOAD_HEX__',Buffer.from(JSON.stringify({version:'matrix23b/1',owners,seals,chats})).toString('hex'));
+  await pg.owner.query(sql);await pg.owner.query(sql);assert.deepEqual(await stable(),original);assert.equal(calls,16);
+  assert.deepEqual((await pg.owner.query('SELECT user_id,count(*)::int n FROM finance.diagnostic_chat_archive GROUP BY 1 ORDER BY 1')).rows,[{user_id:'first',n:9},{user_id:'second',n:7}]);
+  assert.deepEqual((await pg.owner.query('SELECT user_id,count(*)::int n FROM finance.active_analyzer_chat GROUP BY 1 ORDER BY 1')).rows,[{user_id:'first',n:91},{user_id:'second',n:93},{user_id:'third',n:98}]);
+  for(const [u,k] of [['first',9],['second',7]] as const){for(let i=0;i<k;i++)assert.equal((await req('/finance/analyzer-chat',u,{create:true,id:randomUUID()})).statusCode,200);assert.equal((await req('/finance/analyzer-chat',u,{create:true,id:randomUUID()})).statusCode,409);}
+  assert.equal((await pg.owner.query('SELECT count(*)::int n FROM finance.assistant_run')).rows[0].n,16);
+ }finally{await x.app.close();}
 });

@@ -999,7 +999,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    if(!checkExact()||stageLedger&&!isDeepStrictEqual(readRecognitionStagingLedger(stageNative,pool,userId)?.binding,deterministicBinding))return fail('AI_STATE_CHANGED');
   }
   const chat=(await db.query<{epoch:string;erasureRevision:string}>(
-   'SELECT epoch,erasure_revision::text AS "erasureRevision" FROM finance.analyzer_chat WHERE user_id=$1 AND id=$2 FOR SHARE',
+   'SELECT epoch,erasure_revision::text AS "erasureRevision" FROM finance.analyzer_chat c WHERE user_id=$1 AND id=$2 AND NOT EXISTS(SELECT FROM finance.diagnostic_chat_archive a WHERE (a.user_id,a.chat_id)=(c.user_id,c.id)) FOR SHARE OF c',
    [userId,body.chatId])).rows[0];
   if(!chat||chat.epoch!==body.chatEpoch||workspace.generation!==body.generation||!pgRevision(chat.erasureRevision))
    return fail('AI_STATE_CHANGED');

@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace as N
 from unittest.mock import patch
 HERE=Path(__file__).resolve().parent;sys.path.insert(0,str(HERE))
-import matrix23 as Z,recipe22 as X,format21 as F,choice20 as M,audit19 as A,prism18 as P,test_prism18 as prior,route08 as G,recovery05 as R
+import matrix23b as ZB,matrix23 as Z,recipe22 as X,format21 as F,choice20 as M,audit19 as A,prism18 as P,test_prism18 as prior,route08 as G,recovery05 as R
 from test_recovery05 import H,write,unit
 class MatrixTrial(unittest.TestCase):
  def test_exact_prior_one_credit_chat_replay_and_accounting(self):
@@ -59,22 +59,22 @@ class MatrixTrial(unittest.TestCase):
      for obs in r['results']:
       i+=1;n=2;v=left if i==6 else 400000000;left-=v;pay+=v;calls+=n;obs.update(spentAtoms=str(v),calls=n);j['turns'][obs['id']]['observed']=copy.deepcopy(obs)
      r.update(spentAtoms=str(pay),modelCalls=calls,projectSpentAtoms='3183932616');j.update(spent=str(pay),calls=calls);h.native[j['run']]=r
-    self.assertEqual(i,6);write(h.file,st);oldfile=h.file;orig=oldfile.read_bytes();old=h.m.load;h.m.load=lambda p:X if p.name=='recipe22.py' else old(p)
+    self.assertEqual(i,6);write(h.file,st);oldfile=h.file;orig=oldfile.read_bytes();old=h.m.load;h.m.load=lambda p:ZB if p.name=='matrix23b.py' else X if p.name=='recipe22.py' else old(p)
     h.a=N(mode='run',dataset='all',package=Z.PACKAGE,trial=Z.TRIAL,sha='ee'*20,slots=3,max_rub=Z.CAP,confirm='targeted-matrix-v1',reviewed_free_public_search=False);h.file=h.m.STATE/h.a.sha/Z.PACKAGE/Z.TRIAL/'campaign.json';h.file.parent.mkdir(parents=True);h.cases=json.loads((HERE/'matrix23.json').read_bytes())['datasets'];h.meta['questionCorpusSha256']=Z.PIN;h.sent=[];h.net={}
     self.assertEqual(H((HERE/'matrix23.json').read_bytes()),Z.PIN)
     h.chat_room=lambda d:dict(owners=1,used=99 if d=='goal_history' else 0,holds=0,pending=0)
     with self.assertRaisesRegex(ValueError,'CHAT_CAPACITY'):Z.plan(h.m,h)
     self.assertEqual(h.sent,[]);h.matrixProfiles=False
     def rooms23(d):
-     self.assertTrue(h.matrixProfiles);self.assertNotEqual(d,'empty_workspace');return dict(owners=1,used=98 if d=='goal_history' else 0,holds=0,pending=0)
-    h.chat_room=rooms23;h.capacity=lambda *_:6*unit;self.assertEqual(Z.plan(h.m,h),0);self.assertEqual(len(h.state['jobs']),18);self.assertEqual(len(set(h.sent)),36);self.assertEqual(len(h.state['closed']),18);self.assertEqual(h.state['previous']['spentAtoms'],'3183932616');self.assertEqual(Z.plan(h.m,h),4);self.assertEqual(len(h.sent),36);self.assertEqual(oldfile.read_bytes(),orig)
+     self.assertFalse(h.matrixProfiles);self.assertNotEqual(d,'empty_workspace');return dict(owners=1,used=98 if d=='goal_history' else 0,holds=0,pending=0)
+    h.chat_room=rooms23;h.capacity=lambda *_:6*unit;self.assertEqual(Z.plan(h.m,h),0);self.assertEqual(len(h.state['jobs']),18);self.assertEqual(len(set(h.sent)),36);self.assertEqual(len(h.state['closed']),18);self.assertEqual(h.state['previous']['spentAtoms'],'3183932616');self.assertEqual(Z.plan(h.m,h),4);self.assertEqual(len(h.sent),36);self.assertEqual(oldfile.read_bytes(),orig);self.assertGreaterEqual(sum(c['ds']=='standard_ledger' for c in h.matrixCandidates.values()),9);self.assertGreaterEqual(sum(c['ds']=='credit_ledger' for c in h.matrixCandidates.values()),7)
  def test_shell_invokes_paid_lane_then_observer(self):
   root=HERE.parents[1];sha=subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip();tree=subprocess.check_output(['git','rev-parse','HEAD^{tree}'],cwd=root,text=True).strip()
   with tempfile.TemporaryDirectory() as td:
    t=Path(td);shims={'systemctl':'if [ "$1" = is-active ];then exit 3;else echo /srv/cashneuro/staging/backend-releases/'+Z.BASE+'/apps/api;fi','curl':"echo '{\"status\":\"ok\",\"profile\":\"finance\",\"analyzerNext\":\"all-staging\"}'",'node':'if [ "$1" = -p ];then echo 24;fi','pnpm':'echo 11.25.0','sudo':'echo "$@" >> "$HOME/ops";case "$*" in *--inspect-api-origin*)echo https://test.cashneuro.ru;; *--inspect-control-origin*)echo https://admin.test.cashneuro.ru;; esac'}
    for k,b in shims.items():p=t/k;p.write_text('#!/bin/sh\n'+b+'\n');p.chmod(0o755)
    env={**os.environ,'PATH':td+':'+os.environ['PATH'],'HOME':td};cmd=['bash',str(HERE/'staging.sh'),'update-and-targeted-matrix',str(root),sha,tree,'--update-from',Z.BASE,'--package',Z.PACKAGE,'--trial',Z.TRIAL,'--slots','3','--max-rub',Z.CAP,'--confirm','targeted-matrix-v1']
-   r=subprocess.run(cmd,cwd=t,env=env,text=True,capture_output=True);self.assertEqual(r.returncode,0,r.stderr);obs=(t/'ops').read_text();self.assertIn('staging_owner.py targeted-matrix '+sha,obs);self.assertIn('MATRIX_SERVICE=cashneuro-advice-matrix-',r.stdout);self.assertIn(' matrix\n',obs);self.assertLess(obs.index('matrix23-enroll.py'),obs.index('systemd-run'));self.assertIn('flock -n /var/lib/cashneuro-agent-native/campaign.lock',obs);self.assertNotIn('offline start',obs)
+   r=subprocess.run(cmd,cwd=t,env=env,text=True,capture_output=True);self.assertEqual(r.returncode,0,r.stderr);obs=(t/'ops').read_text();self.assertIn('staging_owner.py targeted-matrix '+sha,obs);self.assertIn('MATRIX_SERVICE=cashneuro-advice-matrix-',r.stdout);self.assertIn(' matrix\n',obs);self.assertNotIn('matrix23-enroll.py',obs);self.assertNotIn('matrix23-enroll.py',r.stdout);self.assertIn('flock -n /var/lib/cashneuro-agent-native/campaign.lock',obs);self.assertNotIn('offline start',obs)
 
    wrap=['bash',str(HERE/'matrix23-update.sh'),str(root),sha,tree];r=subprocess.run(wrap,cwd=t,env=env,capture_output=True);self.assertEqual(r.returncode,0,r.stderr)
    sh=t/'systemctl';before=(t/'ops').read_bytes();sh.write_text(sh.read_text().replace(Z.BASE,M.BASE));self.assertNotEqual(subprocess.run(wrap,cwd=t,env=env,capture_output=True).returncode,0);self.assertEqual(before,(t/'ops').read_bytes())
@@ -85,3 +85,21 @@ class MatrixTrial(unittest.TestCase):
    st=Path(td);p=st/Z.BASE/'recipe-v1/diag-recipe-22/campaign.json';p.parent.mkdir(parents=True);write(p,dict(blocked=False,jobs=[{'state':'closed'}],closed={str(i):'REVIEW' for i in range(3)}));write(st/'active-trial.json',dict(closed=False,trialPath=str(p)))
    with self.assertRaisesRegex(ValueError,'NOT_CLOSED'):g['predecessor'](st)
    write(st/'active-trial.json',dict(closed=True,trialPath=str(p)));self.assertEqual(g['predecessor'](st),p)
+
+class M23bGuard(unittest.TestCase):
+ def test_prior_release_cannot_be_bought_twice_even_with_closed_marker(self):
+  with tempfile.TemporaryDirectory() as td:
+   state=Path(td);fake=N(STATE=state,PERMITS=state,need=lambda b,s: None if b else (_ for _ in ()).throw(ValueError(s)),read=lambda p,*a:p.read_bytes())
+   ZB.unchanged(fake,None);key=state/'agent-targeted-authorization-r.json';write(key,{'releaseSha':ZB.OLD})
+   with self.assertRaisesRegex(ValueError,'GRANT_ALREADY'):ZB.unchanged(fake,None)
+   key.unlink();old=state/ZB.OLD/'matrix-v1/diag-matrix-23/campaign.json';old.parent.mkdir(parents=True);write(old,{'state':'unknown'})
+   with self.assertRaisesRegex(ValueError,'M23_ALREADY'):ZB.unchanged(fake,None)
+ def test_real_endpoint_pacing_before_send_not_retry(self):
+  self.assertEqual(ZB.wait_seconds([],0),0);self.assertEqual(ZB.wait_seconds([1]*8,3),0)
+  self.assertEqual(ZB.wait_seconds([1]*9,3),59);self.assertEqual(ZB.wait_seconds([1]*9,62),0);self.assertEqual(ZB.wait_seconds(list(range(1,10)),10,2),53)
+ def test_no_candidate_from_nonmatching_or_unseen_extra_turn_or_user_chat(self):
+  c=dict(id='chat',epoch='epoch',ids=['first','later']);p=dict(runId='r',campaignId='c',dataset='standard_ledger',userId='owner',releaseSha='s',requests=[{'id':i,'chatId':'chat','chatEpoch':'epoch'} for i in c['ids']]);j=dict(ds='standard_ledger',state='closed',chats=[c],permit=p)
+  res=dict(heldAtoms='0',projectHeldAtoms='0',results=[{'id':i,'state':'reconciled'} for i in c['ids']])
+  self.assertEqual(len(ZB.collect(j,res)),1)
+  for r in [{**res,'heldAtoms':'1'},{**res,'results':res['results'][:1]},{**res,'results':[res['results'][0],{'id':'later','state':'unseen'}]}]:self.assertEqual(ZB.collect(j,r),[])
+  self.assertEqual(ZB.collect({**j,'ds':'empty_workspace'},res),[]);self.assertEqual(ZB.collect({**j,'state':'approved'},res),[])

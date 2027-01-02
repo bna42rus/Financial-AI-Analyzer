@@ -27,7 +27,7 @@ export async function visibleMemory(db:PoolClient,s:State,e:Environment){
  const rows=s.chatMemory??[];if(!rows.length)return [];
  const owned=await db.query<{id:string}>(`SELECT m.id FROM finance.analyzer_message m
   JOIN finance.analyzer_task_request t ON t.id=m.id AND t.user_id=m.user_id AND t.chat_id=m.chat_id
-  JOIN finance.analyzer_chat c ON c.user_id=m.user_id AND c.id=m.chat_id
+  JOIN finance.active_analyzer_chat c ON c.user_id=m.user_id AND c.id=m.chat_id
   WHERE m.user_id=$1 AND m.chat_id=$2 AND m.id=ANY($3::uuid[]) AND t.chat_epoch=$4 AND c.epoch=$4 AND t.generation=$5
     AND t.state='completed' AND t.expected->>'accessRevision'=$6 AND t.expected->>'erasureRevision'=c.erasure_revision::text`,
   [e.scope.ownerId,e.scope.chatId,rows.map(r=>r.id),e.scope.chatEpoch,e.scope.generation,e.accessRevision]);
@@ -76,7 +76,7 @@ export function nativePublishedRecords(answer:import('../../../packages/analyzer
 export const recipeDigest=(r:Recipe)=>createHash('sha256').update(canonicalFinancial(r)).digest('hex');
 export async function loadPostedRecipe(db:PoolClient,e:Environment,id:string,h:RecipeHeader){const q=await db.query(
  `SELECT m.scenario_records -> $7::integer AS record FROM finance.analyzer_message m JOIN finance.analyzer_task_request t
- ON (t.user_id,t.chat_id,t.id)=(m.user_id,m.chat_id,m.id) JOIN finance.analyzer_chat c ON (c.user_id,c.id)=(m.user_id,m.chat_id)
+ ON (t.user_id,t.chat_id,t.id)=(m.user_id,m.chat_id,m.id) JOIN finance.active_analyzer_chat c ON (c.user_id,c.id)=(m.user_id,m.chat_id)
  WHERE (m.user_id,m.chat_id,m.id) = ($1,$2,$3) AND c.epoch=$4 AND t.chat_epoch=c.epoch AND t.generation=$5 AND t.state='completed'
  AND t.expected->>'accessRevision'=$6 AND t.expected->>'erasureRevision'=c.erasure_revision::text`,
  [e.scope.ownerId,e.scope.chatId,id,e.scope.chatEpoch,e.scope.generation,e.accessRevision,h.slot]);

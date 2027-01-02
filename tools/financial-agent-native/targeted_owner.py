@@ -31,6 +31,13 @@ def adapter(m,a):
         if getattr(self,'recoveryOld',None) or a.trial in ('diag-advice-06','diag-field-07','diag-route-08','diag-authority-09','diag-evidence-10','diag-independent-11','diag-context-12','diag-memory-13','diag-typed-14b','diag-scope-15','diag-calendar-16','diag-atlas-17','diag-prism-18','diag-audit-19','diag-choice-20','diag-format-21','diag-recipe-22','diag-matrix-23'):
             o=r['observed'];return m.show({'case':r['case'],'turn':2 if getattr(self,'recoveryOld',None) and r['case']=='deadline-gap' else r['turn'],'status':r['status'],'calls':o['calls'],'spentRub':str(m.core.D(o['spentAtoms'])/m.core.ATOM),'privateAnswerSaved':True})
         return super().emit(r)
+    def wait_matrix_window(self,count):
+        # Real POST route admits 10/minute on loopback. No retries, changes to
+        # rate limits, or reservation based on expected provider latency.
+        import time
+        m.need(matrix23,'AGENT_MATRIX_SCOPE_CHANGED');slots=getattr(self,'_matrix_posts',[]);now=time.monotonic();wait=m.load(m.q.with_name('matrix23b.py')).wait_seconds(slots,now,count)
+        if wait>0:m.show(dict(phase='MATRIX_WAITING_FOR_HTTP_WINDOW',seconds=round(wait,1),paidCallsAdded=0));time.sleep(wait)
+        m.need(not self.cancelled(),'AGENT_PAUSED');self.active()
     def capacity(self,ds,remaining):
         base=super().capacity(ds,remaining)
         if matrix23:
@@ -74,10 +81,14 @@ def adapter(m,a):
             self.check_proof(h);m.write(marker,{'proof':h});return h
         finally:os.close(fd)
     def prepare(self,j,picks):
+        if matrix23:self.wait_matrix_window(sum(len(c['ids']) for c in j['chats']))
         if j.get('suffix'):
             return m.load(m.q.with_name('recovery05.py')).prepare_suffix(m,self,j,picks)
         return super().prepare(j,picks)
     def send(self,j,c,id,t):
+        if matrix23:
+            import time
+            now=time.monotonic();self._matrix_posts=[s for s in getattr(self,'_matrix_posts',[]) if now-s<61]+[now]
         if j.get('suffix'):
             m.need(getattr(a,'recover',False),'AGENT_RECOVERY_SCOPE_DENIED')
             m.load(m.q.with_name('recovery05.py')).check_prefix(m,self,self.recoveryOld,j['suffix'])

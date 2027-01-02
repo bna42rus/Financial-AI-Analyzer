@@ -196,17 +196,13 @@ class Native:
         u=self.diag.run(['/usr/bin/docker','exec','-i',self.diag.database(),'sh','-c','exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d finance_staging -Atq'],q).strip()
         need(re.fullmatch(r'[A-Za-z0-9_-]{1,256}',u),'AGENT_SYNTHETIC_OWNER_UNPROVED');return u
     def resolve(self,ds):
-        pinned=None
-        if getattr(self,'matrixProfiles',False) and ds in ('standard_ledger','credit_ledger'):
-            mod=load(q.with_name('matrix23-enroll.py'));v=mod.read_profile(sys.modules[__name__],self.a.sha,ds);acc=v['account']
-            pinned=mod.eligible_owner(self,ds,acc);need(pinned==v['userId'],'MATRIX_ACTUAL_OWNER_CHANGED')
-        else:acc=self.pf.dataset_account(ds)
+        acc=self.pf.dataset_account(ds)
         need(acc['dataSet']==ds,'AGENT_DATASET_CHANGED')
         # The native deployment writes NEXT_ALL to a systemd drop-in, not
         # necessarily finance-api.env. Require the running process's proved
         # health response, never infer access by inspecting a secret-filled env.
         need(self.nextAllVerified,'AGENT_NEXT_PROFILE_REQUIRED')
-        self.accounts[ds]=acc;self.owners[ds]=pinned if pinned is not None else self.owner(acc);return self.owners[ds]
+        self.accounts[ds]=acc;self.owners[ds]=self.owner(acc);return self.owners[ds]
     def inventory(self,ds,**scope):
         u=self.resolve(ds);v=self.node('preflight',dict(userId=u,dataset=ds,dsn=self.env['DATABASE_URL'],source=self.source,price=self.price,cost=self.cost,monthly=self.monthly,slots=self.a.slots,capRub=self.a.max_rub,**scope))
         self.snap[ds]=v;return {k:v.get(k) for k in ('fixtureVerified','freeChats','remaining','availableAtoms','customerCapMinor','quoteAtoms','timezone','hasFiniteProjectCap','hasFiniteOwnerCommandCap','tariff','capFits')}
@@ -232,7 +228,7 @@ class Native:
         e=self.resolve(ds).encode().hex()
         sql="""BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;SET LOCAL statement_timeout='5s';
         WITH o AS (SELECT user_id FROM commerce.account_directory WHERE status='active' AND user_id=convert_from(decode('%s','hex'),'UTF8'))
-        SELECT json_build_object('owners',(SELECT count(*) FROM o),'used',(SELECT count(*) FROM finance.analyzer_chat JOIN o USING(user_id)),
+        SELECT json_build_object('owners',(SELECT count(*) FROM o),'used',(SELECT count(*) FROM finance.active_analyzer_chat JOIN o USING(user_id)),
         'pending',(SELECT count(*) FROM finance.analyzer_task_request JOIN o USING(user_id) WHERE state='pending'),
         'holds',(SELECT count(*) FROM commerce.ai_cost_reservation JOIN o USING(user_id) WHERE state IN ('reserved','unknown')));ROLLBACK;"""%e
         return json.loads(self.diag.run(['/usr/bin/docker','exec','-i',self.diag.database(),'sh','-c','exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d finance_staging -Atq'],sql))

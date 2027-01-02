@@ -25,7 +25,7 @@ fi
 if ((retain));then [[ ( $mode == targeted-recover || $mode == update-and-targeted-recover || $mode == update-and-targeted-prepare || $mode == targeted-prepare || $mode == targeted-run ) && ( $trial == diag-smoke-10 && $pkg == smoke-v1 || ( $trial == diag-advice-01 || $trial == diag-advice-02 || $trial == diag-advice-03 || $trial == diag-advice-04 || $trial == diag-advice-05 ) && $pkg == advice-v1 ) && $confirm == targeted-"$pkg" && $slots == 3 ]] || exit 2;fi
 if [[ $mode == targeted-focused || $mode == update-and-targeted-focused ]];then [[ $trial == diag-advice-06 ]]||exit 2;fi
 if [[ $pkg == matrix-v1 || $trial == diag-matrix-23 || $mode == *targeted-matrix ]];then
- [[ ( $mode == targeted-status || $mode == targeted-cancel || $mode == quality || $mode == targeted-matrix || $mode == update-and-targeted-matrix ) && $pkg:$trial:$slots:$cap:$free:$web:$renew:$ds:$retain == matrix-v1:diag-matrix-23:3:50.00:0:0:0:all:0 && ( $mode == targeted-status || $mode == quality || $confirm == targeted-matrix-v1 ) && ( $mode != update-and-targeted-matrix || $from == ada5cb1e3c1163e8d43a2d76b1f690b2750a1491 ) ]] || exit 2
+ [[ ( $mode == targeted-status || $mode == targeted-cancel || $mode == quality || $mode == targeted-matrix || $mode == update-and-targeted-matrix ) && $pkg:$trial:$slots:$cap:$free:$web:$renew:$ds:$retain == matrix-v1:diag-matrix-23:3:50.00:0:0:0:all:0 && ( $mode == targeted-status || $mode == quality || $confirm == targeted-matrix-v1 ) && ( $mode != update-and-targeted-matrix || ( $from == ada5cb1e3c1163e8d43a2d76b1f690b2750a1491 || $from == 7458e02afd1c956ae089d4496856d969634573bf ) ) ]] || exit 2
 elif [[ $pkg == recipe-v1 || $trial == diag-recipe-22 || $mode == *targeted-recipe ]];then
  [[ ( $mode == targeted-status || $mode == targeted-cancel || $mode == quality || $mode == targeted-recipe || $mode == update-and-targeted-recipe ) && $pkg:$trial:$slots:$cap:$free:$web:$renew:$ds:$retain == recipe-v1:diag-recipe-22:3:32.00:0:0:0:all:0 && ( $mode == targeted-status || $mode == quality || $confirm == targeted-recipe-v1 ) && ( $mode != update-and-targeted-recipe || $from == ba81a3cbbb199caadd45ed4b1fa3b747fff05c5c ) ]] || exit 2
 elif [[ $pkg == format-v1 || $trial == diag-format-21 || $mode == *targeted-format ]];then
@@ -131,7 +131,6 @@ if [[ $mode == targeted-field || $mode == targeted-route || $mode == targeted-au
  else case "$lane" in field|route|authority|evidence|independent|context|memory) :;; *) exit 2;; esac;fi
  started_at=$(date +%s)
  if ! systemctl is-active --quiet "$unitname";then
-  if [[ $lane == matrix ]];then sudo /usr/bin/python3 -IB "$release/tools/financial-agent-native/matrix23-enroll.py" "$sha";fi
   sudo /usr/bin/systemd-run --quiet --collect --property=Type=exec --unit="$unitname" -- /usr/bin/python3 -IB "$release/tools/financial-agent-native/staging_owner.py" "${args[@]}"
  fi
  echo "${lane^^}_SERVICE=$unitname"

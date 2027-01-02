@@ -65,7 +65,7 @@ export async function executeAssistant(pool: Pool, userId: string, value: unknow
     async function currentScope(db: PoolClient) {
       await authorize(db);
       const workspace = await prepareFinance(db, userId);
-      const chat = (await db.query('SELECT epoch FROM finance.analyzer_chat WHERE user_id=$1 AND id=$2', [userId, chatId])).rows[0];
+      const chat = (await db.query('SELECT epoch FROM finance.active_analyzer_chat WHERE user_id=$1 AND id=$2', [userId, chatId])).rows[0];
       if (!chat || chat.epoch !== chatEpoch || workspace.generation !== generation) throw new HttpError(409, 'AI_STATE_CHANGED');
       const timezone = (await db.query('SELECT timezone FROM finance.assistant_profile WHERE user_id=$1', [userId])).rows[0]?.timezone;
       if (!timezone) throw new HttpError(409, 'ASSISTANT_TIMEZONE_REQUIRED');

@@ -65,13 +65,18 @@ def grant_room(cap,jobs):
  # rounded-down ceiling before allocating a new chat, not only at dispatch.
  return max(0,cap-sum(int(j['spent']) for j in jobs if j['state']=='closed'))//10000000*10000000
 def verify_previous(m,io,marker):
- prev=m.load(m.q.with_name('recipe22.py'))
- return m.load(m.q.with_name('authority09.py')).checked_predecessor(m,io,marker,BASE,'recipe22.py','recipe22.json',prev.PIN,'format-v1/diag-format-21/campaign.json',3183932616,12,137799896129,CAP)
+ m.show({'phase':'VERIFYING_PRIOR_MATRIX_HISTORY','paidCallsAdded':0});prev=m.load(m.q.with_name('recipe22.py'))
+ z=m.load(m.q.with_name('matrix23b.py'));z.unchanged(m,io)
+ return z.audit_previous(m,io,marker,lambda:m.load(m.q.with_name('authority09.py')).checked_predecessor(m,io,marker,BASE,'recipe22.py','recipe22.json',prev.PIN,'format-v1/diag-format-21/campaign.json',3183932616,12,137799896129,CAP))
 def early(m,io,prior,scope):
  m.need((prior['sha'],prior['completedTurns'],prior['spentAtoms'],prior['modelCalls'],prior['heldAtoms'])==(BASE,6,'3183932616',12,'0') and {d:len(cs) for d,cs in scope.items()}=={'standard_ledger':9,'goal_history':2,'credit_ledger':7},'AGENT_MATRIX_PRIOR_OR_SCOPE_CHANGED')
- io.matrixProfiles=True  # only after reconciling the old generation's exact paid identities
+ rooms={}
  for ds,cs in scope.items():
   r=io.chat_room(ds);m.need(r['owners']==1 and all(type(r[k]) is int and r[k]>=0 for k in ('used','holds','pending')),'AGENT_SYNTHETIC_OWNER_UNPROVED');m.show(dict(phase='CHAT_ROOM',dataset=ds,free=max(0,100-r['used']),required=len(cs),pending=r['pending'],holds=r['holds'],paidCallsAdded=0))
-  m.need(r['pending']==r['holds']==0,'AGENT_ACCOUNT_RECONCILIATION_REQUIRED');m.need(100-r['used']>=len(cs),'AGENT_CHAT_CAPACITY_REQUIRED')
+  m.need(r['pending']==r['holds']==0,'AGENT_ACCOUNT_RECONCILIATION_REQUIRED');rooms[ds]=r
+ m.need(100-rooms['goal_history']['used']>=len(scope['goal_history']),'AGENT_CHAT_CAPACITY_REQUIRED')
+ if any(100-rooms[d]['used']<len(scope[d]) for d in ('standard_ledger','credit_ledger')):
+  io.evidence() # free exact-release worker before any archival change; reused by the normal dispatch gate
+  m.load(m.q.with_name('matrix23b.py')).archive(m,io,rooms)
 def plan(m,io):
  return m.load(m.q.with_name('authority09.py')).run_registered(m,io,PACKAGE,TRIAL,CAP,PIN,verify_previous,'MATRIX_READY',frozenset(('standard_ledger','goal_history','credit_ledger')),early,max_group_turns=2)

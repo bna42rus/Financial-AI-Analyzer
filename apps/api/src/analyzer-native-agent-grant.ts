@@ -67,7 +67,7 @@ export async function bindNativeAgent(parent:AssistantProvider,db:PoolClient,use
   if(!isDeepStrictEqual(parent.policy,parentPolicy))return denyNative();
  };
  const verify=async(conn:PoolClient)=>{await authorities();if(!await authority.synthetic(conn,userId,a,targeted?initial.archive:undefined))return denyNative();
-  const w=(await conn.query('SELECT w.generation,w.revision::text rev,c.epoch,coalesce(g.revision,0)::text AS gr FROM finance.workspace w JOIN finance.analyzer_chat c ON c.user_id=w.user_id LEFT JOIN finance.analyzer_globals g ON g.user_id=w.user_id AND g.generation=w.generation WHERE w.user_id=$1 AND c.id=$2',[userId,(body as {chatId:string}).chatId])).rows[0];
+  const w=(await conn.query('SELECT w.generation,w.revision::text rev,c.epoch,coalesce(g.revision,0)::text AS gr FROM finance.workspace w JOIN finance.active_analyzer_chat c ON c.user_id=w.user_id LEFT JOIN finance.analyzer_globals g ON g.user_id=w.user_id AND g.generation=w.generation WHERE w.user_id=$1 AND c.id=$2',[userId,(body as {chatId:string}).chatId])).rows[0];
   if(!w||w.generation!==a.generation||w.rev!==a.dataRevision||w.epoch!==(body as {chatEpoch:string}).chatEpoch||String(a.globalRevision)!==w.gr)return denyNative();
  };
  await verify(db);

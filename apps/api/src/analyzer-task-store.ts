@@ -79,7 +79,7 @@ export async function cancelAnalyzerTask(db: PoolClient, userId: string, value: 
   const prior=(await db.query('SELECT chat_id,chat_epoch FROM finance.analyzer_task_cancel WHERE user_id=$1 AND request_id=$2',[userId,id])).rows[0];
   if(prior&&(prior.chat_id!==chatId||prior.chat_epoch!==epoch))throw new HttpError(409,'AI_REQUEST_CHANGED');
   // Insert even if cancellation overtook the HTTP request before its claim.
-  await db.query('INSERT INTO finance.analyzer_task_cancel(user_id,request_id,chat_id,chat_epoch) SELECT user_id,$2,id,epoch FROM finance.analyzer_chat WHERE user_id=$1 AND id=$3 AND epoch=$4 ON CONFLICT DO NOTHING', [userId, id, chatId, epoch]);
+  await db.query('INSERT INTO finance.analyzer_task_cancel(user_id,request_id,chat_id,chat_epoch) SELECT user_id,$2,id,epoch FROM finance.active_analyzer_chat WHERE user_id=$1 AND id=$3 AND epoch=$4 ON CONFLICT DO NOTHING', [userId, id, chatId, epoch]);
   await db.query("UPDATE finance.analyzer_task_request SET state='cancelled',execution_token=NULL,execution_until=NULL WHERE user_id=$1 AND id=$2 AND chat_id=$3 AND chat_epoch=$4 AND state='pending'", [userId, id, chatId, epoch]);
   await db.query("UPDATE commerce.analyzer_request SET state='completed',error_code='AI_REQUEST_CANCELLED',updated_at=clock_timestamp() WHERE user_id=$1 AND request_id=$2 AND state='received' AND EXISTS(SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2 AND chat_id=$3 AND chat_epoch=$4 AND state='cancelled')", [userId, id, chatId, epoch]);
   return { id };
@@ -108,7 +108,7 @@ export async function executeAnalyzerTask(pool: Pool, userId: string, value: unk
    await requireNewAnalyzerAllowance(db,userId);
     // Commercial tombstones prevent request-ID reuse after financial deletion.
     if ((await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 UNION ALL SELECT 1 FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2', [userId, id])).rowCount) throw new HttpError(409, 'ACTION_REUSED');
-    const chat = (await db.query('SELECT epoch FROM finance.analyzer_chat WHERE user_id=$1 AND id=$2', [userId, chatId])).rows[0];
+    const chat = (await db.query('SELECT epoch FROM finance.active_analyzer_chat WHERE user_id=$1 AND id=$2', [userId, chatId])).rows[0];
     if (!chat || chat.epoch !== chatEpoch || workspace.generation !== generation) throw new HttpError(409, 'AI_STATE_CHANGED');
     if ((await db.query("SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND chat_id=$2 AND state='pending' LIMIT 1", [userId, chatId])).rowCount) throw new HttpError(409, 'AI_REQUEST_IN_PROGRESS');
     const global = await globals(db, userId, generation);

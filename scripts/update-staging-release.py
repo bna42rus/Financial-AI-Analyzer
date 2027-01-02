@@ -736,6 +736,8 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
         sql('BEGIN;\n'+(source/'packages/database/migrations/0088_analyzer_scenario_records.sql').read_text()+'\nCOMMIT;')
     if sql("SELECT EXISTS(SELECT FROM information_schema.columns WHERE table_schema='finance' AND table_name='analyzer_message' AND column_name='scenario_records' AND data_type='jsonb' AND is_nullable='YES' AND column_default IS NULL)")!='t':
         raise m.InstallationError('Неподдерживаемая схема записей расчётов. Остановка до переключения API.')
+    if sql("SELECT to_regclass('finance.active_analyzer_chat') IS NOT NULL")!='t':
+        sql('BEGIN;\n'+(source/'packages/database/migrations/0089_staging_diagnostic_chat_archive.sql').read_text()+'\nCOMMIT;')
     verify_release_loader(release, identity['sourceSha256'])
     print('Проверен запуск TypeScript в новом релизе.', flush=True)
     new_root = release / 'apps/web/dist'
