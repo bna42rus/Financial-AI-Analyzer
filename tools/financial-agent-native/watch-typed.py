@@ -2,7 +2,7 @@
 import json, os, re, subprocess, sys, time
 from pathlib import Path
 RELEASES=Path('/srv/cashneuro/staging/backend-releases')
-LANES={'recipe':('recipe-v1','diag-recipe-22',6,'RECIPE_READY'),'format':('format-v1','diag-format-21',6,'FORMAT_READY'),'choice':('choice-v1','diag-choice-20',6,'CHOICE_READY'),'audit':('audit-v1','diag-audit-19',17,'AUDIT_READY'),'prism':('prism-v1','diag-prism-18',20,'PRISM_READY'),'typed':('typed-v1','diag-typed-14b',21,'TYPED_READY'),'scope':('scope-v1','diag-scope-15',15,'SCOPE_READY'),'calendar':('calendar-v1','diag-calendar-16',22,'CALENDAR_READY'),'atlas':('atlas-v1','diag-atlas-17',22,'ATLAS_READY')}
+LANES={'matrix':('matrix-v1','diag-matrix-23',36,'MATRIX_READY'),'recipe':('recipe-v1','diag-recipe-22',6,'RECIPE_READY'),'format':('format-v1','diag-format-21',6,'FORMAT_READY'),'choice':('choice-v1','diag-choice-20',6,'CHOICE_READY'),'audit':('audit-v1','diag-audit-19',17,'AUDIT_READY'),'prism':('prism-v1','diag-prism-18',20,'PRISM_READY'),'typed':('typed-v1','diag-typed-14b',21,'TYPED_READY'),'scope':('scope-v1','diag-scope-15',15,'SCOPE_READY'),'calendar':('calendar-v1','diag-calendar-16',22,'CALENDAR_READY'),'atlas':('atlas-v1','diag-atlas-17',22,'ATLAS_READY')}
 def unit_name(lane,sha):
  if lane not in LANES or not re.fullmatch('[a-f0-9]{40}',sha):raise ValueError('WATCH_LANE')
  return 'cashneuro-advice-'+lane+'-'+sha[:12]+'.service'
