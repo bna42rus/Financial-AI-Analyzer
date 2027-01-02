@@ -1,3 +1,4 @@
+import {canonicalRecipe,scalarHundredths} from './scenario-record.ts';
 import {quantity} from './parameter-format.ts';
 import {calculatorCapabilities,calculatorRublesMinor} from '../calculators.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
@@ -43,7 +44,7 @@ function witnesses(field:string,kind:string,unit:Unit,quote:string){
  }else if(unit==='RUB'||unit==='percent'){
   const pat=/(?<![\p{L}\p{N}.,+-])(-?\d[\d\s]*(?:[.,]\d{1,2})?)\s*(тыс(?:яч[аиу]?)?\.?|млн\.?|миллион(?:а|ов)?)?\s*(₽|руб(?:лей|ля|ль|\.)?|%|процент(?:а|ов)?)(?!\p{L})/giu;
   for(const m of q.matchAll(pat)){const pct=/^(?:%|процент)/u.test(m[3]!);if(pct!==(unit==='percent'))continue;
-   const val=normNum(m[1]!);if(m[2]){if(pct||!decimal.test(val))continue;const n=BigInt(calculatorRublesMinor(val))*(m[2].startsWith('т')?1000n:1000000n);add((n/100n)+'.'+(n%100n).toString().padStart(2,'0'));}else add(val);}
+   const val=normNum(m[1]!);if(m[2]){if(pct||!decimal.test(val))continue;const n=BigInt(scalarHundredths(val))*(m[2].startsWith('т')?1000n:1000000n),a=n<0n?-n:n;add((n<0n?'-':'')+(a/100n)+'.'+(a%100n).toString().padStart(2,'0'));}else add(val);}
  }else if(unit==='boolean'||unit==='enum'){
   const words=q.match(/[а-яa-z_]+/gu)??[];for(let i=0;i<words.length;i++)for(let n=1;n<=5&&i+n<=words.length;n++){
    const val=registeredScalarValue(kind,field,words.slice(i,i+n).join(' '),false);if(unit==='boolean'?typeof val==='boolean':typeof val==='string')add(val);
@@ -64,7 +65,7 @@ function normalize(v:unknown,u:Unit){
  return typeof v==='string'&&/^[a-z][a-z_]{0,40}$/u.test(v)?v:undefined;
 }
 const ru:Record<Unit,string>={months:'мес.',days:'дн.',RUB:'₽',percent:'%',count:'',boolean:'',enum:''};
-export function resolveScenarioEdits(a:PlainCalculation,question:string,edits:TypedEdit[],known:Known[],verifyCurrent=false){
+export function resolveScenarioEdits(a:PlainCalculation,question:string,edits:TypedEdit[],known:Known[],verifyCurrent=false,full:boolean|'validateOnly'=false){
  if(!edits.length||edits.length>(verifyCurrent?16:6)||new Set(edits.map(x=>x.field)).size!==edits.length)throw Error('AGENT_CALCULATION_EDIT_REQUIRED');
  const legacyEnvelope=edits.every(e=>e.value===undefined&&e.unit===undefined);
  const out={...a},notes:InputNote[]=[],props=calculatorCapabilities.find(c=>c.kind===a.kind)?.schema.properties??{};
@@ -109,19 +110,20 @@ export function resolveScenarioEdits(a:PlainCalculation,question:string,edits:Ty
  }
  const current=known.filter(k=>!k.conditional&&sourceOccurrences(k.quote,question).length>0);
  for(const k of current){if(!Object.hasOwn(out,k.field)||!['months','money','percent'].includes(k.unit)||new Set(current.filter(x=>x.field===k.field).map(x=>x.value)).size!==1)continue;
-  const v=out[k.field];if(v===undefined||String(k.unit==='months'?v:calculatorRublesMinor(String(v)))!==k.value)throw Error('AGENT_LOCKED_VALUE_CONFLICT');}
+  const v=out[k.field];if(v===undefined||String(k.unit==='months'?v:scalarHundredths(String(v)))!==k.value)throw Error('AGENT_LOCKED_VALUE_CONFLICT');}
  // Current explicit, contradictory amounts or rates must not disappear from
  // a legacy revision without typed assignments. For a typed selection, a
  // different amount elsewhere in the user question is not evidence against
  // this scenario; explicit locked roles above still have to agree.
- const cash=new Set(Object.entries(out).filter(([f])=>f.endsWith('Rubles')).map(([,v])=>calculatorRublesMinor(String(v))));
- const rates=new Set(Object.entries(out).filter(([f])=>f.endsWith('Percent')).map(([,v])=>calculatorRublesMinor(String(v))));
+ const cash=new Set(Object.entries(out).filter(([f])=>f.endsWith('Rubles')).map(([,v])=>scalarHundredths(String(v))));
+ const rates=new Set(Object.entries(out).filter(([f])=>f.endsWith('Percent')).map(([,v])=>scalarHundredths(String(v))));
  if(legacyEnvelope)for(const m of question.matchAll(/(?<![\p{L}\p{N}.,+-])(\d[\d \u00a0]*(?:[.,]\d{1,2})?)\s*(₽|рубл(?:ей|я|ь)|%)(?!\p{L})/giu)){
   const value=calculatorRublesMinor(normNum(m[1]!));if(!(m[2]==='%'?rates:cash).has(value))throw Error('AGENT_CALCULATION_INPUT_CONFLICT');}
  // For an actual calculator invocation the native adapter has already parsed
  // all structured (including nested) arguments. Prove scalar values only;
  // never return an edited input or promote its containing scenario to history.
  if(verifyCurrent){if(edits.some(e=>e.value===undefined||cmp(e.unit!,e.value)!==cmp(e.unit!,a[e.field])))throw Error('AGENT_CALC_SOURCE_CONFLICT');return {value:a,notes};}
- const value=plainCalculation(out);if(!value)throw new ScenarioEditIssue('AGENT_EDIT_OUTSIDE_CALCULATOR_RANGE',0,edits[0]!.field,'value');
+ if(full==='validateOnly')return {value:out,notes};
+ const value=full?(():PlainCalculation|undefined=>{try{return canonicalRecipe(out) as PlainCalculation;}catch{return;}})():plainCalculation(out);if(!value)throw new ScenarioEditIssue('AGENT_EDIT_OUTSIDE_CALCULATOR_RANGE',0,edits[0]!.field,'value');
  return {value,notes};
 }

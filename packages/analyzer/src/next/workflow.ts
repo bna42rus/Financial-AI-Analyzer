@@ -107,6 +107,17 @@ export class PrototypeSession {
   if(this.state.chatMemoryDeclined)return;
   const rows=this.state.chatMemory=orderedMemory(this.state.chatMemory??[]);
   if(!rows.some(r=>r.id===row.id)){
+   if(row.cards?.length){
+    const old=rows.flatMap<{kind:string;order?:import('../agent/dialogue-memory.ts').VariantOrder}>(r=>r.cards??(r.calculation?[{kind:r.calculation.kind,order:r.order}]:[]));
+    const siblings=row.cards;
+    row={...row,cards:siblings.map(c=>{if(!c.order)return c;const o=c.order;
+     // Two results derived from one variant in the SAME answer are forks,
+     // not two contradictory values of the same immutable revision.
+     if(siblings.filter(v=>v.kind===c.kind&&v.order?.variant===o.variant&&v.order.originTurn===o.originTurn).length>1){const {order,...fork}=c;return fork;}
+
+     const previous=old.filter(v=>v.kind===c.kind&&v.order?.variant===o.variant&&v.order.originTurn===o.originTurn);
+     return previous.length?{...c,order:{...o,revision:1+Math.max(...previous.map(v=>v.order!.revision))}}:c;})};
+   }
    const versions=row.calculation&&row.order?rows.filter(r=>r.calculation?.kind===row.calculation?.kind&&r.order?.variant===row.order!.variant&&r.order.originTurn===row.order!.originTurn):[];
    const effective=versions.length&&row.order?{...row,order:{...row.order,revision:1+Math.max(...versions.map(r=>r.order!.revision))}}:row;
    rows.push(clone(orderedMemory([...rows,effective]).at(-1)!));

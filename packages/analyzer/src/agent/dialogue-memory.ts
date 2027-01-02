@@ -1,6 +1,7 @@
 /** Bounded working projection of this chat. Stored calculations are optional
  * scenarios, never current balances, ledger scope, bank terms or authority. */
-import {parseCalculatorInput, calculatorRublesMinor, type CalculatorInput} from '../calculators.ts';
+import {parseCalculatorInput, type CalculatorInput} from '../calculators.ts';
+import {scalarHundredths} from './scenario-record.ts';
 import {resolveScenarioEdits,type TypedEdit} from './scenario-edits.ts';
 import {calculatorFieldLabel} from '../next/local-calculators.ts';
 import {topicExcerpt} from './conversation-policy.ts';
@@ -11,8 +12,8 @@ export type PlainCalculation={kind:string;[k:string]:string|number|boolean};
 export type VariantOrder={variant:number;originTurn:number;revision:number};
 export type PublishedResult={fact:NewFact};
 export type ResultCard={id:string;label:string;scope?:string;period:{from:string;through:string};source:"published_ledger";coverage:string;amountMinor:string;parts?:AgentFact["parts"]};
-export type MemoryTurn={published?:PublishedResult;order?:VariantOrder;id:string;access:string;date:string;question:string;reply?:string;calculation?:PlainCalculation;statement?:Known[];data:string;global:number};
-export type PublicMemory={shown?:ResultCard;recent:{user:string;assistant?:string;asOf:string}[];earlier:{id:string;title:string;date:string}[];scenarios:{id:string;type:string;title:string;variant?:number;originTurn?:number;revision?:number;conditions?:Partial<PlainCalculation>}[];olderPages:number};
+export type MemoryTurn={pending?:{field?:string;choices?:string[]};cards?:import("./scenario-record.ts").RecipeHeader[];card?:import("./scenario-record.ts").RecipeHeader;published?:PublishedResult;order?:VariantOrder;id:string;access:string;date:string;question:string;reply?:string;calculation?:PlainCalculation;statement?:Known[];data:string;global:number};
+export type PublicMemory={shown?:ResultCard;recent:{user:string;assistant?:string;asOf:string;pending?:MemoryTurn["pending"]}[];earlier:{id:string;title:string;date:string}[];scenarios:{id:string;type:string;title:string;variant?:number;originTurn?:number;revision?:number;moreInputs?:true;lastOutputs?:import("./scenario-record.ts").RecipeHeader["lastOutputs"];conditions?:Partial<PlainCalculation>}[];olderPages:number};
 export type PageRecord={id:string;row:MemoryTurn};
 export const memoryWireBytes=2000; // conservative upper bound: a UTF-8 byte is at most one byte-fallback token
 export function memoryWireSizes(w?:PublicMemory,page?:unknown[]){
@@ -59,18 +60,18 @@ export function localPublishedResult(a:import('../types.ts').Answer):PublishedRe
  const label=({income:'Доходы',expenses:'Расходы',loan_payments:'Платежи по кредитам',loan_costs:'Стоимость кредитов',loan_principal:'Погашение основного долга'} as Record<string,string>)[q.metric]!;
  return {fact:{label,value,unit:'money',sourceKind:'ledger',method:'sum',coverage:'partial',outputKey:'total',period:{from,through},dependencies:[],sourceRefs:[]}};
 }
+export function excerpt(text:string,n:number){if(text.length<=n)return text;const head=Math.floor((n-3)*.55);return text.slice(0,head).trimEnd()+' … '+text.slice(-(n-3-head)).trimStart();}
 export function memoryTurn(e:Environment,reply:string,calc?:PlainCalculation,known:Known[]=[]):MemoryTurn{
- return {id:e.requestId,date:e.date,access:e.accessRevision,data:e.dataRevision,global:e.global.revision,question:topicExcerpt(e.question).slice(0,200),
- ...(reply?{reply:topicExcerpt(reply).slice(0,140)}:{}),...(calc?{calculation:calc}:{}),
+ return {id:e.requestId,date:e.date,access:e.accessRevision,data:e.dataRevision,global:e.global.revision,question:excerpt(topicExcerpt(e.question,2000),300),
+ ...(reply?{reply:excerpt(topicExcerpt(reply,2000),180)}:{}),...(calc?{calculation:calc}:{}),
  ...(known.length?{statement:known.filter(k=>k.field!=='unassignedMoney'&&k.quote&&e.question.toLowerCase().includes(k.quote.toLowerCase())).slice(0,8).map(k=>({...k,quote:k.quote.slice(0,100)}))}:{})};
 }
 // Chronology comes from posted turns, not the display order of candidate cards.
 export function orderedMemory(rows:readonly MemoryTurn[]):MemoryTurn[]{
  const next=new Map<string,number>();
- return rows.map((r,index)=>{if(!r.calculation)return r;const k=r.calculation.kind;
-  const order=r.order??{variant:(next.get(k)??0)+1,originTurn:index+1,revision:1};
-  next.set(k,Math.max(next.get(k)??0,order.variant));return {...r,order};
- });
+ return rows.map((r,index)=>{const assign=(kind:string,o?:VariantOrder)=>{const order=o??{variant:(next.get(kind)??0)+1,originTurn:index+1,revision:1};next.set(kind,Math.max(next.get(kind)??0,order.variant));return order;};
+  if(r.cards?.length)return {...r,cards:r.cards.map(c=>({...c,order:assign(c.kind,c.order)}))};
+  return r.calculation?{...r,order:assign(r.calculation.kind,r.order)}:r;});
 }
 export function scenarioFacts(a:PlainCalculation):NewFact[]{
  const facts:NewFact[]=[];
@@ -79,7 +80,7 @@ export function scenarioFacts(a:PlainCalculation):NewFact[]{
   const label=calculatorFieldLabel(a.kind,field)??({principalRubles:'Начальная сумма',annualRatePercent:'Годовая ставка',months:'Срок в месяцах',capitalization:'Капитализация',payment:'Вид платежа'} as Record<string,string>)[field]??field;
   const base={meaning:'input' as const,method:'input' as const,sourceKind:'user' as const,coverage:'conditional' as const,dependencies:[],sourceRefs:[],label};
   const unit=field.endsWith('Rubles')?'money':field.endsWith('Percent')?'percent':field==='months'||field.endsWith('Months')?'months':null;
-  if(unit)facts.push({...base,unit,value:unit==='months'?String(v):calculatorRublesMinor(String(v)),bindKind:a.kind,bindFields:[field]});
+  if(unit)facts.push({...base,unit,value:unit==='months'?String(v):scalarHundredths(String(v)),bindKind:a.kind,bindFields:[field]});
   else facts.push({...base,unit:'text',value:typeof v==='boolean'?(v?'Да':'Нет'):String(v),outputKey:field.replace(/[A-Z]/gu,c=>'_'+c.toLowerCase())});
  }
  return facts;
@@ -87,30 +88,41 @@ export function scenarioFacts(a:PlainCalculation):NewFact[]{
 export function recallRows(s:State,e:Environment,declinesLedger:boolean,id:(r:string)=>string,options:{indexOnly?:boolean;userOnly?:boolean;allowPublished?:boolean;periods?:{period:{from?:string;through?:string}}[]}={}):{rows:PageRecord[];wire:PublicMemory}|null{
  const policy=chatPolicy(e.question);
  if(policy.forbid||s.chatMemoryDeclined&&!policy.allow||s.scope.ownerId!==e.scope.ownerId||s.scope.chatId!==e.scope.chatId||s.scope.chatEpoch!==e.scope.chatEpoch||s.scope.generation!==e.scope.generation)return null;
- const existing=orderedMemory(s.chatMemory??[]).filter(r=>r.access===e.accessRevision);
+ const messages=orderedMemory(s.chatMemory??[]).filter(r=>r.access===e.accessRevision);
+ const existing=messages.flatMap<MemoryTurn>(r=>{if(!r.cards?.length)return [r];const same=r.date===e.date&&r.data===e.dataRevision&&r.global===e.global.revision;
+  const safe=r.cards.filter(c=>!c.restricted||!!options.allowPublished&&!declinesLedger&&same&&!options.periods?.length);
+  const {cards,calculation,order,...plain}=r;
+  return [...(r.published||!safe.length?[plain]:[]),...safe.map(c=>({...plain,published:undefined,card:c,order:c.order}))];});
  const rows=existing.flatMap(r=>{
-  if(declinesLedger&&!options.indexOnly&&!options.userOnly&&!r.calculation&&!options.allowPublished)return [];
+  if(declinesLedger&&!options.indexOnly&&!options.userOnly&&!r.calculation&&!r.card&&!options.allowPublished)return [];
   const same=r.date===e.date&&r.data===e.dataRevision&&r.global===e.global.revision;
   const statement=declinesLedger?[]:(r.statement??[]).filter(k=>same||k.field==='targetRubles'||k.conditional);
   const {published:old,...rest}=r;const periods=options.periods??[];
   const published=options.allowPublished&&old?.fact.period&&same&&periods.every(p=>p.period.from===old.fact.period!.from&&p.period.through===old.fact.period!.through)?old:undefined;
-  const row:MemoryTurn={...rest,statement,...(published?{published}:{})};return [{id:id(row.id),row}];
+  const row:MemoryTurn={...rest,statement,...(published?{published}:{})};return [{id:id(row.card?row.id+"#"+row.card.slot:row.id),row}];
  });
  const wire:PublicMemory={recent:[],earlier:[],scenarios:[],olderPages:Math.max(0,Math.ceil(rows.length/memoryPageSize)-1)};
  const size=()=>new TextEncoder().encode(JSON.stringify(wire)).length;
  const put=<T>(a:T[],v:T)=>{a.push(v);if(size()>memoryWireBytes){a.pop();return false;}return true;};
  const previous=rows.at(-1);if(previous?.row.published&&!options.indexOnly){const f=previous.row.published.fact;const shown:ResultCard={id:previous.id,label:f.label,scope:f.scopeLabel,period:f.period!,source:'published_ledger',coverage:f.coverage,amountMinor:f.value,...(f.parts?{parts:f.parts}:{})};
   wire.shown=shown;if(size()>memoryWireBytes-180)delete wire.shown;}
+ const latest=messages.at(-1);
+ const recent=(r:MemoryTurn,last:boolean)=>({user:excerpt(r.question,options.userOnly?200:last?150:78),asOf:r.date,...(!declinesLedger&&r.date===e.date&&r.data===e.dataRevision&&r.global===e.global.revision?{...(r.reply?{assistant:excerpt(r.reply,last?95:48)}:{}),...(last&&r.pending?{pending:r.pending}:{})}:{})});
+ if(latest&&(!declinesLedger||options.userOnly))put(wire.recent,recent(latest,true)); // reserve one coherent Q/A before optional older alternatives
  const shown=new Set<string>();
  for(const item of [...rows].reverse().filter(x=>{
-  if(x.row.calculation&&x.row.order){const key=x.row.calculation.kind+':'+x.row.order.variant;if(shown.has(key))return false;shown.add(key);return true;}
+  if((x.row.calculation||x.row.card)&&x.row.order){const key=(x.row.card?.kind??x.row.calculation!.kind)+':'+x.row.order.variant;if(shown.has(key))return false;shown.add(key);return true;}
   return !!x.row.statement?.length||!!x.row.published;
- }).slice(0,memoryPageSize).sort((a,b)=>(a.row.order?.originTurn??Number.MAX_SAFE_INTEGER)-(b.row.order?.originTurn??Number.MAX_SAFE_INTEGER)||(a.row.order?.revision??0)-(b.row.order?.revision??0))){
-  const r=item.row,card={...r.order,id:item.id,type:r.calculation?.kind??(r.published?'shown_result':'user_statement'),title:r.question.slice(0,52)};
-  if(!put(wire.scenarios,{...card,...(r.calculation&&!options.indexOnly?{conditions:Object.fromEntries(Object.entries(r.calculation).slice(0,6))}:{})}))put(wire.scenarios,card);
+ }).slice(0,memoryPageSize)){
+  const r=item.row,card={...r.order,id:item.id,type:r.card?.kind??r.calculation?.kind??(r.published?'shown_result':'user_statement'),title:r.question.slice(0,52)};
+  const conditions=!options.indexOnly?(r.card?.preview??(r.calculation?Object.fromEntries(Object.entries(r.calculation).slice(0,6)):undefined)):undefined;
+  const full={...card,...(conditions&&Object.keys(conditions).length?{conditions}:{}),...(r.card&&Object.keys(conditions??{}).length!==(r.card.fieldCount??0)?{moreInputs:true as const}:{}),
+   ...(r.id===latest?.id&&!options.indexOnly&&!options.userOnly&&r.card?.lastOutputs?.length?{lastOutputs:r.card.lastOutputs}:{})};
+  if(!put(wire.scenarios,full)&&!(full.lastOutputs&&put(wire.scenarios,{...card,lastOutputs:full.lastOutputs,moreInputs:true})))put(wire.scenarios,{...card,moreInputs:true});
  }
- if(!declinesLedger||options.userOnly){for(const r of existing.slice(-4).reverse()){if(!put(wire.recent,{user:r.question.slice(0,options.userOnly?200:96),asOf:r.date,...(!declinesLedger&&r.reply&&r.date===e.date&&r.data===e.dataRevision&&r.global===e.global.revision?{assistant:r.reply.slice(0,60)}:{})}))break;}wire.recent.reverse();
- for(const r of existing.slice(0,-4).filter(x=>!x.calculation).reverse()){if(wire.earlier.length===2||!put(wire.earlier,{id:id(r.id),title:r.question.slice(0,72),date:r.date}))break;}}
+ wire.scenarios.sort((a,b)=>(a.originTurn??Number.MAX_SAFE_INTEGER)-(b.originTurn??Number.MAX_SAFE_INTEGER)||(a.variant??0)-(b.variant??0)||(a.revision??0)-(b.revision??0));
+ if(!declinesLedger||options.userOnly){for(const r of messages.slice(-4,-1).reverse()){if(!put(wire.recent,recent(r,false)))break;}wire.recent.reverse();
+ for(const r of messages.slice(0,-4).filter(x=>!x.calculation&&!x.cards?.length).reverse()){if(wire.earlier.length===2||!put(wire.earlier,{id:id(r.id),title:r.question.slice(0,72),date:r.date}))break;}}
  return wire.recent.length||rows.length?{rows,wire}:null;
 }
 /** Resolve a quoted override, not a financial guess from the whole question.

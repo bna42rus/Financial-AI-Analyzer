@@ -77,11 +77,13 @@ export class AgentRegistry{
  /** Request-local identity after all arguments and owner scope handles resolve. */
  cacheIdentity(c:ToolCall){const e=this.#entry(c);if(e.descriptor.effect!=='read'&&e.descriptor.effect!=='calculate')return null;
   if(c.tool==='ledger.query'||c.tool==='ledger.details'){const v=e.parse(c,this.#context()) as {query:unknown};return {ledgerQuery:v.query};}
+  if(c.tool==='history.inputs'&&c.args.scenario!==undefined)return {tool:c.tool,scenario:c.args.scenario,part:c.args.part??1,section:c.args.section??'inputs'};
   if(c.tool==='history.revise'){
-   const p=e.parse(c,this.#context()) as {row:{id:string};value:unknown;notes:{field:string;value:unknown;quote:string}[]};
+   const p=e.parse(c,this.#context()) as {row:{id:string;card?:{slot:number}};value:unknown;notes:{field:string;value:unknown;quote:string}[]};
    // Wording changes do not buy the same verified calculation again. Keep
    // distinguishable hypotheses separate, including their source clause.
-   return {tool:c.tool,record:p.row.id,input:p.value,hypotheses:p.notes};
+   if(!p.value)return {tool:c.tool,args:c.args};
+   return {tool:c.tool,record:p.row.id,slot:p.row.card?.slot??-1,input:p.value,hypotheses:p.notes};
   }
   if(c.tool==='analytics.planbasis')return {tool:c.tool,window:e.parse(c,this.#context())};
   return {tool:c.tool,version:c.toolVersion,args:c.args,bindings:c.bindings};

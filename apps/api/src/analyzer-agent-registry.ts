@@ -17,7 +17,9 @@ import type {Query} from '../../../packages/analyzer/src/registry.ts';
 import type {NextChange} from '../../../packages/analyzer/src/next/change.ts';
 import {plainCalculation} from '../../../packages/analyzer/src/agent/dialogue-memory.ts';
 import {resolveScenarioEdits,scenarioUnitOf,ScenarioEditIssue} from '../../../packages/analyzer/src/agent/scenario-edits.ts';
-import {calculatorCapabilities} from '../../../packages/analyzer/src/calculators.ts';
+import {canonicalFinancial} from '../../../packages/analyzer/src/next/financial-equality.ts';
+import {canonicalRecipe,kernelVersion,scalarHundredths,type Recipe} from '../../../packages/analyzer/src/agent/scenario-record.ts';
+import {calculatorCapabilities,calculatorVersion} from '../../../packages/analyzer/src/calculators.ts';
 import {calculatorFieldLabel} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {WireIssue} from '../../../packages/analyzer/src/agent/model-wire.ts';
 import type {AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
@@ -55,20 +57,28 @@ export function assembleAgentTools(input:Input){
   try{const proof=resolveScenarioEdits({kind,[field]:value} as NonNullable<ReturnType<typeof plainCalculation>>,question,[{field,value,unit:k.unit==='money'?'RUB':'percent',quote:k.quote}],known,true);
    return !proof.notes.length;}catch{return false;}
  };
- const basic=calculatorAdapter(input.ground,requestOperand),interpretedValues=new Set<string>();
- const citedScenarios=new Map<string,NonNullable<ReturnType<typeof plainCalculation>>>();
- function keepExplicit(c:Parameters<ToolAdapter['parse']>[0],v:{parsed:unknown;notes:string[]}){
-  const a=plainCalculation((v.parsed as {a?:unknown})?.a),ev=c.args.sourceEvidence;
-  if(!a||v.notes.length)return;const evidence=Array.isArray(ev)?ev:[];
-  const userBound=(field:string)=>{const edge=c.bindings.find(b=>b.targetField===field),k=edge&&input.inputSources?.get(edge.factRef);if(!edge||!k||k.conditional||k.estimate||!input.environment)return false;
-   const f=facts.get(basis,edge.factRef);return f.sourceKind==='user'&&f.coverage==='exact'&&f.value===k.value&&f.unit===k.unit&&f.bindFields?.includes(field)&&sourceOccurrences(k.quote,input.environment.question).length===1;
-  };
-  // Only retain a new posted scenario when every native input, including a
-  // boolean/enum switch, was proved from this question. No private operand,
-  // unverified model interpretation, or implicit numerical default.
-  if(!Object.keys(a).filter(k=>k!=='kind').every(k=>userBound(k)||evidence.some(e=>typeof e==='object'&&e!==null&&'field'in e&&e.field===k)))return;
-  citedScenarios.set(JSON.stringify(a),a);
- }
+ const basic=calculatorAdapter(input.ground,requestOperand);
+ const preparedRecords=new Map<string,import('../../../packages/analyzer/src/agent/scenario-record.ts').Recipe>();
+ const makeRecord=(c:Parameters<ToolAdapter['parse']>[0],v:{parsed:unknown;notes:string[]}):Recipe=>{
+  const args=canonicalRecipe((v.parsed as {a:unknown}).a),env=input.environment!;const fields:Recipe['fields']={};let restricted=false;
+  const citations=(c.args.sourceEvidence??[]) as {field:string;quote:string;conditional?:boolean}[];
+  for(const [name,x] of Object.entries(args)){if(name==='kind')continue;
+   const edge=c.bindings.find(b=>b.targetField===name),cited=citations.find(s=>s.field===name);
+   if(edge){const f=facts.get(basis,edge.factRef),origin=input.inputSources?.get(f.ref);
+    if(origin&&f.sourceKind==='user'&&f.value===origin.value&&f.unit===origin.unit&&sourceOccurrences(origin.quote,env.question).length===1&&(f.bindFields?.includes(name)||requestOperand(f,name,args.kind))){
+     fields[name]={role:origin.conditional||origin.estimate?'interpreted':'user',message:env.requestId,fact:f.ref,quote:origin.quote,source:origin.field};
+    }else{fields[name]={role:'derived',message:env.requestId,fact:f.ref,source:f.sourceKind,...(f.period?{period:f.period}:{})};restricted=true;}
+   }else if(cited){const notice=v.notes.find(n=>n.startsWith((calculatorFieldLabel(args.kind,name)??name)+': '));fields[name]={role:cited.conditional||notice?'interpreted':'user',message:env.requestId,quote:cited.quote,...(notice?{notice}:{})};}
+   else if(!Object.hasOwn(c.args,name)){fields[name]={role:'default',message:env.requestId};}
+   else{const k=input.knownForCalculation?.find(v=>v.field===name&&sourceOccurrences(v.quote,env.question).length===1&&
+      (v.unit==='money'||v.unit==='percent'?scalarHundredths(String(x))===v.value:String(x)===v.value));
+    if(k)fields[name]={role:k.conditional||k.estimate?'interpreted':'user',message:env.requestId,quote:k.quote};
+    else {fields[name]={role:'conditional',message:env.requestId};restricted=true;} // no independent current-user proof
+   }
+  }
+  return {v:1 as const,calculator:calculatorVersion,kernel:kernelVersion(args.kind),args,fields,restricted,outputs:[]};
+ };
+ const cleanKey=(c:Parameters<ToolAdapter['parse']>[0])=>({args:c.args,bindings:c.bindings});
  const calc:ToolAdapter=!input.environment||!input.knownForCalculation?basic:{...basic,acceptsScalarSources:true,
   parse(c,ctx){
    const {sourceEvidence,...args}=c.args,clean={...c,args};
@@ -102,8 +112,8 @@ export function assembleAgentTools(input:Input){
    },requestOperand);
    return {parsed:verified.parse(clean,ctx),clean,notes,original:c};
   },async execute(v,x){const {parsed,clean,notes}=v as {parsed:unknown;clean:Parameters<ToolAdapter['parse']>[0];notes:string[]},out=await basic.execute(parsed,x,clean);
-   if(out.status==='ok'&&'original'in (v as object))keepExplicit((v as {original:Parameters<ToolAdapter['parse']>[0]}).original,{parsed,notes});
-   if(out.status==='ok'&&notes.length){out.warnings.push('AGENT_INTERPRETED_SCENARIO_ONLY');for(const n of notes)interpretedValues.add(n);}return out;
+   if(out.status==='ok'&&'original'in (v as object))preparedRecords.set(canonicalFinancial(cleanKey((v as {original:Parameters<ToolAdapter['parse']>[0]}).original)),makeRecord((v as {original:Parameters<ToolAdapter['parse']>[0]}).original,{parsed,notes}));
+   if(out.status==='ok'&&notes.length){out.warnings.push('AGENT_INTERPRETED_SCENARIO_ONLY');}return out;
   }};
  const adapters:ToolAdapter[]=[calc,...scenarioAdapters(input.comparable),portionAdapter(),...assembleOwnedAgentReads({...input,obligationPlanOnly:input.planOnly&&input.environment?.question===input.planOnly.question&&wholePlanCandidate(input.planOnly.question)&&!conversationPolicy(input.planOnly.question).deny?input.planOnly:undefined,obligationScope:input.environment?.global.filter,basis,book})];
  if(input.resolveSource){
@@ -141,9 +151,9 @@ export function assembleAgentTools(input:Input){
  if(offer)adapters.push(proposalAdapter(basis,async()=>{if(preview)return;
   preview=await input.within(db=>prepareAssistantChange(db,basis.ownerId,basis.requestId,offer.change,offer.sourceAnswerId,basis.chatId));
  }));
- return {basis,facts,sources,web,requestOperand,interpretedValues,citedScenarios,restoreCited(c:Parameters<ToolAdapter['parse']>[0],r:import('../../../packages/analyzer/src/agent/registry.ts').ToolResult){
-  if(c.tool==='calculator.run'&&calc.acceptsScalarSources&&r.status==='ok'&&(Array.isArray(c.args.sourceEvidence)||c.bindings.length)){
-   const info=calc.parse(c,{basis,facts}) as {parsed:unknown;notes:string[]};keepExplicit(c,info);if(r.warnings.includes('AGENT_INTERPRETED_SCENARIO_ONLY'))for(const n of info.notes)interpretedValues.add(n);}
+ return {basis,facts,sources,web,requestOperand,recordFor:(c:Parameters<ToolAdapter['parse']>[0])=>preparedRecords.get(canonicalFinancial(cleanKey(c))),restoreCited(c:Parameters<ToolAdapter['parse']>[0],r:import('../../../packages/analyzer/src/agent/registry.ts').ToolResult){
+  if(c.tool==='calculator.run'&&calc.acceptsScalarSources&&r.status==='ok'){
+   const info=calc.parse(c,{basis,facts}) as {parsed:unknown;notes:string[]};preparedRecords.set(canonicalFinancial(cleanKey(c)),makeRecord(c,info));}
  },scopes:book.handles(basis),registry:new AgentRegistry({basis,check:input.guard},facts,adapters),
   preview:():AssistantProposal|null=>preview&&structuredClone(preview)};
 }
