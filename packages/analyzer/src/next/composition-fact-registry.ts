@@ -184,3 +184,9 @@ export function explicitFactKey(kind:string,phrase:string,metric?:string|null,gr
  }).map(([key])=>key);
  return matches.length===1?matches[0]!:null;
 }
+
+/** Source matching can reuse a registered native monthly-report metric, not an arbitrary model-selected title. */
+export function registeredMonthlyMetricNames(metric:string):readonly string[]{
+ const key='report_'+metric;
+ return Object.hasOwn(specialReportFactDescriptors.monthly_report,key)?factAliases[key]??[]:[];
+}

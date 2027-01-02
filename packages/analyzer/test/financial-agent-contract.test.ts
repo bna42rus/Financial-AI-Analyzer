@@ -126,3 +126,13 @@ test('alternate outcomes can have a difference but not be added; changed term, a
  assert.equal((await calc('difference',y[1]!.ref,x[1]!.ref)).facts[0]?.value,(BigInt(y[1]!.value)-BigInt(x[1]!.value)).toString());
  for(const [op,a,other] of [['sum',x[1],y[1]],['difference',x[1],z[1]],['difference',x[1],w[1]],['ratio',x[1],y[2]]] as const)await assert.rejects(calc(op,a!.ref,other!.ref),/NOT_COMPARABLE/);
 });
+
+test('M20: overflowing comparison menu never drops the last eligible operand or permits a false relation',async()=>{
+ const {scenarioAdapters,provenRelation,currentDerivation}=await import('../src/agent/scenarios.ts'),{assertClosedSchema}=await import('../src/closed-schema.ts'),fs=new AgentFacts(b,128);
+ const rows=Array.from({length:30},(_,i)=>({ref:('f'+(i+1)) as any,label:'Сумма '+i,unit:'money',value:String(100+i),coverage:'conditional',sourceKind:'calculation',meaning:'forecast',dependencies:[],sourceRefs:[],comparisonKey:'one'} as any));
+ for(const {ref:_ref,...v} of rows)fs.add(b,v);
+ const reg=new AgentRegistry({basis:b,check:async()=>b},fs,scenarioAdapters(provenRelation));
+ const actual=fs.list(b),args={op:'difference',left:actual.at(-1)!.ref,right:actual[0]!.ref};
+ assertClosedSchema(args,currentDerivation('scenario.compare',actual));const result=await reg.execute({...req(args),tool:'scenario.compare'});assert.equal(result.facts[0]?.value,'29');
+ await assert.rejects(reg.execute({...req({...args,right:args.left}),tool:'scenario.compare'}),/NOT_COMPARABLE/);
+});

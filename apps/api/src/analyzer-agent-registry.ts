@@ -108,7 +108,7 @@ export function assembleAgentTools(input:Input){
  const adapters:ToolAdapter[]=[calc,...scenarioAdapters(input.comparable),portionAdapter(),...assembleOwnedAgentReads({...input,obligationPlanOnly:input.planOnly&&input.environment?.question===input.planOnly.question&&wholePlanCandidate(input.planOnly.question)&&!conversationPolicy(input.planOnly.question).deny?input.planOnly:undefined,obligationScope:input.environment?.global.filter,basis,book})];
  if(input.resolveSource){
   const resolve=input.resolveSource;
-  adapters.push({descriptor:{id:'ledger.select',version:'1',title:'Расчёт по условиям из вопроса',description:'Если готовой ledgerScopes нет, выбери показатель и передай точные названия и период как literal, а полную исходную фразу как quote; допускается и одна дословная строка. Для границы сохрани оператор и единицу. Только явно запрошенная выборка своих операций. Не для общих вопросов.',effect:'read',inputSchema:sourceReadSchema,outputSchema:resultSummary},
+  adapters.push({descriptor:{id:'ledger.select',version:'1',title:'Расчёт по условиям из вопроса',description:'Для запрошенного отчёта без готового scopeRef передай показатель, точный период и все фильтры (дословно или literal внутри quote). В составном вопросе reportClause — целое предложение о выборке, с пунктуацией. Если область не подтверждена, уточни её, не убирай условия. Для общего вопроса не вызывай.',effect:'read',inputSchema:sourceReadSchema,outputSchema:resultSummary},
    parse(c){if(c.bindings.length)throw TypeError('AGENT_BINDING_CONFLICT');assertClosedSchema(c.args,sourceReadSchema);return c.args as SourceReadArgs;},
    async execute(raw,ctx,c){
     const proof=await resolve(raw as SourceReadArgs);

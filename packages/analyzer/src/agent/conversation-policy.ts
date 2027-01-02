@@ -16,7 +16,8 @@ export function conversationPolicy(question:string){
  const hidePublished=broad||deny&&!oldShown&&!declineReadMode;
  const hideUserWords=broad&&/(?:личн[а-я]*|финансов[а-я]*|мо[а-я]*) (?:финансов[а-я]* |личн[а-я]* )?данн|мо[яиюе] информаци/u.test(s);
  const turnOnly=deny&&!broad&&!/(?:\/без-операций|(?:больше|никогда|вообще|впредь|всегда|запрещаю|до (?:моего|отдельного)|во всем чате|в этом чате))/u.test(s);
- return {reset,deny:deny||broad,turnOnly,hidePublished,hideUserWords,onlyObligations};
+ const forget=reset&&/(?:^|[.!?;]\s*)(?:(?:а )?теперь )?(?:забудь|начнем (?:сначала|заново))(?=$|[\s:,.!?;])/u.test(s);
+ return {reset,forget,deny:deny||broad,turnOnly,hidePublished,hideUserWords,onlyObligations};
 }
 // A previous veto is not lifted by an incidental mention of finances.
 const affirmativeRead='(?:проверь|посмотри|прочитай|используй|разрешаю (?:использовать|читать))';

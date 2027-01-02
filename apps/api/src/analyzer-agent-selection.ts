@@ -3,6 +3,11 @@
  * No transaction rows, balances, identities from model output, global-filter
  * overrides or amount arithmetic enter this interpreter. */
 import type {Environment,State} from '../../../packages/analyzer/src/next/tasks.ts';
+import {independentReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {conceptDialogue} from '../../../packages/analyzer/src/next/concept-dialogue.ts';
+import {localLoanTerms} from '../../../packages/analyzer/src/local-plan.ts';
+import {datedMeasureOffer} from './analyzer-dated-measure.ts';
+import {periodFacts} from '../../../packages/analyzer/src/next/period.ts';
 import {readCapability,type Query} from '../../../packages/analyzer/src/registry.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {amountMeaning} from '../../../packages/analyzer/src/next/amount-bound-evidence.ts';
@@ -87,16 +92,36 @@ export function selectableRead(e:Environment,state:State,x:ExtraEntities,body:st
  * broader query. This affordance itself exports no catalog and reads no rows. */
 type AtomicReadArgs={metric:'expenses'|'income';period:string;bank?:string;category?:string;merchant?:string;account?:string;amount?:string;kind?:string;grouping?:'none'|'category'};
 type EvidenceTerm=string|{literal:string;quote:string};
-export type SourceReadArgs=Omit<AtomicReadArgs,'period'|'bank'|'category'|'merchant'|'account'|'amount'|'kind'>&{period:EvidenceTerm}&Partial<Record<'bank'|'category'|'merchant'|'account'|'amount'|'kind',EvidenceTerm>>;
+export type SourceReadArgs=Omit<AtomicReadArgs,'metric'|'period'|'bank'|'category'|'merchant'|'account'|'amount'|'kind'>&{metric:Query['metric'];reportClause?:string;period:EvidenceTerm}&Partial<Record<'bank'|'category'|'merchant'|'account'|'amount'|'kind',EvidenceTerm>>;
 const literalTerm={type:'string',minLength:1,maxLength:125};
 const sourceTerm={anyOf:[literalTerm,{type:'object',properties:{literal:literalTerm,quote:{type:'string',minLength:1,maxLength:300}},required:['literal','quote'],additionalProperties:false}]};
 export const sourceReadSchema={type:'object',additionalProperties:false,required:['metric','period'],properties:{
- metric:{type:'string',enum:['expenses','income']},grouping:{type:'string',enum:['none','category']},
+ metric:{type:'string',enum:[...readCapability.metrics]},reportClause:{type:'string',minLength:1,maxLength:420},grouping:{type:'string',enum:['none','category']},
  ...Object.fromEntries(['period','bank','category','merchant','account','amount','kind'].map(k=>[k,sourceTerm]))}};
 export function fromSourceSelection(e:Environment,state:State,x:ExtraEntities,modelArgs:SourceReadArgs):SelectionResult{
  // Distinguish the evidence clause from the actual lookup operand. Never
  // delete the whole quote from the scope: e.g. 'Сбер кроме продуктов' must
  // still prove the exclusion even if the model extracts just the bank.
+ // A quoted substring is not authority. Accept a subrequest only when it is
+ // an entire independent clause and every other clause is an independently
+ // closed, non-private glossary or calculation. Unknown exclusions, alternatives,
+ // nested quotes, personal scenarios and unexplained prose are never dropped.
+ if(conversationPolicy(e.question).deny||e.ledgerPartialRoles?.length||x.overflow)return unresolved('scope_not_bound');
+ if(modelArgs.reportClause){
+  const clauses=independentReportClauses(e.question);
+  if(!clauses||clauses.filter(c=>c===modelArgs.reportClause).length!==1||!clauses.every(c=>c===modelArgs.reportClause||!!conceptDialogue(c)||!!localLoanTerms(c)))return unresolved('independent_scope_not_proved');
+  e={...e,question:modelArgs.reportClause};
+ }
+ if(!modelArgs.bank&&!modelArgs.category&&!modelArgs.account&&!modelArgs.merchant){
+  if(modelArgs.amount||modelArgs.kind)return unresolved('filter_combination_not_bound');
+  const term=modelArgs.period,literal=typeof term==='string'?term:term.literal;
+  if(typeof term!=='string'&&(sourceOccurrences(term.quote,e.question).length!==1||sourceOccurrences(literal,term.quote).length!==1))return unresolved('source_literal_not_in_quote');
+  let ps;try{ps=periodFacts(e.question,e.date,e.global.filter);}catch{return unresolved('period_year_unresolved');}
+  if(ps.length!==1||ps[0]!.source!==literal)return unresolved('period_not_bound');
+  const offered=datedMeasureOffer(e,ps);if(!offered||offered.query.metric!==modelArgs.metric||mentionedLedgerScopeOptions(e,x).length)return unresolved('explicit_metric_and_scope_required');
+  return {kind:'selected',options:[{...offered,query:readCapability.parse({...offered.query,grouping:modelArgs.grouping??'none'})}]};
+ }
+ if(modelArgs.metric!=='expenses'&&modelArgs.metric!=='income')return unresolved('named_metric_not_supported');
  const args:AtomicReadArgs={metric:modelArgs.metric,period:'',...(modelArgs.grouping?{grouping:modelArgs.grouping}:{})};
  for(const k of ['period','bank','category','merchant','account','amount','kind'] as const){
   const v=modelArgs[k];if(!v)continue;

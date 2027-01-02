@@ -84,12 +84,12 @@ export function scenarioFacts(a:PlainCalculation):NewFact[]{
  }
  return facts;
 }
-export function recallRows(s:State,e:Environment,declinesLedger:boolean,id:(r:string)=>string,options:{userOnly?:boolean;allowPublished?:boolean;periods?:{period:{from?:string;through?:string}}[]}={}):{rows:PageRecord[];wire:PublicMemory}|null{
+export function recallRows(s:State,e:Environment,declinesLedger:boolean,id:(r:string)=>string,options:{indexOnly?:boolean;userOnly?:boolean;allowPublished?:boolean;periods?:{period:{from?:string;through?:string}}[]}={}):{rows:PageRecord[];wire:PublicMemory}|null{
  const policy=chatPolicy(e.question);
  if(policy.forbid||s.chatMemoryDeclined&&!policy.allow||s.scope.ownerId!==e.scope.ownerId||s.scope.chatId!==e.scope.chatId||s.scope.chatEpoch!==e.scope.chatEpoch||s.scope.generation!==e.scope.generation)return null;
  const existing=orderedMemory(s.chatMemory??[]).filter(r=>r.access===e.accessRevision);
  const rows=existing.flatMap(r=>{
-  if(declinesLedger&&!options.userOnly&&!r.calculation&&!options.allowPublished)return [];
+  if(declinesLedger&&!options.indexOnly&&!options.userOnly&&!r.calculation&&!options.allowPublished)return [];
   const same=r.date===e.date&&r.data===e.dataRevision&&r.global===e.global.revision;
   const statement=declinesLedger?[]:(r.statement??[]).filter(k=>same||k.field==='targetRubles'||k.conditional);
   const {published:old,...rest}=r;const periods=options.periods??[];
@@ -99,7 +99,7 @@ export function recallRows(s:State,e:Environment,declinesLedger:boolean,id:(r:st
  const wire:PublicMemory={recent:[],earlier:[],scenarios:[],olderPages:Math.max(0,Math.ceil(rows.length/memoryPageSize)-1)};
  const size=()=>new TextEncoder().encode(JSON.stringify(wire)).length;
  const put=<T>(a:T[],v:T)=>{a.push(v);if(size()>memoryWireBytes){a.pop();return false;}return true;};
- const previous=rows.at(-1);if(previous?.row.published){const f=previous.row.published.fact;const shown:ResultCard={id:previous.id,label:f.label,scope:f.scopeLabel,period:f.period!,source:'published_ledger',coverage:f.coverage,amountMinor:f.value,...(f.parts?{parts:f.parts}:{})};
+ const previous=rows.at(-1);if(previous?.row.published&&!options.indexOnly){const f=previous.row.published.fact;const shown:ResultCard={id:previous.id,label:f.label,scope:f.scopeLabel,period:f.period!,source:'published_ledger',coverage:f.coverage,amountMinor:f.value,...(f.parts?{parts:f.parts}:{})};
   wire.shown=shown;if(size()>memoryWireBytes-180)delete wire.shown;}
  const shown=new Set<string>();
  for(const item of [...rows].reverse().filter(x=>{
@@ -107,7 +107,7 @@ export function recallRows(s:State,e:Environment,declinesLedger:boolean,id:(r:st
   return !!x.row.statement?.length||!!x.row.published;
  }).slice(0,memoryPageSize).sort((a,b)=>(a.row.order?.originTurn??Number.MAX_SAFE_INTEGER)-(b.row.order?.originTurn??Number.MAX_SAFE_INTEGER)||(a.row.order?.revision??0)-(b.row.order?.revision??0))){
   const r=item.row,card={...r.order,id:item.id,type:r.calculation?.kind??(r.published?'shown_result':'user_statement'),title:r.question.slice(0,52)};
-  if(!put(wire.scenarios,{...card,...(r.calculation?{conditions:Object.fromEntries(Object.entries(r.calculation).slice(0,6))}:{})}))put(wire.scenarios,card);
+  if(!put(wire.scenarios,{...card,...(r.calculation&&!options.indexOnly?{conditions:Object.fromEntries(Object.entries(r.calculation).slice(0,6))}:{})}))put(wire.scenarios,card);
  }
  if(!declinesLedger||options.userOnly){for(const r of existing.slice(-4).reverse()){if(!put(wire.recent,{user:r.question.slice(0,96),asOf:r.date,...(!declinesLedger&&r.reply&&r.date===e.date&&r.data===e.dataRevision&&r.global===e.global.revision?{assistant:r.reply.slice(0,60)}:{})}))break;}wire.recent.reverse();
  for(const r of existing.slice(0,-4).filter(x=>!x.calculation).reverse()){if(wire.earlier.length===2||!put(wire.earlier,{id:id(r.id),title:r.question.slice(0,72),date:r.date}))break;}}

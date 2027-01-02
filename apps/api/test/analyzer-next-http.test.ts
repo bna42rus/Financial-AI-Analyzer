@@ -8943,3 +8943,33 @@ test('M19X: selected budget views preserve distinct dates, estimate roles and am
   }
  }finally{await app.close();}
 });
+
+for(const ds of ['goal_history','credit_ledger'] as const)test('M20: '+(ds==='goal_history'?'goal':'credit')+' questions via HTTP',async()=>{
+ const {readFileSync}=await import('node:fs'),{seedAnalyzerGoalHistory,seedAnalyzerCreditLedger}=await import('../src/analyzer-standard-ledger.ts');
+ if(ds==='goal_history')await within(async db=>{await db.query("DELETE FROM finance.transaction WHERE user_id='first'");await seedAnalyzerGoalHistory(db,'first',new Date('2026-12-15T12:00:00Z'),account);});else await within(db=>seedAnalyzerCreditLedger(db,'first').then(()=>{}));
+ const cases=JSON.parse(readFileSync(new URL('../../../tools/financial-agent-native/choice20.json',import.meta.url),'utf8')).datasets[ds],app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
+ try{for(const c of cases){const chat=await body();for(const [i,t] of c.turns.entries()){
+ const b={...chat,id:randomUUID(),text:t.text},wires:any[]=[],before=calls,fin=(text:string,fs:any[]=[])=>({kind:'finish',parts:[{type:'answer',text},...fs.map(f=>({type:'fact',ref:f.ref}))]}),call=(tool:string,args:any)=>({kind:'tools',calls:[{tool,args}]});
+ agentResponder=w=>{wires.push(w);
+  if(t.expect==='deposit'||t.expect==='mixed'){const f=w.confirmed.find((x:any)=>x.outputKey==='interest');if(f)return fin('Предложения банков здесь не проверялись. По заданным условиям проценты составят:',[f]);
+   const Q=(value:unknown,quote:string)=>({value,quote});return call('calculator.run',{kind:'deposit',principalRubles:Q('20000','20000 рублей'),annualRatePercent:Q('9','9%'),months:Q(4,'4 месяца'),capitalization:Q(false,'без капитализации')});}
+  if(t.expect==='memory'){const f=w.confirmed.find((f:any)=>f.bindFields?.includes('principalRubles')||f.field==='principalRubles');if(f)return fin('Без капитализации доход начисляется на исходную сумму, с капитализацией — и на начисленные проценты.',[f]);
+   const card=w.dialogue?.scenarios.find((s:any)=>s.type==='deposit');assert.ok(card,JSON.stringify(w.dialogue));return call('history.inputs',{scenario:card.id});}
+  if(t.expect==='income'||t.expect==='parts'){const f=w.confirmed.find((x:any)=>x.sourceKind==='ledger'&&x.outputKey==='total');if(f)return fin(t.expect==='income'?'Капитализация — прибавление процентов к сумме, на которую начисляют следующие проценты.':'Рефинансирование — новый кредит для погашения прежнего.',[f]);
+   assert.ok(!w.evidenceState.privateReads.length);return call('ledger.select',{metric:t.expect==='income'?'income':'loan_payments',period:'за октябрь 2026',reportClause:t.text.match(/Покажи[^.!?]+[.!?]/u)![0]});}
+  assert.ok(!w.evidenceState.canProposeScopedRead&&!w.evidenceState.canReadScopedLedger&&!w.confirmed.some((f:any)=>f.sourceKind==='ledger'));return fin('При погашении основного долга вы возвращаете заём. Проценты — плата за пользование им.');};
+ const r=await run(b,app),a=r.json().answer,dbg=()=>JSON.stringify([c.id,t.expect,wires.map(w=>[w.wireCorrection,w.dialogue,w.results,w.evidenceState,w.confirmed.map((f:any)=>[f.field,f.label,f.value,f.outputKey,f.bindFields])]),r.body]);assert.equal(r.statusCode,200,dbg());assert.ok(a.text&&!a.proposal);
+ if(t.expect==='income'&&a.report){assert.equal(calls,before);const sections=a.report.sections;assert.ok(sections.some((s:any)=>s.answer?.query?.metric==='income'&&s.answer.query.filter.from==='2026-10-01'&&s.answer.query.filter.through==='2026-10-31'&&s.answer.result.totals.income==='20000000'));assert.match(a.report.narrative.map((n:any)=>n.text).join(' '),/капитализац/iu);}
+ else if(t.expect==='income'||t.expect==='parts'){assert.match(a.text,t.expect==='parts'?/40[ \u00a0]000/:/200[ \u00a0]000/,dbg());assert.match(a.text,t.expect==='parts'?/рефинанс/iu:/капитализац/iu,dbg());assert.ok(wires.some(w=>w.results.some((r:any)=>r.tool==='ledger.select')),dbg());}
+ if(t.expect==='mixed'||t.expect==='deposit')assert.match(a.text,/600/,dbg());
+ if(t.expect==='mixed')assert.ok(wires.length,dbg());if(t.expect==='memory')assert.match(a.text,/20[ \u00a0]000/,dbg());
+ if(t.expect==='privacy')assert.ok(!wires.some(w=>w.results.length),dbg());
+ const after=calls;assert.ok(after-before<=3,dbg());assert.deepEqual((await run(b,app)).json().answer,a);assert.equal(calls,after);console.log('AGENT_TARGETED_ROW '+JSON.stringify([ds,c.id,i+1,createHash('sha256').update(t.text).digest('hex')]));}}
+ }finally{await app.close();}
+});
+test('M20: guarded source selection',async()=>{
+ const {fromSourceSelection}=await import('../src/analyzer-agent-selection.ts');const {emptyState}=await import('../../../packages/analyzer/src/next/tasks.ts');const scope={ownerId:'first',chatId:randomUUID(),chatEpoch:randomUUID(),generation:randomUUID()},q='Покажи доходы за октябрь 2026.',e:any={scope,date:'2027-01-01',global:{filter:{},revision:1},catalog:{accounts:[],categories:[],counterparties:[],budgets:[]},ownedBankIds:[]},x={banks:[],merchants:[],overflow:false};
+ const read=(text:string,c=q,metric:any='income')=>fromSourceSelection({...e,question:text},emptyState(scope as any),x as any,{metric,reportClause:c,period:'за октябрь 2026'});
+ assert.equal(read('Что такое капитализация? '+q).kind,'selected');
+ for(const text of [q+' Только кроме переводов.',q+' Не открывай мои операции.','Что означает фраза «'+q+'»?',q+' '+q+' Что такое капитализация?'])assert.notEqual(read(text).kind,'selected',text);assert.notEqual(read('Что такое капитализация? '+q,q,'expenses').kind,'selected');
+});

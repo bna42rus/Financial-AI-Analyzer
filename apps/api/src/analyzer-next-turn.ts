@@ -134,7 +134,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   if(pendingGap){
    const resolved=resolveGap(pendingGap,pendingGap.question,env.question,env.date);
    const startsNew=/^(?:новый|новая|отмена|забудь|покажи|выведи|посчитай|рассчитай|сравни|объясни|поясни|создай|удали|добавь|исправь|сделай|почему|сколько|что такое|как|доходы|расходы)(?:[ :]|$)/iu.test(env.question.trim())||env.question===pendingGap.question;
-   const isReply=resolved!==null||!startsNew||/^уточнение\s*:/iu.test(env.question)||/^(?:да|нет|не знаю|не понял)$/iu.test(env.question.trim());
+   const isReply=resolved!==null||(!journal.receipt.agent&&!startsNew)||/^уточнение\s*:/iu.test(env.question)||/^(?:да|нет|не знаю|не понял)$/iu.test(env.question.trim());
    if(isReply){
     await authorize();
     if(pendingGap.until<Date.now()||pendingGap.revision!==env.dataRevision||pendingGap.access!==env.accessRevision||pendingGap.global!==env.global.revision||pendingGap.date!==env.date||freshCheckpoint.pending||freshCheckpoint.running){
@@ -153,7 +153,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     return ask('TASK_ENTITY_CHOICE_STALE','Выбор устарел или не был предложен для этого вопроса. Повторите исходный запрос.');
    }
    affirmed=[...saved.selected,option];env={...env,question:saved.question};session.clearLedgerEntityChoice();
-  }else if(saved&&foldSource(env.question).split(' ').length<=3&&!maybeEntityRead(env.question)&&!/^(?:новый|новая|отмена|забудь|покажи|посчитай|сравни|объясни|сделай|измени|почему)(?: |$)/u.test(foldSource(env.question))){
+  }else if(saved&&!journal.receipt.agent&&foldSource(env.question).split(' ').length<=3&&!maybeEntityRead(env.question)&&!/^(?:новый|новая|отмена|забудь|покажи|посчитай|сравни|объясни|сделай|измени|почему)(?: |$)/u.test(foldSource(env.question))){
    await authorize();
    if(saved.until<Date.now()||saved.revision!==env.dataRevision||saved.global!==env.global.revision||saved.access!==env.accessRevision||saved.date!==env.date){session.clearLedgerEntityChoice();return ask('TASK_ENTITY_CHOICE_STALE','Выбор устарел. Повторите исходный запрос на актуальных данных.');}
    return ask('TASK_ENTITY_CHOICE_REQUIRED','Не выбрана ни одна запись. Выберите предложенный вариант или повторите весь вопрос с точным названием.',saved.options);
@@ -186,11 +186,13 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    if(roleScope.options.length)session.rememberLedgerEntityChoice({question:env.question,request:env.requestId,revision:env.dataRevision,access:env.accessRevision,global:env.global.revision,date:env.date,until:Date.now()+900000,selected:affirmed,options:roleScope.options});
    return ask('TASK_ENTITY_CHOICE_REQUIRED',roleScope.text,roleScope.options);
   }
-  if(env.ledgerPartialRoles?.length&&(!roleScope||roleScope.status!=='ready'||!roleScope.complete)){await authorize();return ask('TASK_ENTITY_CATALOG_SCOPE_REQUIRED','Справочник слишком велик для такого запроса. Укажите тип и полное название нужной записи; расчёт по неполной выборке не выполнен.');}
+  if(env.ledgerPartialRoles?.length&&(!roleScope||roleScope.status!=='ready'||!roleScope.complete)){await authorize();if(!affirmed.length&&localOnly===null&&additional?.wantsAgent?.(undefined,false))throw new FinancialAgentHandoff(undefined,undefined,true,'incomplete_catalog');return ask('TASK_ENTITY_CATALOG_SCOPE_REQUIRED','Справочник слишком велик для такого запроса. Укажите тип и полное название нужной записи; расчёт по неполной выборке не выполнен.');}
   if(affirmed.length&&!roleScope){await authorize();return ask('TASK_ENTITY_CHOICE_STALE','Условия изменились. Повторите исходный запрос.');}
   const scoped=roleScope?.status==='ready'?roleScope:null;
   if(roleScope)env={...env,readEntityBindings:roleScope.bindings};
   if(initialState&&bankProductLookupQuestion(localText,initialState)){
+   // This detector is a product boundary, not proof the entire turn asks for a bank search.
+   if(localOnly===null&&additional?.wantsAgent?.(undefined,false))throw new FinancialAgentHandoff(undefined,undefined,true);
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
    const result:TurnResult={status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null},replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
    return {result,answer:{registryVersion,mode:'deterministic' as const,text:bankLookupOutOfScopeText},dependencyIds:[]};
@@ -484,7 +486,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const preferComplete=scoped?.complete&&!hasRoute&&(!priorLocal||priorLocal.action==='read')&&
     (scoped.ownMeasure||!!scoped.envelope||affirmed.length||priorLocal?.action==='read'||!freshCheckpoint.active&&!freshCheckpoint.history.length||!freshCheckpoint.pending&&/^(?:покажи|посчитай|выведи|расходы|доходы|траты)\s/iu.test(localText));
   const complete=preferComplete&&scoped?proveCompleteLedger(scoped,env,session.snapshot()):null;
-  if(preferComplete&&!complete){await authorize();if(scoped?.envelope&&localOnly===null&&additional?.wantsAgent?.(undefined,false))throw new FinancialAgentHandoff(undefined,undefined,true,'prior_scope_not_bound');return ask('TASK_READ_SCOPE_CONFLICT','Не удалось подтвердить все условия запроса одновременно. Проверьте период, область и границы суммы; более широкую выборку не считал.');}
+  if(preferComplete&&!complete){await authorize();if(localOnly===null&&additional?.wantsAgent?.(undefined,false))throw new FinancialAgentHandoff(undefined,undefined,true,scoped?.envelope?'prior_scope_not_bound':'unclear_combination');return ask('TASK_READ_SCOPE_CONFLICT','Не удалось подтвердить все условия запроса одновременно. Проверьте период, область и границы суммы; более широкую выборку не считал.');}
   const specialized=scoped&&!scoped.complete&&!hasRoute?proveSpecializedLedger(scoped,env,session.snapshot()):null;
   const authoritative=specialized&&isDeepStrictEqual(priorLocal,specialized.source)?specialized:null;
   const local=complete&&scoped?scoped.intent:scoped&&!scoped.complete&&priorLocal?.action==='read'?authoritative?.intent:priorLocal;

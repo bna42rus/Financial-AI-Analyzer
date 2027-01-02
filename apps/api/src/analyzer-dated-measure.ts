@@ -2,6 +2,7 @@
  * Consume the whole request: exactly one positive report instruction, one
  * registered metric and one source-bound date range. Remaining tokens can
  * describe output only. Unknown entity/filter/negative constraints abstain. */
+import {registeredMonthlyMetricNames} from '../../../packages/analyzer/src/next/composition-fact-registry.ts';
 import {analyzerLexicon} from '../../../packages/analyzer/src/next/lexicon.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {conversationPolicy} from '../../../packages/analyzer/src/agent/conversation-policy.ts';
@@ -10,7 +11,7 @@ import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
 type Window={source:string;period:{from?:string;through?:string}};
 const fold=(w:string)=>w.length<4?w:w.replace(/(?:ыми|ими|ого|ему|ому|ым|им|ых|их|ый|ий|ые|ие|ам|ям|ов|ей|ы|и|а|я|у|ю)$/u,'');
 const words=(s:string)=>foldSource(s).match(/[\p{L}]+/gu)??[];
-const metrics=analyzerLexicon.filter(x=>x.family==='metric'&&readCapability.metrics.some(v=>v===x.key)).flatMap(x=>x.forms.map(f=>({key:x.key,ws:words(f).map(fold)})));
+const metrics=analyzerLexicon.filter(x=>x.family==='metric'&&readCapability.metrics.some(v=>v===x.key)).flatMap(x=>[...x.forms,...registeredMonthlyMetricNames(x.key)].map(f=>({key:x.key,ws:words(f).map(fold)})));
 const surface=new Set(words('весь всего общая общий общую итог сумма сумму в по с его её их и а не мне разрезе состав экономические составляющие составляющими разбивка группировку группировка группы покупок').map(fold));
 export function datedMeasureOffer(env:Environment,periods:readonly Window[]){
  if(periods.length!==1||env.question.length>420||conversationPolicy(env.question).deny||env.ledgerPartialRoles?.length||Object.keys(env.global.filter).some(k=>!['from','through'].includes(k)))return;

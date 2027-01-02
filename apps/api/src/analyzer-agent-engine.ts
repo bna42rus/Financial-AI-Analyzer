@@ -199,14 +199,17 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  // submit a narrower, source-grounded operand for the same question. This
  // issues no SQL handle or result. Every original condition, rights, period,
  // catalog visibility and global intersection still have to bind on execute.
- const literalRetry=lookupReason==='no_exact_visible_match'&&!state.pending&&!state.running&&!state.failure&&!input.inheritedBlocked&&!input.calendarUnresolved&&!conversationPolicy(e.question).deny&&readEnvelope(e.question)?.mode!=='continue';
- const sourceResolver=!registryOnly&&!input.privateReadsDeclined&&!evidence.unavailable&&input.periods.length>0&&!priorCalculation.length&&((!withoutPriorScope&&!unknownScope&&!needsNamedResolution)||literalRetry)&&!input.inherited&&!input.issuedQueries.length&&!e.ledgerPartialRoles?.length&&
-  !(state.agentLast?.selection&&!conversationPolicy(e.question).reset)?
+ // This is a non-executing request surface. Actual scope validation is
+ // deferred to the selected tool; neither a model quote nor the existence of
+ // the schema grants SQL. Unknown scope/owner restrictions still fail closed.
+ const sourceResolver=!registryOnly&&!input.privateReadsDeclined&&!input.inherited&&!input.inheritedBlocked&&!input.selectedPriorWindow&&!e.ledgerPartialRoles?.length&&
+  !state.pending&&!state.running&&!state.failure&&!state.agentLast?.selection&&
+  (!unresolvedScope||lookupReason==='no_exact_visible_match'||lookupReason==='unclear_combination')?
   async(args:SourceReadArgs)=>fromSourceSelection(e,state,await ctx.within(db=>extraEntityNames(db,basis.ownerId,e.question)),args):undefined;
  const performed=new Map<string,Query['filter']>();
  const rememberRead=(q:Query)=>{if(!Object.keys(q.filter).some(k=>!['from','through'].includes(k)))return;performed.set(canonicalFinancial(q.filter),structuredClone(q.filter));};
  const muteChat=chatDeny;
- if(!muteChat&&!registryOnly&&state.chatMemory?.length&&!conversationPolicy(e.question).reset)state.chatMemory=await ctx.within(db=>visibleMemory(db,state,e));
+ if(!muteChat&&!registryOnly&&state.chatMemory?.length)state.chatMemory=await ctx.within(db=>visibleMemory(db,state,e));
  // Previously published numbers are kept in a typed message-owned record,
  // never reconstructed by comparing Russian answer strings. New bank reads,
  // previously displayed results and user-authored topics are separate powers.
@@ -226,7 +229,7 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  if(userOnly&&!input.contextCandidate&&!muteChat&&previous&&previous.accessRevision===e.accessRevision&&state.chatMemory?.some(r=>r.id===previous.requestId)){
   const row=state.chatMemory.find(r=>r.id===previous.requestId)!;input.contextCandidate={kind:'previous_user_topic_not_bound',question:row.question};
  }
- const recall=!muteChat&&!registryOnly&&!priv.reset&&!hideWords?assembleRecall(state,e,{userOnly,allowPublished,periods:input.selectedPriorWindow?[]:input.periods,declinesLedger:declined||!!evidence.generic||!!evidence.unavailable,known:input.known,oldInputs:[...priorInputs.map(knownInput),...priorCalculation],readUserText:id=>ctx.within(async db=>{const r=(await db.query<{question:string}>('SELECT question FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2 AND id=$3 FOR KEY SHARE',[basis.ownerId,basis.chatId,id])).rows[0];if(!r)throw Error('DEPENDENCY_UNAVAILABLE');return r.question;}),link:ids=>ctx.within(db=>persistAgentLineage(db,basis,{transactionIds:[],fileIds:[],messageIds:ids}))}):undefined;
+ const recall=!muteChat&&!registryOnly&&!priv.forget&&!hideWords?assembleRecall(state,e,{userOnly,indexOnly:!declined&&(priv.reset||!!evidence.generic||!!evidence.unavailable),allowPublished,periods:input.selectedPriorWindow?[]:input.periods,declinesLedger:declined||!!evidence.generic||!!evidence.unavailable,known:input.known,oldInputs:[...priorInputs.map(knownInput),...priorCalculation],readUserText:id=>ctx.within(async db=>{const r=(await db.query<{question:string}>('SELECT question FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2 AND id=$3 FOR KEY SHARE',[basis.ownerId,basis.chatId,id])).rows[0];if(!r)throw Error('DEPENDENCY_UNAVAILABLE');return r.question;}),link:ids=>ctx.within(db=>persistAgentLineage(db,basis,{transactionIds:[],fileIds:[],messageIds:ids}))}):undefined;
  const inputSources=new Map<string,typeof input.known[number]>();
  const budgetScope=!input.privateReadsDeclined&&!registryOnly&&!input.inherited&&!input.inheritedBlocked&&!chatDeny?datedBudgetOffer(e):undefined;
  const tools=assembleAgentTools({basis,state,inputSources,knownForCalculation:input.known,recallAdapters:recall?.adapters,rememberRead,resolveSource:sourceResolver,priorCalculation,priorInputs,priorDisplayed,...(lateral?{planOnly:{question:e.question}}:{}),...(explicitProposal?{explicitProposal}:{}),environment:e,periodCandidates:input.selectedPriorWindow?[]:input.periods,issuedQueries:input.issuedQueries,within:ctx.within,calendar:ctx.calendar,questionDate:e.date,mixedSummary,allowHousehold:household,allowObligations:!input.privateReadsDeclined&&(household||registryOnly&&!Object.keys(e.global.filter).length)?true:undefined,allowHistory:!chatDeny&&!registryOnly&&!unresolvedScope&&!evidence.unavailable&&!evidence.generic&&(!!input.previous||/(?:предыдущ|прошл(?:ый|ого) расч[её]т)/iu.test(e.question)),

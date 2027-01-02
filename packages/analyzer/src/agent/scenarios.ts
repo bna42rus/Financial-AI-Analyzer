@@ -28,11 +28,14 @@ export function currentDerivation(id:string,facts:readonly AgentFact[]){
  // Emit only actual compatible triples, not a Cartesian product. A bounded
  // menu of proved pairs is a convenience, never evidence that other facts
  // or operations do not exist. The runtime repeats comparison and unit checks.
+ let overflow=false;const knownLeft=new Set<string>(),knownRight=new Set<string>(),knownOps=new Set<string>();
  const grouped=new Map<string,{ops:string[];left:string[];right:string[]}>();
  for(const op of ops)for(const a of facts){
-  const right=facts.filter(b=>provenRelation(a,b,op)).map(x=>x.ref).slice(0,24);if(!right.length)continue;
-  const k=JSON.stringify([op,right]);let group=grouped.get(k);if(!group){if(grouped.size>=18)continue;group={ops:[op],left:[],right};grouped.set(k,group);}if(group.left.length<24)group.left.push(a.ref);
+  const all=facts.filter(b=>provenRelation(a,b,op)).map(x=>x.ref);if(!all.length)continue;knownLeft.add(a.ref);all.forEach(r=>knownRight.add(r));knownOps.add(op);if(all.length>24)overflow=true;const right=all.slice(0,24);
+  const k=JSON.stringify([op,right]);let group=grouped.get(k);if(!group){if(grouped.size>=18){overflow=true;continue;}group={ops:[op],left:[],right};grouped.set(k,group);}if(group.left.length<24)group.left.push(a.ref);else overflow=true;
  }
+ // Validators still test the actual triple; a display cap must not make an eligible operand unreachable.
+ if(overflow)return shape({op:enumOf(knownOps),left:enumOf(knownLeft),right:enumOf(knownRight)});
  const forms=[...grouped.values()].map(v=>shape({op:enumOf(v.ops),left:enumOf(v.left),right:enumOf(v.right)}));return forms.length>1?{anyOf:forms}:forms[0]??null;
 }
 /** Caller proves comparability and shared basis for the particular decision.

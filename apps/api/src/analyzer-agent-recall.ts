@@ -42,7 +42,7 @@ export function verifiedNativeScenario(t:State['history'][number]|undefined,e:En
  }catch{return;}
 }
 const idSchema={type:'string',minLength:17,maxLength:17,pattern:'^m[a-f0-9]{16}$'};
-export function assembleRecall(state:State,e:Environment,opts:{userOnly?:boolean;allowPublished?:boolean;periods?:{period:{from?:string;through?:string}}[];declinesLedger:boolean;known:Known[];oldInputs:readonly NewFact[];readUserText?:(id:string)=>Promise<string>;link:(ids:string[])=>Promise<void>}){
+export function assembleRecall(state:State,e:Environment,opts:{indexOnly?:boolean;userOnly?:boolean;allowPublished?:boolean;periods?:{period:{from?:string;through?:string}}[];declinesLedger:boolean;known:Known[];oldInputs:readonly NewFact[];readUserText?:(id:string)=>Promise<string>;link:(ids:string[])=>Promise<void>}){
  const key=(msg:string)=>'m'+createHash('sha256').update(JSON.stringify([e.scope,e.requestId,msg])).digest('hex').slice(0,16);
  const book=recallRows(state,e,opts.declinesLedger,key,opts);
  if(!book)return;
