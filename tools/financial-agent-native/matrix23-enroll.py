@@ -1,4 +1,4 @@
-"""Bind TWO owner-invited and normally verified Test accounts to M23 only.
+"""Bind TWO owner-invited, specially labelled and normally verified staging QA accounts to M23 only.
 No invitation/OTP/mail/session table writes; no authentication override, no
 product quota changes. Seed only the eligible owner-confirmed blank books."""
 import json,os,re,stat,subprocess,sys,termios
@@ -26,10 +26,10 @@ def eligible_owner(io,ds,a):
  JOIN commerce.account_directory d ON d.user_id=u.id JOIN commerce.access_cycle c ON c.user_id=u.id
  JOIN commerce.manual_grant g ON g.user_id=u.id AND g.email=u.email
  WHERE lower(u.email)=convert_from(decode('%s','hex'),'UTF8') AND u.email_verified AND s.status='active' AND d.status='active'
- AND c.access_end>clock_timestamp() AND NOT c.indefinite AND g.access_type='Test' AND g.state='active'
+ AND c.access_end>clock_timestamp() AND NOT c.indefinite AND g.access_type IN ('Free','Test') AND g.state='active' AND g.term->>'kind' IN ('days','calendar_months','fixed')
  AND g.reason=convert_from(decode('%s','hex'),'UTF8');ROLLBACK;"""%(address,reason)
  result=io.diag.run(['/usr/bin/docker','exec','-i',io.diag.database(),'sh','-c','exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d finance_staging -Atq'],q).strip()
- need(re.fullmatch(r'[A-Za-z0-9_-]{1,256}',result),'MATRIX_ACTIVE_VERIFIED_DEDICATED_TEST_INVITATION_REQUIRED');return result
+ need(re.fullmatch(r'[A-Za-z0-9_-]{1,256}',result),'MATRIX_VERIFIED_DEDICATED_QA_INVITATION_REQUIRED');return result
 def sign_in(io,a):
  jar={};run='00000000-0000-4000-8000-000000000001'
  def call(method,path):return io.bridge.bridge_http({'op':'http','method':method,'path':path},run,set(),a,jar,lambda _:need(False,'MATRIX_ENROLLMENT_NO_PAID_ROUTE'))

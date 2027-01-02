@@ -9182,7 +9182,7 @@ def run(cmd,q):
 m=runpy.run_path(sys.argv[1]);m['eligible_owner'](N(diag=N(run=run,database=lambda:'fixture')),sys.argv[2],dict(email=sys.argv[3],password='only-test',dataSet=sys.argv[2],chatSlots=1))`,py,ds,user],{encoding:'utf8'});
  await pg.owner.query("UPDATE commerce.access_cycle SET indefinite=false,access_end=now()+interval '7 days' WHERE user_id='first'");await pg.owner.query("INSERT INTO commerce.manual_grant(id,email,term,access_type,quota_policy,reason,creator,state,user_id,activated_at) VALUES('manual:synthetic-matrix-test','first@example.test','{\"kind\":\"days\",\"count\":7}','Test','{\"source\":\"override\",\"limit\":5000}','CashNeuro M23: standard_ledger','qa','active','first',now())");
  const ids=async(ds:string,email='first@example.test')=>{const rs=await pg.owner.query(sql(ds,email)) as unknown as {rows:{id:string}[]}[];return rs.flatMap(x=>x.rows).map(x=>x.id);};
- assert.deepEqual(await ids('standard_ledger'),['first']);assert.deepEqual(await ids('credit_ledger'),[]);assert.deepEqual(await ids('standard_ledger','second@example.test'),[]);
+ assert.deepEqual(await ids('standard_ledger'),['first']);await pg.owner.query("UPDATE commerce.manual_grant SET access_type='Free' WHERE id='manual:synthetic-matrix-test'");assert.deepEqual(await ids('standard_ledger'),['first']);assert.deepEqual(await ids('credit_ledger'),[]);assert.deepEqual(await ids('standard_ledger','second@example.test'),[]);
  await pg.owner.query("UPDATE identity.auth_user SET email_verified=false WHERE id='first'");assert.deepEqual(await ids('standard_ledger'),[]);
 });
 test('M23X: intact two-turn scope cannot be spliced, reordered or transferred',async()=>{
