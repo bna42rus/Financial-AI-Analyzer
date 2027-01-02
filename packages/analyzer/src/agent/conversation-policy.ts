@@ -12,7 +12,11 @@ export function conversationPolicy(question:string){
  // A refusal is a unilateral veto, never a positive ledger grant. A request
  // limited explicitly to no NEW lookup can still cite a result shown in this chat.
  const broad=/(?:не (?:используй|использовать|учитывай)|без использования|забудь|игнорируй|не бери)[^.!?;]{0,35}(?:мои|моих|личн|прошл|истори|выписк|операци|данн)|без (?:моих |личных )?(?:финансовых |личных )?данных/iu.test(s);
- const oldShown=/(?:уже (?:показан|опубликован|увиден)|из (?:прошлого|предыдущего|твоего) ответ|ранее показан|не (?:читай|открывай|запрашивай)[^.!?;]{0,26}(?:заново|снова|повторно)|без (?:нового|повторного|новых) (?:чтен|обращен|запрос|чтений))/iu.test(s);
+ // Repetition qualifies the rejected READ, not the previously published answer.
+ // Match within a single clause, independent of whether the adverb precedes
+ // its object. A separate broad "do not use my data" veto still wins below.
+ const declinedRepeat=s.split(/[.!?;:]/u).some(part=>/(?:^|\s)(?:заново|повторно|снова)(?:\s|$)/u.test(part)&&new RegExp(privateN,'u').test(part)&&/не (?:открывай|читай|запрашивай|смотри)(?:те)?(?:\s|$)/u.test(part));
+ const oldShown=declinedRepeat||/(?:уже (?:показан|опубликован|увиден)|из (?:прошлого|предыдущего|твоего) ответ|ранее показан|не (?:читай|открывай|запрашивай)[^.!?;]{0,26}(?:заново|снова|повторно)|без (?:нового|повторного|новых) (?:чтен|обращен|запрос|чтений))/iu.test(s);
  const hidePublished=broad||deny&&!oldShown&&!declineReadMode;
  const hideUserWords=broad&&/(?:личн[а-я]*|финансов[а-я]*|мо[а-я]*) (?:финансов[а-я]* |личн[а-я]* )?данн|мо[яиюе] информаци/u.test(s);
  const turnOnly=deny&&!broad&&!/(?:\/без-операций|(?:больше|никогда|вообще|впредь|всегда|запрещаю|до (?:моего|отдельного)|во всем чате|в этом чате))/u.test(s);

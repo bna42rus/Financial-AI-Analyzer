@@ -1,3 +1,5 @@
+import {canonicalArgs,finiteEnum,FormatIssue,parameterFormatHint,parameterFormats} from './parameter-format.ts';
+import {calculatorCapabilities} from '../calculators.ts';
 import {claimsSchema,decodeClaims,type ClaimScope,type ClaimRelation,type Boundary} from './claim-wire.ts';
 // The public prompt is smaller than the durable canonical action. Defaults
 // add protocol metadata only, never economic intent, operands or filters.
@@ -29,9 +31,9 @@ export function actionSchema(entries:readonly Entry[],missing:readonly string[],
    return {type:'object',additionalProperties:false,required:['tool','args'],properties:{tool:fieldFrom([e.tool]),args}};});
   forms.push({type:'object',additionalProperties:false,required:['kind','calls'],properties:{kind:fieldFrom(['tools']),calls:{type:'array',minItems:1,maxItems:maxCalls,items:{anyOf:choices}}}});
  }
- return forms.length===1?forms[0]:{anyOf:forms};
+ return forms.length===1?forms[0]:{...(canRead&&entries.length?{description:parameterFormatHint,'x-input-formats':parameterFormats}:{}),anyOf:forms};
 }
-import {referenceSlot as operand,quotedSlot} from './operand-modes.ts';
+import {referenceSlot as operand,quotedSlot,nullableScalar} from './operand-modes.ts';
 // A required slot stays required. It takes the literal's ORIGINAL type or
 // exactly one typed reference in that same slot, not a second bindings list.
 export function calculatorWireSchema(raw:unknown,choices?:ReadonlyMap<string,readonly string[]>,locked:Readonly<Record<string,string>>={}){
@@ -43,9 +45,10 @@ export function calculatorWireSchema(raw:unknown,choices?:ReadonlyMap<string,rea
   if(k==='formulaOutput')return [k,fieldFrom(['percent'])]; // dimensional outputs are inferred by the native expression engine
   if(!operand(k))return [k,cited.has(k)?quotedSlot(v):v];
   if(locked[k])return [k,{type:'object',properties:{ref:fieldFrom([locked[k]!])},required:['ref'],additionalProperties:false}];
+  const nonNull=nullableScalar(v as Parameters<typeof nullableScalar>[0]);
   const curr=choices?.get(k)??[],symbolic={type:'string',pattern:'^c[1-9][0-9]{0,3}\\.[a-z][a-z0-9_]{0,40}$'};
   const ref=choices?{anyOf:[...(curr.length?[fieldFrom(curr)]:[]),symbolic]}:{type:'string',pattern:'^(?:f[1-9][0-9]{0,3}|c[1-9][0-9]{0,3}\\.[a-z][a-z0-9_]{0,40})$'};
-  return [k,{anyOf:[...(cited.has(k)?[quotedSlot(v)]:[v]),{type:'object',properties:{ref},required:['ref'],additionalProperties:false}]}];
+  return [k,{anyOf:[...(cited.has(k)?[quotedSlot(nonNull??v),...(nonNull?[{type:'null'}]:[])]:[v]),{type:'object',properties:{ref},required:['ref'],additionalProperties:false}]}];
  }))};
 }
 function finishWithQuestion(raw:Obj,scope:AgentActionScope){
@@ -112,18 +115,31 @@ export function modelAction(raw:unknown,scope:AgentActionScope,catalog:Catalog,s
   const tool=entry.tool,desc=catalog.find(t=>t.id===tool);if(!desc)throw new WireIssue({code:'AGENT_TOOL_UNAVAILABLE',path:path+'.tool'});
   let args=entry.args;let bindings=Object.hasOwn(entry,'bindings')?entry.bindings:[];
   if(tool==='calculator.run'&&obj(args)){
+   if(typeof args.kind==='string')args={...args,kind:finiteEnum('kind',args.kind,calculatorCapabilities.map(k=>k.kind))};
+  }
+  if(tool==='calculator.run'&&obj(args)){
    const literals:Obj={},inline:{targetField:string;factRef:string}[]=[],sources:{field:string;quote:string;conditional?:boolean}[]=[];
    const native=schema(tool,typeof args.kind==='string'?args.kind:undefined) as {properties?:{sourceEvidence?:{items?:{properties?:{field?:{enum?:string[]}}}}}};
    const offered=new Set(native?.properties?.sourceEvidence?.items?.properties?.field?.enum??[]);
    for(const [k,v] of Object.entries(args)){
     if(operand(k)&&obj(v)&&keys(v,['ref'])&&typeof v.ref==='string')inline.push({targetField:k,factRef:v.ref});
     else if(offered.has(k)&&obj(v)&&Object.hasOwn(v,'quote')&&Object.hasOwn(v,'value')){
-     if(!keys(v,['value','quote','conditional'])||typeof v.quote!=='string'||!v.quote.trim()||v.quote.length>180||v.conditional!==undefined&&typeof v.conditional!=='boolean')issue('AGENT_CALC_SOURCE_SHAPE',path+'.args.'+k,tool);
-     literals[k]=v.value;sources.push({field:k,quote:v.quote as string,...(typeof v.conditional==='boolean'?{conditional:v.conditional}:{})});
+     if(!keys(v,['value','quote','conditional','unit'])||typeof v.quote!=='string'||!v.quote.trim()||v.quote.length>180||v.conditional!==undefined&&typeof v.conditional!=='boolean')issue('AGENT_CALC_SOURCE_SHAPE',path+'.args.'+k,tool);
+     literals[k]=Object.hasOwn(v,'unit')?{value:v.value,unit:v.unit}:v.value;sources.push({field:k,quote:v.quote as string,...(typeof v.conditional==='boolean'?{conditional:v.conditional}:{})});
     }else literals[k]=v;
    }
-   if(sources.length){if(Object.hasOwn(args,'sourceEvidence'))issue('AGENT_CALC_SOURCE_MODE_CONFLICT',path+'.args.sourceEvidence',tool);literals.sourceEvidence=sources;}
-   if(inline.length){if(Object.hasOwn(entry,'bindings'))issue('AGENT_BINDING_CONFLICT',path+'.bindings',tool);bindings=inline;}
+   if(sources.length){
+    const old=Object.hasOwn(args,'sourceEvidence')?args.sourceEvidence:[];if(!Array.isArray(old)||old.some(e=>!obj(e)||!keys(e,['field','quote','conditional'])||typeof e.field!=='string'||typeof e.quote!=='string'||e.conditional!==undefined&&typeof e.conditional!=='boolean'))issue('AGENT_CALC_SOURCE_MODE_CONFLICT',path+'.args.sourceEvidence',tool);
+    const merged=[...old as {field:string;quote:string;conditional?:boolean}[]];
+    for(const s of sources){const same=merged.find(o=>o.field===s.field);if(same&&(same.quote!==s.quote||!!same.conditional!==!!s.conditional))issue('AGENT_CALC_SOURCE_MODE_CONFLICT',path+'.args.sourceEvidence',tool);if(!same)merged.push(s);}
+    literals.sourceEvidence=merged;
+   }
+   if(inline.length){
+    if(!Array.isArray(bindings))issue('AGENT_BINDING_CONFLICT',path+'.bindings',tool);
+    const merged=[...bindings as unknown[]];for(const b of inline){const prior=merged.find(o=>obj(o)&&o.targetField===b.targetField);
+     if(prior&&(!obj(prior)||!keys(prior,['targetField','factRef'])||prior.factRef!==b.factRef))issue('AGENT_BINDING_CONFLICT',path+'.bindings',tool);if(!prior)merged.push(b);}
+    bindings=merged;
+   }
    args=literals;
   }
   if(!Array.isArray(bindings)||Object.hasOwn(entry,'bindings')&&tool!=='calculator.run')issue('AGENT_BINDING_CONFLICT',path+'.bindings',tool);
@@ -132,6 +148,7 @@ export function modelAction(raw:unknown,scope:AgentActionScope,catalog:Catalog,s
   try{
    if(!obj(args))issue('AGENT_ARGUMENT_OBJECT_REQUIRED',path+'.args',tool);
    const s=(schema(tool,tool==='calculator.run'&&typeof (args as Obj).kind==='string'?(args as Obj).kind as string:undefined)??{}) as {properties?:Obj;required?:string[]};
+   try{args=canonicalArgs(tool,args,s);call.args=args;}catch(e){if(e instanceof FormatIssue)throw new WireIssue({code:e.message,path:path+'.'+e.path,tool,expected:[e.expected]});throw e;}
    if(s.properties){const expected=Object.keys(s.properties);
     const unexpected=Object.keys(args as Obj).find(k=>!expected.includes(k)),missing=s.required?.find(k=>!Object.hasOwn(args as Obj,k)&&!(bindings as unknown[]).some(b=>obj(b)&&b.targetField===k));
     // Never echo arbitrary model-provided names: only recognisable common wire mistakes.

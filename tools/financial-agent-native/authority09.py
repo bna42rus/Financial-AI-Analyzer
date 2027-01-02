@@ -22,12 +22,12 @@ def grade(case,ix,t,o):
 def verify_previous(m,io,marker):
  return checked_predecessor(m,io,marker,BASE,'route08.py','route08.json','471d9340a18db352fe0f855dc865bf8ae62c4a1420ceb53607381ff8bdcadb86','field-v1/diag-field-07/campaign.json',PREV_SPENT,24,86521057024,CAP)
 
-def checked_predecessor(m,io,marker,base,module,corpus,pin,parent,expected_spent,expected_calls,cumulative,cap,failed_cases=frozenset(),not_sent=frozenset()):
+def checked_predecessor(m,io,marker,base,module,corpus,pin,parent,expected_spent,expected_calls,cumulative,cap,failed_cases=frozenset(),not_sent=frozenset(),parent_base=None):
  check=lambda b:m.need(b,'AGENT_ROUTE_PREDECESSOR_NOT_VERIFIED');F=m.load(m.q.with_name(module));f=m.STATE/base/F.PACKAGE/F.TRIAL/'campaign.json';st=json.loads(m.read(f))
  check(marker==dict(closed=True,trialPath=str(f)) and not st['blocked'] and st['sha']==base and (st['package'],st['trial'],st['slots'],st['capRub'])==(F.PACKAGE,F.TRIAL,3,F.CAP) and st['price']==io.price and st['manifest']==io.meta['manifestSha256'])
  raw=m.read(io.home/'tools/financial-agent-native'/corpus);check(m.sha(raw)==st['questionCorpusSha256']==pin)
  old=json.loads(raw)['datasets'];expected={(ds,c['id'],i+1):t['text'] for ds,cases in old.items() for c in cases for i,t in enumerate(c['turns'])}
- pf=m.STATE/F.BASE/parent
+ pf=m.STATE/(parent_base if parent_base is not None else F.BASE)/parent
  check(st['previous']['journalSha256']==m.sha(m.read(pf)))
  check(F.verify_previous(m,io,dict(closed=True,trialPath=str(pf)))==st['previous'])
  found=set();skipped=set();ids=set();spent=calls=0

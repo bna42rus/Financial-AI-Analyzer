@@ -1,3 +1,4 @@
+import {quantity} from './parameter-format.ts';
 import {calculatorCapabilities,calculatorRublesMinor} from '../calculators.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
 import {registeredScalarValue} from '../next/clarification-scalars.ts';
@@ -28,6 +29,10 @@ function witnesses(field:string,kind:string,unit:Unit,quote:string){
  const q=foldSource(quote),hits:(string|number|boolean)[]=[];
  const add=(x:unknown)=>{if(typeof x==='boolean'||typeof x==='number'||typeof x==='string')hits.push(x);};
  const own=registeredScalarValue(kind,field,q,true);add(own);
+ // A complete independently typed source literal should mean exactly the
+ // same here as on the incoming wire. No extracting a convenient substring
+ // or promoting a naked number into a new personal amount.
+ if(/[\p{L}%₽]/u.test(q)&&['RUB','percent','months','days','count'].includes(unit))try{add(quantity(q,unit==='RUB'?'rubles':unit as 'percent'|'months'|'days'|'count','quote'));}catch{/* not a complete scalar */}
  if(unit==='months'){
   const re=/(?<![\p{L}\p{N}.,+-])(?:(\d{1,4}|[а-я]+(?:[- ](?:один|два|три|четыре|пять|шесть|семь|восемь|девять))?)\s+)?(месяц(?:а|ев|у|ем|ами|ах)?|мес\.?|год(?:а|у|ом)?|лет)(?!\p{L})/giu;
   for(const m of q.matchAll(re)){let n=m[1]&&/^\d+$/u.test(m[1])?Number(m[1]):m[1]?spokenInteger(m[1]!):null;

@@ -1,3 +1,4 @@
+import {civilDay,rangeKey} from '../../../packages/analyzer/src/agent/parameter-format.ts';
 /** A source-declared scope is separate from the user's purpose. The model can
  * select an exact read even when no local grammar owns the requested answer.
  * No transaction rows, balances, identities from model output, global-filter
@@ -7,7 +8,7 @@ import {independentReportClauses} from '../../../packages/analyzer/src/next/inde
 import {conceptDialogue} from '../../../packages/analyzer/src/next/concept-dialogue.ts';
 import {localLoanTerms} from '../../../packages/analyzer/src/local-plan.ts';
 import {datedMeasureOffer} from './analyzer-dated-measure.ts';
-import {periodFacts} from '../../../packages/analyzer/src/next/period.ts';
+import {periodFacts,periodExpression} from '../../../packages/analyzer/src/next/period.ts';
 import {readCapability,type Query} from '../../../packages/analyzer/src/registry.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {amountMeaning} from '../../../packages/analyzer/src/next/amount-bound-evidence.ts';
@@ -92,18 +93,46 @@ export function selectableRead(e:Environment,state:State,x:ExtraEntities,body:st
  * broader query. This affordance itself exports no catalog and reads no rows. */
 type AtomicReadArgs={metric:'expenses'|'income';period:string;bank?:string;category?:string;merchant?:string;account?:string;amount?:string;kind?:string;grouping?:'none'|'category'};
 type EvidenceTerm=string|{literal:string;quote:string};
-export type SourceReadArgs=Omit<AtomicReadArgs,'metric'|'period'|'bank'|'category'|'merchant'|'account'|'amount'|'kind'>&{metric:Query['metric'];reportClause?:string;period:EvidenceTerm}&Partial<Record<'bank'|'category'|'merchant'|'account'|'amount'|'kind',EvidenceTerm>>;
+type DatesTerm=EvidenceTerm|{from:string;through:string;quote?:string};
+export type SourceReadArgs=Omit<AtomicReadArgs,'metric'|'period'|'bank'|'category'|'merchant'|'account'|'amount'|'kind'>&{metric:Query['metric'];reportClause?:string;period:DatesTerm}&Partial<Record<'bank'|'category'|'merchant'|'account'|'amount'|'kind',EvidenceTerm>>;
 const literalTerm={type:'string',minLength:1,maxLength:125};
 const sourceTerm={anyOf:[literalTerm,{type:'object',properties:{literal:literalTerm,quote:{type:'string',minLength:1,maxLength:300}},required:['literal','quote'],additionalProperties:false}]};
 export const sourceReadSchema={type:'object',additionalProperties:false,required:['metric','period'],properties:{
  metric:{type:'string',enum:[...readCapability.metrics]},reportClause:{type:'string',minLength:1,maxLength:420},grouping:{type:'string',enum:['none','category']},
- ...Object.fromEntries(['period','bank','category','merchant','account','amount','kind'].map(k=>[k,sourceTerm]))}};
+ period:{anyOf:[...sourceTerm.anyOf,{type:'object',additionalProperties:false,properties:{from:literalTerm,through:literalTerm,quote:{type:'string',minLength:1,maxLength:300}},required:['from','through']}]},
+ ...Object.fromEntries(['bank','category','merchant','account','amount','kind'].map(k=>[k,sourceTerm]))}};
 /** Certified independent user clauses. They propose capabilities, never select the answer.
  * A local glossary/calculator must consume each companion clause; anything else remains unresolved. */
 export function independentScopeClauses(q:string){
  if(conversationPolicy(q).deny)return [];
  const cs=independentReportClauses(q)??[];
  return cs.filter((c,i)=>cs.indexOf(c)===cs.lastIndexOf(c)&&cs.every((o,j)=>i===j||!!conceptDialogue(o)||!!localLoanTerms(o)));
+}
+// The input's representation is not the permission: compare resolved civil
+// boundaries against ONE independently established interval. Preserve the
+// original source literal for later scope/filter checks. An explicit evidence
+// quote must still uniquely overlap/contain that actual period in this clause.
+function boundPeriod(e:Environment,term:DatesTerm){
+ let ps;try{ps=periodFacts(e.question,e.date,e.global.filter);}catch{return;}
+ if(ps.length!==1)return;const src=ps[0]!,target=src.period;
+ if(!target.from||!target.through||sourceOccurrences(src.source,e.question).length!==1)return;
+ const citation=typeof term==='string'?undefined:term.quote;
+ if(citation!==undefined&&(sourceOccurrences(citation,e.question).length!==1||
+    !(sourceOccurrences(src.source,citation).length===1||sourceOccurrences(citation,src.source).length===1)))return;
+ if(citation!==undefined&&!sourceOccurrences(src.source,citation).length){
+  try{if(!isExactPeriodLiteral(citation,e.date,e.global.filter))return;const c=periodExpression(citation,citation,e.date,e.global.filter);if(c.from!==target.from||c.through!==target.through)return;}catch{return;}
+ }
+ let period:{from?:string;through?:string};
+ if(typeof term==='object'&&'from'in term){period={from:civilDay(term.from),through:civilDay(term.through)};}
+ else{
+  const v=(typeof term==='string'?term:term.literal).trim();
+  if(v===src.source)return src;
+  const range=rangeKey(v)?.split('/');
+  if(range){period={from:range[0],through:range[1]};}
+  else if(civilDay(v)){period={from:civilDay(v),through:civilDay(v)};}
+  else{try{if(!isExactPeriodLiteral(v,e.date,e.global.filter))return;period=periodExpression(v,v,e.date,e.global.filter);}catch{return;}}
+ }
+ return period.from===target.from&&period.through===target.through?src:undefined;
 }
 export function fromSourceSelection(e:Environment,state:State,x:ExtraEntities,modelArgs:SourceReadArgs):SelectionResult{
  // Distinguish the evidence clause from the actual lookup operand. Never
@@ -115,25 +144,28 @@ export function fromSourceSelection(e:Environment,state:State,x:ExtraEntities,mo
  // nested quotes, personal scenarios and unexplained prose are never dropped.
  if(conversationPolicy(e.question).deny||e.ledgerPartialRoles?.length||x.overflow)return unresolved('scope_not_bound');
  if(modelArgs.reportClause){
-  if(!independentScopeClauses(e.question).includes(modelArgs.reportClause))return unresolved('independent_scope_not_proved');
-  e={...e,question:modelArgs.reportClause};
+  const strip=(v:string)=>foldSource(v).replace(/[.!?]+$/u,'').trimEnd(),matches=independentScopeClauses(e.question).filter(c=>strip(c)===strip(modelArgs.reportClause!));
+  if(matches.length!==1)return unresolved('independent_scope_not_proved');
+  e={...e,question:matches[0]!};
  }
  if(!modelArgs.bank&&!modelArgs.category&&!modelArgs.account&&!modelArgs.merchant){
   if(modelArgs.amount||modelArgs.kind)return unresolved('filter_combination_not_bound');
   if(modelArgs.grouping==='category')return unresolved('grouping_not_bound_to_aggregate_grant');
-  const term=modelArgs.period,literal=typeof term==='string'?term:term.literal;
-  if(typeof term!=='string'&&(sourceOccurrences(term.quote,e.question).length!==1||sourceOccurrences(literal,term.quote).length!==1))return unresolved('source_literal_not_in_quote');
-  let ps;try{ps=periodFacts(e.question,e.date,e.global.filter);}catch{return unresolved('period_year_unresolved');}
-  if(ps.length!==1||ps[0]!.source!==literal)return unresolved('period_not_bound');
-  const offered=datedMeasureOffer(e,ps);if(!offered||offered.query.metric!==modelArgs.metric||mentionedLedgerScopeOptions(e,x).length)return unresolved('explicit_metric_and_scope_required');
+  const actual=boundPeriod(e,modelArgs.period);if(!actual)return unresolved('period_not_bound');
+  const offered=datedMeasureOffer(e,[actual]);if(!offered||offered.query.metric!==modelArgs.metric||mentionedLedgerScopeOptions(e,x).length)return unresolved('explicit_metric_and_scope_required');
   return {kind:'selected',options:[{...offered,query:readCapability.parse({...offered.query,grouping:modelArgs.grouping??'none'})}]};
  }
  if(modelArgs.metric!=='expenses'&&modelArgs.metric!=='income')return unresolved('named_metric_not_supported');
- const args:AtomicReadArgs={metric:modelArgs.metric,period:'',...(modelArgs.grouping?{grouping:modelArgs.grouping}:{})};
- for(const k of ['period','bank','category','merchant','account','amount','kind'] as const){
+ const actual=boundPeriod(e,modelArgs.period);if(!actual)return unresolved('period_not_bound');
+ const args:AtomicReadArgs={metric:modelArgs.metric,period:actual.source,...(modelArgs.grouping?{grouping:modelArgs.grouping}:{})};
+ for(const k of ['bank','category','merchant','account','amount','kind'] as const){
   const v=modelArgs[k];if(!v)continue;
   if(typeof v==='string')args[k]=v;
-  else if(v&&typeof v.literal==='string'&&typeof v.quote==='string'&&sourceOccurrences(v.quote,e.question).length===1&&sourceOccurrences(v.literal,v.quote).length===1)args[k]=v.literal;
+  else if(v&&typeof v.literal==='string'&&typeof v.quote==='string'&&sourceOccurrences(v.quote,e.question).length===1){
+   if(sourceOccurrences(v.literal,v.quote).length===1)args[k]=v.literal;
+   else if(k==='amount'&&amountMeaning(v.quote,true)&&JSON.stringify(amountMeaning(v.literal,true))===JSON.stringify(amountMeaning(v.quote,true)))args[k]=v.quote;
+   else return unresolved('source_literal_not_in_quote');
+  }
   else return unresolved('source_literal_not_in_quote');
  }
  const full=readEnvelope(e.question)?.body??e.question,display=scalarDisplayClause(full);

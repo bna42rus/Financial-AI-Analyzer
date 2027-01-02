@@ -1,4 +1,4 @@
-import {citationFields,sourcesFor} from '../../../packages/analyzer/src/agent/operand-modes.ts';
+import {citationFields,sourcesFor,percentageField} from '../../../packages/analyzer/src/agent/operand-modes.ts';
 import {foldSource,sourceOccurrences} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {sourceReadSchema,type SourceReadArgs,type SelectionResult} from './analyzer-agent-selection.ts';
 import {knownInput,type Known} from '../../../packages/analyzer/src/agent/context.ts';
@@ -42,7 +42,7 @@ export function assembleAgentTools(input:Input){
  const requestOperand=(f:AgentFact,field:string,kind:string):boolean=>{
   const question=input.environment?.question,k=input.inputSources?.get(f.ref);
   if(!question||!k||!['unassignedMoney','unassignedPercent'].includes(k.field)||f.sourceKind!=='user'||f.meaning!=='input'||f.coverage!=='exact'||f.bindKind||f.bindFields?.length||k.conditional||k.estimate||f.unit!==k.unit||f.value!==k.value)return false;
-  if(!(/^\w+Rubles$/u.test(field)&&k.unit==='money'||/^\w+Percent$/u.test(field)&&k.unit==='percent'))return false;
+  if(!(/^\w+Rubles$/u.test(field)&&k.unit==='money'||percentageField(field)&&k.unit==='percent'))return false;
   const occurs=sourceOccurrences(k.quote,question);if(occurs.length!==1)return false;
   const span=occurs[0]!,known=input.knownForCalculation??[];
   if(known.some(v=>v.unit===k.unit&&(v.field===field&&v.value!==k.value||v.field!==field&&v.field!=='unassignedMoney'&&sourceOccurrences(v.quote,question).some(x=>x.start<span.end&&span.start<x.end))))return false;

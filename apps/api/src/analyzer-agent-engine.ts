@@ -1,3 +1,4 @@
+import {percentageField} from '../../../packages/analyzer/src/agent/operand-modes.ts';
 import {independentScopeClauses} from './analyzer-agent-selection.ts';
 import {datedMeasureOffer,datedBudgetOffer} from './analyzer-dated-measure.ts';
 import {selectorBody,selectableRead,fromSourceSelection,type SourceReadArgs} from './analyzer-agent-selection.ts';
@@ -24,7 +25,8 @@ import {agentVersion} from '../../../packages/analyzer/src/agent/contracts.ts';
 import {prepareAgentContext,knownInput,consultationIntent} from '../../../packages/analyzer/src/agent/context.ts';
 import {runAgentLoop} from '../../../packages/analyzer/src/agent/loop.ts';
 import {adviceText,describeParts,type AgentMemo,type AgentTurnResult} from '../../../packages/analyzer/src/agent/answer.ts';
-import {calculateFinancial,calculatorRublesMinor} from '../../../packages/analyzer/src/calculators.ts';
+import {canonicalArgs} from '../../../packages/analyzer/src/agent/parameter-format.ts';
+import {calculateFinancial,calculatorRublesMinor,calculatorCapabilities} from '../../../packages/analyzer/src/calculators.ts';
 import {sectionFacts} from '../../../packages/analyzer/src/report.ts';
 import {registryVersion,type Query} from '../../../packages/analyzer/src/registry.ts';
 import {localLoanTerms} from '../../../packages/analyzer/src/local-plan.ts';
@@ -252,7 +254,7 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
     // an agent-only formula must carry the exact native definition or use a
     // registered comparison/calculator instead.
     const expected=proveExpressionDefinition(e.question)?.input;
-    const canonical=(o:object)=>{const a={...o} as Record<string,unknown>;if(a.formulaOutput==='number')delete a.formulaOutput;return canonicalFinancial(a);};
+    const canonical=(o:object)=>{const a={...o} as Record<string,unknown>;if(a.formulaOutput==='number')delete a.formulaOutput;return canonicalFinancial(canonicalArgs('calculator.run',a,calculatorCapabilities.find(c=>c.kind==='financial_expression')!.schema));};
     if(!expected||canonical(expected)!==canonical(args))throw new TypeError('AGENT_FORMULA_OPERAND_UNPROVED');
    }
    // Locked roles keep their own meaning. A scalar without a verified input
@@ -269,7 +271,7 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
     if(known&&['money','percent'].includes(known.unit)&&calculatorRublesMinor(v)!==known.value)throw new TypeError('AGENT_LOCKED_VALUE_CONFLICT');
     if(cited?.has(k))continue;
     if((goalFields.has(k)||k==='principalRubles')&&!known)throw new TypeError('AGENT_PERSONAL_VALUE_UNCONFIRMED');
-    if((k.endsWith('Percent')||k.endsWith('Rubles'))&&!known&&calculatorRublesMinor(v)!=='0')throw new TypeError('AGENT_USE_VERIFIED_OR_SCENARIO_FACT');
+    if((percentageField(k)||k.endsWith('Rubles'))&&!known&&calculatorRublesMinor(v)!=='0')throw new TypeError('AGENT_USE_VERIFIED_OR_SCENARIO_FACT');
    }
    return 'conditional';
   },comparable:provenRelation});

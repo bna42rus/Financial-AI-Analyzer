@@ -1,3 +1,4 @@
+import {percentageField} from './operand-modes.ts';
 import {canonicalFinancial} from '../next/financial-equality.ts';
 import {calculateFinancial,calculatorCapabilities,parseCalculatorInput} from '../calculators.ts';
 import {sectionFacts} from '../report.ts';
@@ -128,7 +129,7 @@ function boundValue(f:AgentFact,target:string,requestRaw=false){
  if(target==='months'||target.endsWith('Months')){
   if(f.unit!=='months'||!/^\d{1,4}$/u.test(f.value))invalid('AGENT_BINDING_UNIT');return Number(f.value);
  }
- if(!target.endsWith('Rubles')&&!target.endsWith('Percent')||f.unit!==(target.endsWith('Rubles')?'money':'percent'))invalid('AGENT_BINDING_UNIT');
+ if(!target.endsWith('Rubles')&&!percentageField(target)||f.unit!==(target.endsWith('Rubles')?'money':'percent'))invalid('AGENT_BINDING_UNIT');
  const n=BigInt(f.value),a=n<0n?-n:n;return (n<0n?'-':'')+String(a/100n)+'.'+String(a%100n).padStart(2,'0');
 }
 export function availableOperands(facts:readonly AgentFact[],kind:string,requestOperand?:RequestOperand){
