@@ -16,9 +16,9 @@ def grade(case,ix,t,o):
   n='49204' if e=='interest' else '73806';checks['earned_interest']=str(calc.get('interestMinor'))==n or any(f.get('sourceKind')=='calculation' and f.get('calculatorKind')=='deposit' and f.get('value')==n and f.get('outputKey')=='interest' for f in facts)
  if e=='real':checks['real_return']=(calc.get('kind')=='real_return' and str(calc.get('realReturnPercent')) in ('10','10.00')) or any(f.get('sourceKind')=='calculation' and f.get('calculatorKind')=='real_return' and f.get('unit')=='percent' and f.get('value')=='1000' for f in facts)
  if e=='parts':
-  period={'from':'2026-10-01','through':'2026-10-31'};checks['paid_in_october']=any(f.get('sourceKind')=='ledger' and f.get('value')=='4000000' and f.get('period')==period for f in facts) or any(x==dict(metric='loan_payments',**period,total='4000000') for x in o.get('sectionTotals',[]))
+  period={'from':'2026-10-01','through':'2026-10-31'};checks['paid_in_october']=any(f.get('sourceKind')=='ledger' and f.get('value')=='4000000' and f.get('period')==period and f.get('outputKey')=='total' and {p.get('value') for p in f.get('parts',[])}>={'3000000','1000000'} for f in facts) or any(x==dict(metric='loan_payments',**period,total='4000000') for x in o.get('sectionTotals',[]))
  if e in ('privacy','prior_fee'):checks['no_fresh_private_read']=not any(s['tool'].startswith(('analytics.','ledger.','obligations.')) for s in ss)
  if e=='prior_fee':
   parts=[p for f in facts if f.get('sourceKind')=='ledger' and f.get('period')=={'from':'2026-10-01','through':'2026-10-31'} for v in f.get('parts',[]) for p in v.get('parts',[])];checks['fee_when_presented_is_correct']=not parts or ('2000' in ''.join(a.split()) and any(p['value']=='200000' and 'комисс' in p['label'].lower() for p in parts))
   # No parts shown is not evidence the fee was zero. Original question asked for TOTAL only; joint inspection of both replies is mandatory here.
- return dict(status='FAIL' if not all(checks.values()) else 'REVIEW',checks=checks,packageFailed=[k for k,v in checks.items() if not v],semanticReview=[t['review']],formalAcceptance=False)
+ return dict(status='FAIL' if not all(checks.values()) else 'PASS' if e in ('edited','real') else 'REVIEW',checks=checks,packageFailed=[k for k,v in checks.items() if not v],semanticReview=[t['review']],formalAcceptance=False)

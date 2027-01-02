@@ -1,4 +1,4 @@
-import {canonicalArgs,finiteEnum,FormatIssue,parameterFormatHint,parameterFormats} from './parameter-format.ts';
+import {canonicalArgs,finiteEnum,FormatIssue,logicalValue,parameterFormatHint,parameterFormats} from './parameter-format.ts';
 import {calculatorCapabilities} from '../calculators.ts';
 import {claimsSchema,decodeClaims,type ClaimScope,type ClaimRelation,type Boundary} from './claim-wire.ts';
 // The public prompt is smaller than the durable canonical action. Defaults
@@ -124,12 +124,14 @@ export function modelAction(raw:unknown,scope:AgentActionScope,catalog:Catalog,s
    for(const [k,v] of Object.entries(args)){
     if(operand(k)&&obj(v)&&keys(v,['ref'])&&typeof v.ref==='string')inline.push({targetField:k,factRef:v.ref});
     else if(offered.has(k)&&obj(v)&&Object.hasOwn(v,'quote')&&Object.hasOwn(v,'value')){
-     if(!keys(v,['value','quote','conditional','unit'])||typeof v.quote!=='string'||!v.quote.trim()||v.quote.length>180||v.conditional!==undefined&&typeof v.conditional!=='boolean')issue('AGENT_CALC_SOURCE_SHAPE',path+'.args.'+k,tool);
-     literals[k]=Object.hasOwn(v,'unit')?{value:v.value,unit:v.unit}:v.value;sources.push({field:k,quote:v.quote as string,...(typeof v.conditional==='boolean'?{conditional:v.conditional}:{})});
-    }else literals[k]=v;
+     const cond=Object.hasOwn(v,'conditional')?logicalValue(v.conditional):undefined;
+     if(!keys(v,['value','quote','conditional','unit'])||typeof v.quote!=='string'||!v.quote.trim()||v.quote.length>180||Object.hasOwn(v,'conditional')&&typeof cond!=='boolean')issue('AGENT_CALC_SOURCE_SHAPE',path+'.args.'+k,tool);
+     literals[k]=Object.hasOwn(v,'unit')?{value:v.value,unit:v.unit}:v.value;sources.push({field:k,quote:v.quote as string,...(typeof cond==='boolean'?{conditional:cond}:{})});
+    }else if(k==='sourceEvidence'&&Array.isArray(v)){literals[k]=v.map(e=>obj(e)&&Object.hasOwn(e,'conditional')&&typeof logicalValue(e.conditional)==='boolean'?{...e,conditional:logicalValue(e.conditional)}:e);}
+    else literals[k]=v;
    }
    if(sources.length){
-    const old=Object.hasOwn(args,'sourceEvidence')?args.sourceEvidence:[];if(!Array.isArray(old)||old.some(e=>!obj(e)||!keys(e,['field','quote','conditional'])||typeof e.field!=='string'||typeof e.quote!=='string'||e.conditional!==undefined&&typeof e.conditional!=='boolean'))issue('AGENT_CALC_SOURCE_MODE_CONFLICT',path+'.args.sourceEvidence',tool);
+    const old=Object.hasOwn(literals,'sourceEvidence')?literals.sourceEvidence:[];if(!Array.isArray(old)||old.some(e=>!obj(e)||!keys(e,['field','quote','conditional'])||typeof e.field!=='string'||typeof e.quote!=='string'||e.conditional!==undefined&&typeof e.conditional!=='boolean'))issue('AGENT_CALC_SOURCE_MODE_CONFLICT',path+'.args.sourceEvidence',tool);
     const merged=[...old as {field:string;quote:string;conditional?:boolean}[]];
     for(const s of sources){const same=merged.find(o=>o.field===s.field);if(same&&(same.quote!==s.quote||!!same.conditional!==!!s.conditional))issue('AGENT_CALC_SOURCE_MODE_CONFLICT',path+'.args.sourceEvidence',tool);if(!same)merged.push(s);}
     literals.sourceEvidence=merged;

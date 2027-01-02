@@ -68,7 +68,7 @@ export function quantity(value:unknown,d:Dimension,path:string):string|number{
  const a=out<0?-out:out,frac=(a%100n).toString().padStart(2,'0').replace(/0+$/u,'');return (out<0n?'-':'')+(a/100n).toString()+(frac?'.'+frac:'');
 }
 export function civilDay(v:unknown):string|undefined{
- if(typeof v!=='string')return;const s=v.trim(),iso=/^([1-9]\d{3})-(\d{2})-(\d{2})$/u.exec(s),ru=/^(\d{1,2})\.(\d{1,2})\.([1-9]\d{3})$/u.exec(s);
+ if(typeof v!=='string')return;const s=v.trim(),iso=/^(\d{4})-(\d{2})-(\d{2})$/u.exec(s),ru=/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/u.exec(s);
  if(!iso&&!ru)return;const r=iso?iso[0]!:ru![3]+'-'+ru![2]!.padStart(2,'0')+'-'+ru![1]!.padStart(2,'0');
  const n=Date.parse(r+'T00:00:00Z');return Number.isFinite(n)&&new Date(n).toISOString().slice(0,10)===r?r:undefined;
 }
@@ -77,8 +77,21 @@ export function rangeKey(v:unknown):string|undefined{
  const ends=record(v)&&safeKeys(v,['from','through'])?[v.from,v.through]:typeof v==='string'?/^\s*(\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4})\s*(?:[/—–]|\.\.|\s-\s)\s*(\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4})\s*$/u.exec(v)?.slice(1):undefined;
  if(!ends)return;const from=civilDay(ends[0]),through=civilDay(ends[1]);return from&&through&&from<=through?from+'/'+through:undefined;
 }
-const boolean=(v:unknown):unknown=>{if(typeof v==='boolean')return v;if(typeof v!=='string'&&v!==0&&v!==1)return;const n=key(String(v));return Object.hasOwn(bools,n)?bools[n]:undefined;};
+export const logicalValue=(v:unknown):unknown=>{if(typeof v==='boolean')return v;if(typeof v!=='string'&&v!==0&&v!==1)return;const n=key(String(v));return Object.hasOwn(bools,n)?bools[n]:undefined;};
 const enumKey=(v:string)=>key(v).replace(/[ -]+/gu,'_');
+const operators:Readonly<Record<string,string>>={gt:'>',gte:'≥',lt:'<',lte:'≤',eq:'='};
+/** Canonicalize a typed threshold only if it still carries BOTH its operator
+ * and its cited source. An exact-cent equivalence of result sets does not
+ * turn >=1000.01 into >1000, and a missing operator never defaults to =. */
+export function boundEncoding(v:unknown,path='args.amount'):{literal:string;quote:string}|undefined{
+ if(!record(v)||!Object.hasOwn(v,'op'))return;
+ if(!safeKeys(v,['op','value','through','unit','quote'])||typeof v.op!=='string'||typeof v.quote!=='string'||!v.quote.trim()||v.quote.length>300||!Object.hasOwn(v,'value')||
+    (v.op==='range')!==Object.hasOwn(v,'through')||v.op!=='range'&&!Object.hasOwn(operators,v.op))return fault(path,'op, exact amount, original quote');
+ const n=(x:unknown)=>String(quantity(Object.hasOwn(v,'unit')?{value:x,unit:v.unit}:x,'rubles',path));
+ const lo=n(v.value);if(lo.startsWith('-'))return fault(path,'nonnegative amount');
+ if(v.op==='range'){const hi=n(v.through);return {literal:'от '+lo+' ₽ до '+hi+' ₽',quote:v.quote};}
+ return {literal:operators[v.op]+' '+lo+' ₽',quote:v.quote};
+}
 const symbolic=new Set('kind order view metric grouping payment rounding deductibleKind strategy exitKind intervalUnit dayRule instrument couponTreatment returnBasis residency mode agency planCoverage certainty repeat scope settlementMode interestTreatment closePolicy capitalizationType closeCapitalization dayBasis accrualRounding availabilityBasis formulaOperation formulaOutput op product topic currency topics[]'.split(' '));
 const pay:Record<string,string>={аннуитетный:'annuity',аннуитет:'annuity',дифференцированный:'differentiated'};
 export function finiteEnum(k:string,s:string,allowed:readonly unknown[]){if(!symbolic.has(k))return s;const n=enumKey(s),canonical=k==='payment'&&Object.hasOwn(pay,n)?pay[n]:n;const v=allowed.filter(x=>typeof x==='string'&&enumKey(x)===canonical);return v.length===1?v[0]:s;}
@@ -88,6 +101,17 @@ const unitMap:Record<string,Dimension>={RUB:'rubles',percent:'percent',months:'m
 /** Normalize only intended scalar positions before the existing native checks.
  * Unknown keys and shapes are left for closed-schema rejection, never stripped. */
 export function canonicalArgs(tool:string,input:unknown,schema:unknown):unknown{
+ function forField(value:unknown,field:string,d:Dimension,path:string){
+  const monthly=/^monthly[A-Z].*Rubles$/u.test(field),annual=/^annual[A-Z].*Percent$/u.test(field);
+  if(typeof value==='string'){
+   if(monthly)value=value.replace(/(?:\s+в месяц|\s*\/\s*(?:мес\.?|месяц|month))$/iu,'');
+   else if(annual)value=value.replace(/(?:\s+годовых|\s+per year|\s*\/\s*(?:год|year))$/iu,'');
+  }else if(record(value)&&safeKeys(value,['value','unit'])&&typeof value.unit==='string'){
+   if(monthly&&/^(?:RUB|₽)\/(?:month|месяц|мес\.?)$/iu.test(value.unit))value={value:value.value,unit:'RUB'};
+   else if(annual&&/^(?:%|percent)\/(?:year|год)$/iu.test(value.unit))value={value:value.value,unit:'percent'};
+  }
+  return quantity(value,d,path);
+ }
  function node(v:unknown,s:ParamShape,k:string,path:string,depth:number):unknown{
   if(!s||depth>12||passthrough.has(k))return v;
   if(s.anyOf){const results:unknown[]=[];let err:unknown;for(const arm of s.anyOf){try{const y=node(v,arm,k,path,depth+1);if(matches(y,arm)&&!results.some(x=>JSON.stringify(x)===JSON.stringify(y)))results.push(y);}catch(x){err=x;}}
@@ -122,22 +146,23 @@ export function canonicalArgs(tool:string,input:unknown,schema:unknown):unknown{
    }
    for(const [f,sub]of Object.entries(s.properties)){if(!Object.hasOwn(fields,f))continue;
     if((f==='value'||f==='amount')&&out[f]!==fields[f])continue;
+    if(f==='amount'&&tool==='ledger.select'&&record(fields[f])&&Object.hasOwn(fields[f] as MapValue,'op')){out[f]=boundEncoding(fields[f],path+'.amount');continue;}
     if(f==='value'&&tool==='scenario.assume'&&typeof fields.field==='string'&&(/(?:Rubles|Percent)$/u.test(fields.field)||fields.field==='months')){out[f]=String(quantity(fields[f],fields.field==='months'?'months':decimalType(fields.field)!,path+'.value'));continue;}
-    if(f==='value'&&tool==='history.revise'&&typeof fields.unit==='string'&&Object.hasOwn(unitMap,fields.unit)){out[f]=quantity(fields[f],unitMap[fields.unit]!,path+'.value');continue;}
+    if(f==='value'&&tool==='history.revise'&&typeof fields.unit==='string'&&Object.hasOwn(unitMap,fields.unit)){out[f]=forField(fields[f],String(fields.field),unitMap[fields.unit]!,path+'.value');continue;}
     if(f==='value'&&tool==='history.revise'&&fields.unit==='enum'&&fields.field==='payment'&&typeof fields[f]==='string'){out[f]=finiteEnum('payment',fields[f] as string,['annuity','differentiated']);continue;}
-    if(f==='value'&&tool==='history.revise'&&fields.unit==='boolean'){out[f]=boolean(fields[f])??fields[f];continue;}
+    if(f==='value'&&tool==='history.revise'&&fields.unit==='boolean'){out[f]=logicalValue(fields[f])??fields[f];continue;}
     out[f]=node(fields[f],sub,f,path+'.'+f,depth+1);
    }return out;
   }
   if(s.type==='integer')return quantity(v,integralType(k),path);
-  if(s.type==='boolean')return boolean(v)??v;
+  if(s.type==='boolean')return logicalValue(v)??v;
   if(s.type==='string'){
    if(s.enum?.length&&s.enum.every(x=>typeof x==='string'&&civilDay(x)===x)&&['date','asOf','from','through'].includes(k)){const day=civilDay(v);return day&&s.enum.includes(day)?day:v;}
    if(k==='window'&&s.enum){const n=rangeKey(v);if(n&&s.enum.includes(n))return n;if(typeof v==='string'&&s.enum.includes(enumKey(v)))return enumKey(v);}
    if(k==='currency'&&s.pattern==='^[A-Z]{3}$'&&typeof v==='string'&&/^[A-Za-z]{3}$/u.test(v.trim()))return v.trim().toUpperCase();
    if(s.enum&&typeof v==='string')return finiteEnum(k,v,s.enum);
    if(s.pattern==='^\\d{4}-\\d{2}-\\d{2}$'||s.pattern==='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')return civilDay(v)??fault(path,'civil date: YYYY-MM-DD or DD.MM.YYYY');
-   const d=decimalType(k);if(d&&s.pattern&&matches('1.25',s))return quantity(v,d,path);
+   const d=decimalType(k);if(d&&s.pattern&&matches('1.25',s))return forField(v,k,d,path);
   }return v;
  }
  return node(input,schema as ParamShape,'','args',0);

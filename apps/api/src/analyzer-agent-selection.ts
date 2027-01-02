@@ -1,4 +1,4 @@
-import {civilDay,rangeKey} from '../../../packages/analyzer/src/agent/parameter-format.ts';
+import {boundEncoding,civilDay,rangeKey} from '../../../packages/analyzer/src/agent/parameter-format.ts';
 /** A source-declared scope is separate from the user's purpose. The model can
  * select an exact read even when no local grammar owns the requested answer.
  * No transaction rows, balances, identities from model output, global-filter
@@ -26,7 +26,7 @@ const norm=(x:string)=>foldSource(x).replace(/^«(.*)»$/u,'$1');
  * evidence: accept only an owner-directed operation without constraints, or
  * use the whole original as the filter. The answer still sees the original. */
 export function selectorBody(q:string){
- if(q.length>720||/[\n{}<>]/u.test(q)||conversationPolicy(q).deny)return;
+ if(q.length>720||/[\n{}<>]/u.test(q.replace(/(?:<=|>=|<|>)(?=\s*\+?\d)/gu,''))||conversationPolicy(q).deny)return;
  const raw=readEnvelope(q)?.body??q.trim(),m=/^(?:(.{1,100}?)\s*[.!?;]\s*)?(?:моя выборка|выборка|фильтры?|условия отбора)\s*:\s*(.+)$/iu.exec(raw);
  if(m){
   if(m[1]&&!/^(?:разбери|проанализируй|сравни|объясни|оцени|проверь|покажи)(?:те)?\s+(?:мои |эти )?(?:траты|расходы|поступления|доходы|операции|платежи|доли|категории)(?: по категориям)?$/iu.test(m[1]))return;
@@ -52,8 +52,9 @@ export function selectableRead(e:Environment,state:State,x:ExtraEntities,body:st
    used.add(role);Object.assign(filter,delta);return true;
   };
   const p=norm(part);
-  if(/^(?:(?:не (?:дороже|дешевле|больше|меньше|выше|ниже)|строго|свыше|ниже|выше|дороже|дешевле|от|до|ровно)\s|[≤≥=])/u.test(p)&&amountMeaning(part,true)){
-   const a=amountMeaning(part,true)!,low=BigInt(a.low),min=['gt','gte','eq','range'].includes(a.kind)?String(low+(a.kind==='gt'?1n:0n)):null,max=['lt','lte','eq','range'].includes(a.kind)?String(a.kind==='range'?BigInt(a.high!):low-(a.kind==='lt'?1n:0n)):null;
+  const bound=amountMeaning(part,true);
+  if(bound){
+   const a=bound,low=BigInt(a.low),min=['gt','gte','eq','range'].includes(a.kind)?String(low+(a.kind==='gt'?1n:0n)):null,max=['lt','lte','eq','range'].includes(a.kind)?String(a.kind==='range'?BigInt(a.high!):low-(a.kind==='lt'?1n:0n)):null;
    if(max&&BigInt(max)<0n||!add('amount',{amountBasis:'absolute_operation',...(min?{amountFrom:min}:{}),...(max?{amountThrough:max}:{})}))return unresolved('filter_combination_not_bound');
    labels.push(part);continue;
   }
@@ -94,13 +95,15 @@ export function selectableRead(e:Environment,state:State,x:ExtraEntities,body:st
 type AtomicReadArgs={metric:'expenses'|'income';period:string;bank?:string;category?:string;merchant?:string;account?:string;amount?:string;kind?:string;grouping?:'none'|'category'};
 type EvidenceTerm=string|{literal:string;quote:string};
 type DatesTerm=EvidenceTerm|{from:string;through:string;quote?:string};
-export type SourceReadArgs=Omit<AtomicReadArgs,'metric'|'period'|'bank'|'category'|'merchant'|'account'|'amount'|'kind'>&{metric:Query['metric'];reportClause?:string;period:DatesTerm}&Partial<Record<'bank'|'category'|'merchant'|'account'|'amount'|'kind',EvidenceTerm>>;
+type AmountPredicate={op:'gt'|'gte'|'lt'|'lte'|'eq'|'range';value:string|number;through?:string|number;unit?:string;quote:string};
+export type SourceReadArgs=Omit<AtomicReadArgs,'metric'|'period'|'bank'|'category'|'merchant'|'account'|'amount'|'kind'>&{metric:Query['metric'];reportClause?:string;period:DatesTerm;amount?:EvidenceTerm|AmountPredicate}&Partial<Record<'bank'|'category'|'merchant'|'account'|'kind',EvidenceTerm>>;
 const literalTerm={type:'string',minLength:1,maxLength:125};
 const sourceTerm={anyOf:[literalTerm,{type:'object',properties:{literal:literalTerm,quote:{type:'string',minLength:1,maxLength:300}},required:['literal','quote'],additionalProperties:false}]};
 export const sourceReadSchema={type:'object',additionalProperties:false,required:['metric','period'],properties:{
  metric:{type:'string',enum:[...readCapability.metrics]},reportClause:{type:'string',minLength:1,maxLength:420},grouping:{type:'string',enum:['none','category']},
  period:{anyOf:[...sourceTerm.anyOf,{type:'object',additionalProperties:false,properties:{from:literalTerm,through:literalTerm,quote:{type:'string',minLength:1,maxLength:300}},required:['from','through']}]},
- ...Object.fromEntries(['bank','category','merchant','account','amount','kind'].map(k=>[k,sourceTerm]))}};
+ amount:{anyOf:[...sourceTerm.anyOf,{type:'object',properties:{op:{type:'string',enum:['gt','gte','lt','lte','eq','range']},value:literalTerm,through:literalTerm,unit:{type:'string',enum:['RUB','kopecks']},quote:{type:'string',minLength:1,maxLength:300}},required:['op','value','quote'],additionalProperties:false}]},
+ ...Object.fromEntries(['bank','category','merchant','account','kind'].map(k=>[k,sourceTerm]))}};
 /** Certified independent user clauses. They propose capabilities, never select the answer.
  * A local glossary/calculator must consume each companion clause; anything else remains unresolved. */
 export function independentScopeClauses(q:string){
@@ -159,9 +162,9 @@ export function fromSourceSelection(e:Environment,state:State,x:ExtraEntities,mo
  const actual=boundPeriod(e,modelArgs.period);if(!actual)return unresolved('period_not_bound');
  const args:AtomicReadArgs={metric:modelArgs.metric,period:actual.source,...(modelArgs.grouping?{grouping:modelArgs.grouping}:{})};
  for(const k of ['bank','category','merchant','account','amount','kind'] as const){
-  const v=modelArgs[k];if(!v)continue;
+  const term=modelArgs[k];if(!term)continue;const v=k==='amount'?(boundEncoding(term)??term):term;
   if(typeof v==='string')args[k]=v;
-  else if(v&&typeof v.literal==='string'&&typeof v.quote==='string'&&sourceOccurrences(v.quote,e.question).length===1){
+  else if(v&&'literal'in v&&typeof v.literal==='string'&&typeof v.quote==='string'&&sourceOccurrences(v.quote,e.question).length===1){
    if(sourceOccurrences(v.literal,v.quote).length===1)args[k]=v.literal;
    else if(k==='amount'&&amountMeaning(v.quote,true)&&JSON.stringify(amountMeaning(v.literal,true))===JSON.stringify(amountMeaning(v.quote,true)))args[k]=v.quote;
    else return unresolved('source_literal_not_in_quote');
@@ -173,15 +176,15 @@ export function fromSourceSelection(e:Environment,state:State,x:ExtraEntities,mo
  const src=display?.body??full;
  if(src.length>720||conversationPolicy(e.question).deny||/["«»“”{}\n]/u.test(src))return unresolved('scope_not_bound');
  if(!args.bank&&!args.category&&!args.account&&!args.merchant)return unresolved('named_filter_required');
- let clean=src.toLowerCase().replace(/ё/gu,'е');
+ let clean=foldSource(src);
  if(!isExactPeriodLiteral(args.period,e.date)||args.amount&&!amountMeaning(args.amount,true)||args.kind&&!/^(?:только )?покупки$/iu.test(args.kind))return unresolved('unbound_source_condition');
  const spans:{at:number;end:number}[]=[],parts:string[]=[];
  // Verify placement/separation as well as presence ("банк" inside another
  // word or an amount inside a quoted name is not an independently usable span).
  for(const k of ['category','bank','merchant','account','period','kind','amount'] as const){
   const v=args[k];if(!v)continue;
-  const key=v.trim().toLowerCase().replace(/ё/gu,'е'),at=clean.indexOf(key);
-  if(key!==v.toLowerCase().replace(/ё/gu,'е')||at<0||clean.indexOf(key,at+1)>=0||/[\p{L}\p{N}]/u.test(clean[at-1]??' ')||/[\p{L}\p{N}]/u.test(clean[at+key.length]??' ')||/[;,!?\n]/u.test(key.replace(/(?<=\d),(?=\d)/gu,'.')))return unresolved('scope_not_bound');
+  const key=foldSource(v),at=clean.indexOf(key);
+  if(at<0||clean.indexOf(key,at+1)>=0||/[\p{L}\p{N}]/u.test(clean[at-1]??' ')||/[\p{L}\p{N}]/u.test(clean[at+key.length]??' ')||/[;,!?\n]/u.test(key.replace(/(?<=\d),(?=\d)/gu,'.')))return unresolved('scope_not_bound');
   if(k==='bank'||k==='category'||k==='account'||k==='merchant'){
    const prefix=clean.slice(0,at).trimEnd().replace(/[:=]$/u,'').trimEnd();
    const written=/(?:^|\s)(банк(?:у|е)?|(?:под)?категори(?:я|ю|и)|магазин(?:у|е)?|счет(?:у|е)?|карт(?:е|а)|продавца)$/u.exec(prefix)?.[1];
