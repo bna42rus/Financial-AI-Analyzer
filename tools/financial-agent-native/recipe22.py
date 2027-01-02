@@ -20,5 +20,6 @@ def grade(case,ix,t,o):
  if e in ('two','second'):
   expected={'30000','72000'} if e=='two' else {'108000'};proof={str(f.get('value')) for f in facts if f.get('sourceKind')=='calculation' and f.get('calculatorKind')=='deposit' and f.get('outputKey')=='interest'}
   if calc.get('kind')=='deposit':proof.add(str(calc.get('interestMinor')))
+  proof.update(str(v.get('value')) for section in o.get('sectionCalculations',[]) if section.get('kind')=='deposit' for v in section.get('metrics',[]) if v.get('metric')=='interest' and v.get('unit')=='money')
   checks['published_interest']=expected.issubset(proof)
  return dict(status='FAIL' if not all(checks.values()) else 'PASS' if e in ('edited','real') else 'REVIEW',checks=checks,packageFailed=[k for k,v in checks.items() if not v],semanticReview=[t['review']],formalAcceptance=False)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Owner-facing M20 launcher. Never guess the previous release, buy an old
+# Owner-facing M22 launcher. Never guess the previous release, buy an old
 # campaign, or wait in the paid worker on an interactive shell/terminal.
 set -Eeuo pipefail; umask 077
 repo=${1:?};sha=${2:?};tree=${3:?}
