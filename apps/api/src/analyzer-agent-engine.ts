@@ -1,3 +1,4 @@
+import {independentScopeClauses} from './analyzer-agent-selection.ts';
 import {datedMeasureOffer,datedBudgetOffer} from './analyzer-dated-measure.ts';
 import {selectorBody,selectableRead,fromSourceSelection,type SourceReadArgs} from './analyzer-agent-selection.ts';
 import {assembleRecall,visibleMemory} from './analyzer-agent-recall.ts';
@@ -87,7 +88,12 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  if(evidence.refusePersonal){input.known=input.known.filter(k=>k.quote&&e.question.includes(k.quote));input.unassigned=input.unassigned.filter(k=>k.quote&&e.question.includes(k.quote));input.previous=null;input.contextCandidate=null;input.issuedQueries.length=0;}
  const sourceByRole=new Map(input.known.map(k=>[k.field,k]));
  const goalFields=new Set(['targetRubles','initialRubles','monthlyIncomeRubles','monthlyExpensesRubles','priceRubles']);
- const namedSelf=/(?:\bмой\b|(?:^|[^\p{L}])мо[ияеюё][йих]? (?:расход|доход|категори|сч[её]т|бюджет|истори)|по моим|на мо[её]м|у меня|в мо(?:ем|ём|ей)|по моим данным)/iu.test(e.question);
+ // Quoted operands may narrow an already authorized selection. Quoted speech
+ // is not the speaker granting access to their account. Keep the original
+ // untouched for the model, binding and explicit negative privacy policy.
+ const authorityText=e.question.replace(/`{3}[\s\S]*?(?:`{3}|$)|«[^»]*(?:»|$)|“[^”]*(?:”|$)|"[^"]*(?:"|$)|`[^`]*(?:`|$)/gu,' ');
+ const directEvidence=authorityText===e.question?evidence:evidencePlan(authorityText);
+ const namedSelf=/(?:\bмой\b|(?:^|[^\p{L}])мо[ияеюё][йих]? (?:расход|доход|категори|сч[её]т|бюджет|истори)|по моим|на мо[её]м|у меня|в мо(?:ем|ём|ей)|по моим данным)/iu.test(authorityText);
  const definition=/^(?:расскажи[, ]+)?(?:что (?:такое|так[ио]е|знач(?:ит|ат)|означа(?:ет|ют))|чем отлич|объясни(?:те)? (?:что|смысл|разниц)|как (?:вообще )?работа)/iu.test(e.question.trim());
   const stockFlowConcept=/(поступлен|оборот|доход)/iu.test(e.question)&&/(остат[ок]|баланс|лежат|сейчас на сч)/iu.test(e.question)&&/(можно ли считать|одно и то же|чем отлич|разниц|равн)/iu.test(e.question)&&!/(сколько|посчитай|покажи мои операции|рассчитай)/iu.test(e.question);
  const registryOnly=conversationPolicy(e.question).onlyObligations&&!input.privateReadsDeclined;
@@ -98,8 +104,8 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  // model explicitly links the topic on the actual scoped read.
  const retainedNarrowGrant=!!input.inherited&&!input.previous&&!input.inheritedBlocked&&!unresolvedScope&&!!state.agentLast?.selection&&!!prepareAgentContext(e,state.agentLast,lockedQuery,false).previous;
  const scopedHistory=(!!input.previous||retainedNarrowGrant)&&!!state.agentLast?.facts?.some(f=>f.sourceKind==='ledger');
- const personalEvidence=namedSelf||evidence.personal||/(?:посмотр|проверь|покаж)[а-яё]* (?:мо[июихей]+ )?(?:запис|истори|операци)|по (?:моим )?(?:операциям|выписк)/iu.test(e.question);
- const needsPrivate=!registryOnly&&!evidence.positionCheck&&!withoutPriorScope&&!evidence.unavailable&&!evidence.generic&&!stockFlowConcept&&(!definition||personalEvidence)&&(scopedHistory||personalEvidence||!!lockedQuery||ledgerContextSignal(e.question)&&input.periodKnown||evidence.personalGoal&&!input.known.length&&!input.unassigned.length);
+ const personalEvidence=namedSelf||directEvidence.personal||/(?:посмотр|проверь|покаж)[а-яё]* (?:мо[июихей]+ )?(?:запис|истори|операци)|по (?:моим )?(?:операциям|выписк)/iu.test(authorityText);
+ const needsPrivate=!registryOnly&&!evidence.positionCheck&&!withoutPriorScope&&!evidence.unavailable&&!evidence.generic&&!stockFlowConcept&&(!definition||personalEvidence)&&(scopedHistory||personalEvidence||!!lockedQuery||ledgerContextSignal(authorityText)&&input.periodKnown||directEvidence.personalGoal&&!input.known.length&&!input.unassigned.length);
  // The model's access to a full, owner-bound, literal selection does not
  // depend on a trigger word for an expense report. This only reads a bounded
  // directory. A generic answer never prefills amounts or household evidence.
@@ -167,16 +173,19 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  const explicitProposal=explicitAdvisoryProposal(e,state);
  // A model-elected aggregate is neither a household directory nor an
  // exploratory ledger scope: no automatic read, balances, details or IDs.
- const lateral= !input.privateReadsDeclined&&!registryOnly&&!input.calendarUnresolved&&!unresolvedScope&&!needsPrivate&&!lockedQuery&&!e.ledgerPartialRoles?.length&&!household&&!qualified&&!input.inheritedBlocked&&!evidence.unavailable&&!evidence.generic&&!evidence.positionCheck&&!stockFlowConcept&&!definition&&!state.agentLast?.selection&&!Object.keys(e.global.filter).length&&!input.periodKnown&&wholePlanCandidate(e.question)&&!mentionedLedgerScopeOptions(e,{banks:e.ownedBankIds?[...e.ownedBankIds]:[],merchants:[],overflow:false}).length;
+ const lateral= !input.privateReadsDeclined&&!registryOnly&&!input.calendarUnresolved&&!unresolvedScope&&!needsPrivate&&!lockedQuery&&!e.ledgerPartialRoles?.length&&!household&&!qualified&&!input.inheritedBlocked&&!evidence.unavailable&&!evidence.generic&&!evidence.positionCheck&&!stockFlowConcept&&!definition&&!state.agentLast?.selection&&!Object.keys(e.global.filter).length&&!input.periodKnown&&wholePlanCandidate(authorityText)&&!mentionedLedgerScopeOptions(e,{banks:e.ownedBankIds?[...e.ownedBankIds]:[],merchants:[],overflow:false}).length;
  // A conceptual follow-up cannot promote unrestricted ledger, but it also
  // cannot erase an independently requested summary in an already provable period.
  // No automatic read, borrowing a prior selection, individual row, account or raw balance.
- const clauses=evidence.positionCheck||stockFlowConcept?independentReportClauses(e.question):null;
+ const independentScopes=!input.privateReadsDeclined&&!registryOnly&&!input.inherited&&!unresolvedScope&&!input.inheritedBlocked&&!input.selectedPriorWindow&&!e.ledgerPartialRoles?.length?independentScopeClauses(e.question):[];
+ const independentBudget=independentScopes.flatMap(question=>datedBudgetOffer({...e,question})??[]);const explicitSchedule=independentScopes.some(q=>conversationPolicy(q).onlyObligations);
+ const clauses=evidence.positionCheck||stockFlowConcept?independentReportClauses(e.question):independentScopes;
+
  const scopedClauses=clauses?.filter(c=>asksOwnedRead(c,input.periods.length===1?input.periods[0]!.source:'')&&!evidencePlan(c).positionCheck);const independentRead=scopedClauses?.length===1?scopedClauses[0]:undefined;
  let mixedSummary=false;
  if(independentRead&&
     !needsPrivate&&!input.privateReadsDeclined&&!chatDeny&&!registryOnly&&!withoutPriorScope&&!lockedQuery&&!qualified&&!state.agentLast?.selection&&
-    !e.ledgerPartialRoles?.length&&!evidence.unavailable&&!evidence.generic&&!input.selectedPriorWindow&&input.periods.length===1&&
+    !e.ledgerPartialRoles?.length&&(!evidence.unavailable&&!evidence.generic||independentScopes.includes(independentRead))&&!input.selectedPriorWindow&&input.periods.length===1&&
     !Object.keys(e.global.filter).length&&independentRead.includes(input.periods[0]!.source)&&!/[0-9«»"'“”]/u.test(independentRead.replace(input.periods[0]!.source,''))&&
     !/(?:банк|категори|магазин|контрагент|счет[ау]|карт[еуы]|поставщик|дороже|дешевле|кроме|исключ|только|лишь|вместо|огранич)/iu.test(e.question)&&!blockedLiteralReason(e)){
     const x=await ctx.within(db=>extraEntityNames(db,basis.ownerId,e.question));mixedSummary=!x.overflow&&!mentionedLedgerScopeOptions(e,x).length;
@@ -209,13 +218,14 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  const performed=new Map<string,Query['filter']>();
  const rememberRead=(q:Query)=>{if(!Object.keys(q.filter).some(k=>!['from','through'].includes(k)))return;performed.set(canonicalFinancial(q.filter),structuredClone(q.filter));};
  const muteChat=chatDeny;
- if(!muteChat&&!registryOnly&&state.chatMemory?.length)state.chatMemory=await ctx.within(db=>visibleMemory(db,state,e));
+
  // Previously published numbers are kept in a typed message-owned record,
  // never reconstructed by comparing Russian answer strings. New bank reads,
  // previously displayed results and user-authored topics are separate powers.
  const priv=conversationPolicy(e.question),declined=input.privateReadsDeclined;
  const hideSaved=priv.hidePublished||declined&&!priv.deny&&(previous?.privateFactsDeclined??true);
  const hideWords=priv.hideUserWords||declined&&!priv.deny&&(previous?.privateWordsDeclined??false);
+ if(!muteChat&&!registryOnly&&!priv.forget&&!hideWords&&state.chatMemory?.length)state.chatMemory=await ctx.within(db=>visibleMemory(db,state,e));
  const allowPublished=!hideSaved&&!hideWords&&!registryOnly&&!lockedQuery&&!unresolvedScope&&!input.calendarUnresolved&&!evidence.generic&&(!evidence.unavailable||declined);
  const userOnly=declined&&!hideWords;
  // Pre-M17 signed memos lack emitted-part metadata. Keep their old exact
@@ -231,8 +241,8 @@ export async function executeAgentTurn(ctx:NextStoreContext,local:Intent|undefin
  }
  const recall=!muteChat&&!registryOnly&&!priv.forget&&!hideWords?assembleRecall(state,e,{userOnly,indexOnly:!declined&&(priv.reset||!!evidence.generic||!!evidence.unavailable),allowPublished,periods:input.selectedPriorWindow?[]:input.periods,declinesLedger:declined||!!evidence.generic||!!evidence.unavailable,known:input.known,oldInputs:[...priorInputs.map(knownInput),...priorCalculation],readUserText:id=>ctx.within(async db=>{const r=(await db.query<{question:string}>('SELECT question FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2 AND id=$3 FOR KEY SHARE',[basis.ownerId,basis.chatId,id])).rows[0];if(!r)throw Error('DEPENDENCY_UNAVAILABLE');return r.question;}),link:ids=>ctx.within(db=>persistAgentLineage(db,basis,{transactionIds:[],fileIds:[],messageIds:ids}))}):undefined;
  const inputSources=new Map<string,typeof input.known[number]>();
- const budgetScope=!input.privateReadsDeclined&&!registryOnly&&!input.inherited&&!input.inheritedBlocked&&!chatDeny?datedBudgetOffer(e):undefined;
- const tools=assembleAgentTools({basis,state,inputSources,knownForCalculation:input.known,recallAdapters:recall?.adapters,rememberRead,resolveSource:sourceResolver,priorCalculation,priorInputs,priorDisplayed,...(lateral?{planOnly:{question:e.question}}:{}),...(explicitProposal?{explicitProposal}:{}),environment:e,periodCandidates:input.selectedPriorWindow?[]:input.periods,issuedQueries:input.issuedQueries,within:ctx.within,calendar:ctx.calendar,questionDate:e.date,mixedSummary,allowHousehold:household,allowObligations:!input.privateReadsDeclined&&(household||registryOnly&&!Object.keys(e.global.filter).length)?true:undefined,allowHistory:!chatDeny&&!registryOnly&&!unresolvedScope&&!evidence.unavailable&&!evidence.generic&&(!!input.previous||/(?:предыдущ|прошл(?:ый|ого) расч[её]т)/iu.test(e.question)),
+ const budgetScope=!input.privateReadsDeclined&&!registryOnly&&!input.inherited&&!input.inheritedBlocked&&!chatDeny?(datedBudgetOffer(e)??(independentBudget.length===1?independentBudget[0]:undefined)):undefined;
+ const tools=assembleAgentTools({basis,state,inputSources,knownForCalculation:input.known,recallAdapters:recall?.adapters,rememberRead,resolveSource:sourceResolver,priorCalculation,priorInputs,priorDisplayed,...(lateral?{planOnly:{question:e.question}}:{}),...(explicitProposal?{explicitProposal}:{}),environment:e,periodCandidates:input.selectedPriorWindow?[]:input.periods,issuedQueries:input.issuedQueries,within:ctx.within,calendar:ctx.calendar,questionDate:e.date,mixedSummary,allowHousehold:household,allowObligations:!input.privateReadsDeclined&&(household||(registryOnly||explicitSchedule)&&!Object.keys(e.global.filter).length)?true:undefined,allowHistory:!chatDeny&&!registryOnly&&!unresolvedScope&&!evidence.unavailable&&!evidence.generic&&(!!input.previous||/(?:предыдущ|прошл(?:ый|ого) расч[её]т)/iu.test(e.question)),
   budgetScope,allowBudget:budgetScope?r=>r.names?.length===1&&r.names[0]===budgetScope.name&&r.date===budgetScope.date&&!r.relatedMonth:household?()=>true:undefined,reference:true,...(web&&policy.maxExternalRequests?{web:{config:web,deadline,maxTransfers:policy.maxExternalRequests}}:{}),scenarios:true,guard:async()=>ctx.within(async()=>basis),
   keepLineage:async(l,db)=>{await persistAgentLineage(db,basis,l);for(const id of l.transactionIds)deps.add(id);},
   ground:(args,c,cited)=>{

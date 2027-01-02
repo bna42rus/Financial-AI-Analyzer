@@ -82,7 +82,11 @@ if [[ $mode == update-and-targeted-choice || $mode == update-and-targeted-audit 
   (cd "$b";pnpm install --frozen-lockfile --ignore-scripts;VITE_API_ORIGIN="$api" node scripts/build-connected-web.mjs finance "$sha";VITE_API_ORIGIN="$admin" VITE_FINANCE_ORIGIN="$api" node scripts/build-connected-web.mjs control "$sha")
   [[ "$(systemctl show --no-pager -p WorkingDirectory --value cashneuro-staging-api@finance.service)" == "$root/$from/apps/api" ]]
   flash_switch=(); if [[ $mode == update-and-targeted-prepare && $trial == diag-smoke-07 && $from == 195272f64a1e59854dd3f1a74184a321dd8fd2a3 ]];then flash_switch=(--switch-analyzer-flash);fi
+  if [[ $mode == update-and-targeted-choice ]];then
+   sudo /usr/bin/flock -n /var/lib/cashneuro-agent-native/campaign.lock /usr/bin/python3 -IB "$b/tools/financial-agent-native/choice20-install.py" "$b" "$sha" || { echo 'Обновление не завершено: проверьте журнал предыдущего прогона и состояние релиза; автоматически не повторяем.' >&2;exit 2; }
+  else
   sudo /usr/bin/python3 -B "$b/scripts/update-staging-release.py" --source "$b" --sha "$sha" --full-staging --preserve-active-ai --analyzer-next-all ${flash_switch[@]}
+  fi
  fi
  case "$mode" in update-and-targeted-choice)mode=targeted-choice;;update-and-targeted-audit)mode=targeted-audit;;update-and-targeted-prism)mode=targeted-prism;;update-and-targeted-atlas)mode=targeted-atlas;;update-and-targeted-calendar)mode=targeted-calendar;;update-and-targeted-scope)mode=targeted-scope;;update-and-targeted-typed)mode=targeted-typed;;update-and-targeted-memory)mode=targeted-memory;;update-and-targeted-context)mode=targeted-context;;update-and-targeted-independent)mode=targeted-independent;;update-and-targeted-evidence)mode=targeted-evidence;;update-and-targeted-authority)mode=targeted-authority;;update-and-targeted-route)mode=targeted-route;;update-and-targeted-field)mode=targeted-field;;update-and-targeted-focused)mode=targeted-focused;;update-and-targeted-recover)mode=targeted-recover;;update-and-targeted-prepare)mode=targeted-prepare;;update-and-run)mode=run;;update-and-prepare)mode=prepare-fixtures;;*)mode=preflight;;esac
 fi

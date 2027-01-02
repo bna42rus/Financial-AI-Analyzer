@@ -47,7 +47,10 @@ export function assembleRecall(state:State,e:Environment,opts:{indexOnly?:boolea
  const book=recallRows(state,e,opts.declinesLedger,key,opts);
  if(!book)return;
  const desc=(id:string,description:string,inputSchema:unknown,effect:'read'|'calculate'='read')=>({id,version:'1' as const,title:({'history.disclosed':'Прежний опубликованный итог','history.inputs':'Условия','history.list':'История','history.revise':'Пересчёт'} as Record<string,string>)[id]!,description,effect,inputSchema,outputSchema:resultSummary});
- const entries=book.rows,initialIds=new Set([...(book.wire.shown?[book.wire.shown.id]:[]),...book.wire.scenarios.map(i=>i.id),...book.wire.earlier.map(v=>v.id)]);
+ // If the only allowed material is the user's own short wording and it
+ // is already present in full, there is no extra private lookup to advertise.
+ // Retain long/older texts and typed scenarios as explicitly selectable.
+ const entries=book.rows.filter(({row})=>!(opts.userOnly&&!row.calculation&&!row.statement?.length&&!row.published&&row.question.length<200&&book.wire.recent.some(v=>v.user===row.question))),initialIds=new Set([...(book.wire.shown?[book.wire.shown.id]:[]),...book.wire.scenarios.map(i=>i.id),...book.wire.earlier.map(v=>v.id)]);
  const rec=(id:unknown)=>{const r=entries.find(x=>x.id===id);if(!r||!initialIds.has(r.id))throw new TypeError('AGENT_SCENARIO_NOT_OFFERED');return r.row;};
  const adapters:ToolAdapter[]=[];
  const publishedRows=entries.filter(x=>x.row.published);
@@ -110,6 +113,6 @@ export function assembleRecall(state:State,e:Environment,opts:{indexOnly?:boolea
  },async linkVisible(){const ids=entries.filter(x=>initialIds.has(x.id)).map(x=>x.row.id);
   // Only for excerpts actually shown. The store guard rechecks current chat
   // erasure and membership before each invocation and final publication.
-  if(!opts.declinesLedger||opts.userOnly)ids.push(...(state.chatMemory??[]).filter(r=>r.access===e.accessRevision&&(book.wire.recent.some(v=>v.user===r.question.slice(0,96))||book.wire.earlier.some(x=>x.id===key(r.id)))).map(r=>r.id));
+  if(!opts.declinesLedger||opts.userOnly)ids.push(...(state.chatMemory??[]).filter(r=>r.access===e.accessRevision&&(book.wire.recent.some(v=>v.user===r.question.slice(0,opts.userOnly?200:96))||book.wire.earlier.some(x=>x.id===key(r.id)))).map(r=>r.id));
   if(ids.length)await opts.link([...new Set(ids)]);}};
 }

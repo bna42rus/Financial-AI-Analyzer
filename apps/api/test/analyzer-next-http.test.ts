@@ -8973,3 +8973,22 @@ test('M20: guarded source selection',async()=>{
  assert.equal(read('Что такое капитализация? '+q).kind,'selected');
  for(const text of [q+' Только кроме переводов.',q+' Не открывай мои операции.','Что означает фраза «'+q+'»?',q+' '+q+' Что такое капитализация?'])assert.notEqual(read(text).kind,'selected',text);assert.notEqual(read('Что такое капитализация? '+q,q,'expenses').kind,'selected');
 });
+
+test('M20X: a concept does not forbid an independently requested scoped budget; no household grant',async()=>{
+ const name='Учебный бюджет',id=randomUUID();await pg.owner.query("INSERT INTO finance.budget(user_id,id,name,definition,limits) VALUES('first',$1,$2,$3,$4)",[id,name,JSON.stringify({filter:{accountIds:[account]},basis:'net',period:{kind:'fixed',from:'2026-09-01',through:'2026-09-30'},timezone:'Europe/Moscow'}),JSON.stringify([{from:'2026-09-01',limitMinor:'40000'}])]);
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});try{
+  for(const view of ['forecast','weekly'] as const){
+   let done=false;const seen:any[]=[];const date='2026-09-15';agentResponder=w=>{seen.push({schemas:w.schemas.map((d:any)=>d.tool),scope:w.evidenceState,results:w.results,facts:w.confirmed.map((f:any)=>[f.outputKey,f.value,f.period,f.coverage]),issue:w.wireCorrection});if(!w.step){assert.ok(w.schemas.some((v:any)=>v.tool==='analytics.read'));return {kind:'tools',calls:[{tool:'analytics.read',args:{names:[name],date,view}}]};}
+    const f=w.confirmed.find((f:any)=>f.outputKey==='budget1_'+view);assert.ok(f,JSON.stringify(w.results));assert.equal(f.coverage,'conditional');assert.deepEqual(f.period,{from:'2026-09-01',through:'2026-09-30'});assert.equal(f.value,view==='forecast'?'493.80':'71.44');
+    const limit=w.confirmed.find((f:any)=>f.outputKey==='budget1_limit');assert.equal(limit.coverage,'exact');assert.equal(f.meaning,'forecast');done=true;return {kind:'finish',parts:[{type:'fact',ref:f.ref}]};};
+   const q='Что такое рефинансирование? '+(view==='forecast'?'Оцени риск превышения бюджета':'Оцени недельный ориентир бюджета')+' «'+name+'» на '+date;const r=await run({...await body(),text:q},app);assert.equal(r.statusCode,200,JSON.stringify(seen)+' '+r.body);assert.ok(done,JSON.stringify(seen)+' '+r.body);
+  }
+ }finally{await app.close();}
+});
+
+test('M20X: a quotation asks for no access on behalf of its speaker',async()=>{
+ const app=await createServer({...config,...featureForFixture,assistantProvider:provider(true)});
+ try{let n=0;agentResponder=w=>{n++;assert.deepEqual(w.ledgerScopes,[]);assert.ok(!w.schemas.some((s:any)=>['analytics.planbasis','analytics.cashflow','obligations.read','ledger.query'].includes(s.tool)),JSON.stringify(w.evidenceState));assert.ok(!w.confirmed.some((v:any)=>v.sourceKind==='ledger'));return {kind:'finish',parts:[{type:'answer',text:'Из формулировки следует, что человеку нужен отчёт за месяц.'}]};};
+ const r=await run({...await body(),text:'Как перефразировать реплику «Проверь мои операции и доходы за октябрь 2026», чтобы она звучала проще?'},app);assert.equal(r.statusCode,200,r.body);assert.ok(n>0);
+ }finally{await app.close();}
+});

@@ -109,7 +109,7 @@ export function recallRows(s:State,e:Environment,declinesLedger:boolean,id:(r:st
   const r=item.row,card={...r.order,id:item.id,type:r.calculation?.kind??(r.published?'shown_result':'user_statement'),title:r.question.slice(0,52)};
   if(!put(wire.scenarios,{...card,...(r.calculation&&!options.indexOnly?{conditions:Object.fromEntries(Object.entries(r.calculation).slice(0,6))}:{})}))put(wire.scenarios,card);
  }
- if(!declinesLedger||options.userOnly){for(const r of existing.slice(-4).reverse()){if(!put(wire.recent,{user:r.question.slice(0,96),asOf:r.date,...(!declinesLedger&&r.reply&&r.date===e.date&&r.data===e.dataRevision&&r.global===e.global.revision?{assistant:r.reply.slice(0,60)}:{})}))break;}wire.recent.reverse();
+ if(!declinesLedger||options.userOnly){for(const r of existing.slice(-4).reverse()){if(!put(wire.recent,{user:r.question.slice(0,options.userOnly?200:96),asOf:r.date,...(!declinesLedger&&r.reply&&r.date===e.date&&r.data===e.dataRevision&&r.global===e.global.revision?{assistant:r.reply.slice(0,60)}:{})}))break;}wire.recent.reverse();
  for(const r of existing.slice(0,-4).filter(x=>!x.calculation).reverse()){if(wire.earlier.length===2||!put(wire.earlier,{id:id(r.id),title:r.question.slice(0,72),date:r.date}))break;}}
  return wire.recent.length||rows.length?{rows,wire}:null;
 }

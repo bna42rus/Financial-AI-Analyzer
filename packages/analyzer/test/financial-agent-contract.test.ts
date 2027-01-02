@@ -129,7 +129,7 @@ test('alternate outcomes can have a difference but not be added; changed term, a
 
 test('M20: overflowing comparison menu never drops the last eligible operand or permits a false relation',async()=>{
  const {scenarioAdapters,provenRelation,currentDerivation}=await import('../src/agent/scenarios.ts'),{assertClosedSchema}=await import('../src/closed-schema.ts'),fs=new AgentFacts(b,128);
- const rows=Array.from({length:30},(_,i)=>({ref:('f'+(i+1)) as any,label:'Сумма '+i,unit:'money',value:String(100+i),coverage:'conditional',sourceKind:'calculation',meaning:'forecast',dependencies:[],sourceRefs:[],comparisonKey:'one'} as any));
+ const rows=Array.from({length:30},(_,i)=>({ref:('f'+(i+1)) as any,label:'Сумма '+i,unit:'money',value:String(100+i),coverage:'conditional',sourceKind:'calculation',meaning:'forecast',dependencies:[],sourceRefs:[],comparisonKey:'1'.repeat(64)} as any));
  for(const {ref:_ref,...v} of rows)fs.add(b,v);
  const reg=new AgentRegistry({basis:b,check:async()=>b},fs,scenarioAdapters(provenRelation));
  const actual=fs.list(b),args={op:'difference',left:actual.at(-1)!.ref,right:actual[0]!.ref};

@@ -98,6 +98,13 @@ const sourceTerm={anyOf:[literalTerm,{type:'object',properties:{literal:literalT
 export const sourceReadSchema={type:'object',additionalProperties:false,required:['metric','period'],properties:{
  metric:{type:'string',enum:[...readCapability.metrics]},reportClause:{type:'string',minLength:1,maxLength:420},grouping:{type:'string',enum:['none','category']},
  ...Object.fromEntries(['period','bank','category','merchant','account','amount','kind'].map(k=>[k,sourceTerm]))}};
+/** Certified independent user clauses. They propose capabilities, never select the answer.
+ * A local glossary/calculator must consume each companion clause; anything else remains unresolved. */
+export function independentScopeClauses(q:string){
+ if(conversationPolicy(q).deny)return [];
+ const cs=independentReportClauses(q)??[];
+ return cs.filter((c,i)=>cs.indexOf(c)===cs.lastIndexOf(c)&&cs.every((o,j)=>i===j||!!conceptDialogue(o)||!!localLoanTerms(o)));
+}
 export function fromSourceSelection(e:Environment,state:State,x:ExtraEntities,modelArgs:SourceReadArgs):SelectionResult{
  // Distinguish the evidence clause from the actual lookup operand. Never
  // delete the whole quote from the scope: e.g. 'Сбер кроме продуктов' must
@@ -108,12 +115,12 @@ export function fromSourceSelection(e:Environment,state:State,x:ExtraEntities,mo
  // nested quotes, personal scenarios and unexplained prose are never dropped.
  if(conversationPolicy(e.question).deny||e.ledgerPartialRoles?.length||x.overflow)return unresolved('scope_not_bound');
  if(modelArgs.reportClause){
-  const clauses=independentReportClauses(e.question);
-  if(!clauses||clauses.filter(c=>c===modelArgs.reportClause).length!==1||!clauses.every(c=>c===modelArgs.reportClause||!!conceptDialogue(c)||!!localLoanTerms(c)))return unresolved('independent_scope_not_proved');
+  if(!independentScopeClauses(e.question).includes(modelArgs.reportClause))return unresolved('independent_scope_not_proved');
   e={...e,question:modelArgs.reportClause};
  }
  if(!modelArgs.bank&&!modelArgs.category&&!modelArgs.account&&!modelArgs.merchant){
   if(modelArgs.amount||modelArgs.kind)return unresolved('filter_combination_not_bound');
+  if(modelArgs.grouping==='category')return unresolved('grouping_not_bound_to_aggregate_grant');
   const term=modelArgs.period,literal=typeof term==='string'?term:term.literal;
   if(typeof term!=='string'&&(sourceOccurrences(term.quote,e.question).length!==1||sourceOccurrences(literal,term.quote).length!==1))return unresolved('source_literal_not_in_quote');
   let ps;try{ps=periodFacts(e.question,e.date,e.global.filter);}catch{return unresolved('period_year_unresolved');}
